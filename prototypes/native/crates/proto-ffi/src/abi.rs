@@ -1,6 +1,13 @@
 use std::ffi::c_char;
+use std::sync::Mutex;
+
+use proto_render::ProtoRenderer;
 
 pub const WS_ABI_VERSION: u32 = 1;
+
+pub const BACKEND_SENTINEL: u32 = 0;
+pub const BACKEND_DX12_HARDWARE: u32 = 1;
+pub const BACKEND_DX12_WARP: u32 = 2;
 
 pub const DEFAULT_PCM_LRU_BYTES: u64 = 128 * 1024 * 1024;
 pub const DEFAULT_SPECTRUM_LRU_BYTES: u64 = 64 * 1024 * 1024;
@@ -60,4 +67,5 @@ pub struct WsEngineHandle {
     pub(crate) disk_cache_cap_bytes: u64,
     pub(crate) checkpoint_interval_sec: u32,
     pub(crate) preferred_adapter_mode: u32,
+    pub(crate) renderer: Mutex<Option<ProtoRenderer>>,
 }

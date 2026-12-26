@@ -5,8 +5,9 @@ use std::sync::{Mutex, OnceLock};
 
 use proto_engine::abi::{WsEngineConfig, WsEngineHandle, WsFrameMetadata, WsStatus, WS_ABI_VERSION};
 use proto_engine::{
-    ws_debug_trigger_panic, ws_engine_create, ws_engine_destroy, ws_free_string,
-    ws_get_abi_version, ws_get_last_error, ws_preview_render_frame, ws_set_log_callback,
+    ws_debug_trigger_panic, ws_engine_create, ws_engine_destroy, ws_engine_get_capabilities,
+    ws_engine_list_adapters, ws_free_string, ws_get_abi_version, ws_get_last_error,
+    ws_preview_render_frame, ws_preview_render_frame_ex, ws_set_log_callback,
 };
 
 fn default_config() -> WsEngineConfig {
@@ -276,4 +277,223 @@ fn last_error_is_thread_local() {
 
     assert_ne!(main_err, worker_err);
     assert_eq!(read_last_error(), main_err);
+}
+
+#[test]
+fn list_adapters_returns_valid_json_with_dx12_warp() {
+    assert_eq!(ws_engine_list_adapters(ptr::null_mut()), WsStatus::NullPointer);
+
+    let mut json_ptr: *mut c_char = ptr::null_mut();
+    assert_eq!(ws_engine_list_adapters(&mut json_ptr), WsStatus::Ok);
+    assert!(!json_ptr.is_null());
+
+    let json = unsafe { CStr::from_ptr(json_ptr).to_string_lossy().into_owned() };
+    ws_free_string(json_ptr);
+
+    let parsed: serde_json::Value =
+        serde_json::from_str(&json).expect("ws_engine_list_adapters must return valid JSON");
+    let arr = parsed
+        .as_array()
+        .expect("adapter list JSON must be an array");
+    assert!(!arr.is_empty(), "adapter list must not be empty");
+    assert!(
+        arr.iter().any(|entry| {
+            entry["backend"].as_str() == Some("DX12")
+                && entry["is_software_fallback"].as_bool() == Some(true)
+                && entry["adapter_name"].as_str().is_some_and(|s| !s.is_empty())
+                && entry["vendor_id"].is_u64()
+                && entry["device_type"].is_string()
+                && entry["max_texture_dimension_2d"].as_u64().unwrap_or(0) >= 4096
+        }),
+        "expected valid DX12 WARP entry in adapter list: {json}"
+    );
+}
+
+#[test]
+fn get_capabilities_lazily_initializes_warp_and_validates_args() {
+    let mut json_ptr: *mut c_char = ptr::null_mut();
+    assert_eq!(
+        ws_engine_get_capabilities(ptr::null_mut(), &mut json_ptr),
+        WsStatus::NullPointer
+    );
+    assert!(json_ptr.is_null());
+
+    let mut cfg = default_config();
+    cfg.preferred_adapter_mode = 3; // WarpSoftware
+    let mut handle: *mut WsEngineHandle = ptr::null_mut();
+    assert_eq!(ws_engine_create(&cfg, &mut handle), WsStatus::Ok);
+
+    assert_eq!(
+        ws_engine_get_capabilities(handle, ptr::null_mut()),
+        WsStatus::NullPointer
+    );
+
+    assert_eq!(ws_engine_get_capabilities(handle, &mut json_ptr), WsStatus::Ok);
+    assert!(!json_ptr.is_null());
+    let json = unsafe { CStr::from_ptr(json_ptr).to_string_lossy().into_owned() };
+    ws_free_string(json_ptr);
+
+    let caps: serde_json::Value =
+        serde_json::from_str(&json).expect("capabilities must be valid JSON");
+    assert_eq!(caps["backend"].as_str(), Some("DX12"));
+    assert_eq!(caps["is_software_fallback"].as_bool(), Some(true));
+    assert!(caps["adapter_name"].as_str().is_some_and(|s| !s.is_empty()));
+    assert!(caps["vendor_id"].is_u64());
+    assert!(caps["device_type"].is_string());
+    assert!(caps["max_texture_dimension_2d"].as_u64().unwrap_or(0) >= 4096);
+
+    ws_engine_destroy(handle);
+
+    // Invalid adapter mode rejected cleanly on lazy GPU init
+    let mut bad_mode_cfg = default_config();
+    bad_mode_cfg.preferred_adapter_mode = 99;
+    let mut bad_handle: *mut WsEngineHandle = ptr::null_mut();
+    assert_eq!(ws_engine_create(&bad_mode_cfg, &mut bad_handle), WsStatus::Ok);
+    assert_eq!(
+        ws_engine_get_capabilities(bad_handle, &mut json_ptr),
+        WsStatus::InvalidArgument
+    );
+    assert!(json_ptr.is_null());
+    ws_engine_destroy(bad_handle);
+}
+
+#[test]
+fn render_frame_ex_supports_warp_rgba_bgra_and_preserves_sentinel_api() {
+    let mut cfg = default_config();
+    cfg.preferred_adapter_mode = 3; // WarpSoftware
+    let mut handle: *mut WsEngineHandle = ptr::null_mut();
+    assert_eq!(ws_engine_create(&cfg, &mut handle), WsStatus::Ok);
+
+    let width = 320u32;
+    let height = 180u32;
+    let len = (width * height * 4) as usize;
+    let mut rgba = vec![0u8; len];
+    let mut bgra = vec![0u8; len];
+    let mut small = vec![0u8; len - 1];
+    let mut stride: u32 = 0;
+    let mut meta = WsFrameMetadata::default();
+
+    assert_eq!(
+        ws_preview_render_frame_ex(
+            ptr::null_mut(),
+            0,
+            width,
+            height,
+            0,
+            rgba.as_mut_ptr(),
+            rgba.len(),
+            &mut stride,
+            &mut meta
+        ),
+        WsStatus::NullPointer
+    );
+    assert_eq!(
+        ws_preview_render_frame_ex(
+            handle,
+            0,
+            0,
+            height,
+            0,
+            rgba.as_mut_ptr(),
+            rgba.len(),
+            &mut stride,
+            &mut meta
+        ),
+        WsStatus::InvalidArgument
+    );
+    assert_eq!(
+        ws_preview_render_frame_ex(
+            handle,
+            0,
+            width,
+            height,
+            0,
+            small.as_mut_ptr(),
+            small.len(),
+            &mut stride,
+            &mut meta
+        ),
+        WsStatus::BufferTooSmall
+    );
+
+    let t_us = 1_000_000i64;
+    assert_eq!(
+        ws_preview_render_frame_ex(
+            handle,
+            t_us,
+            width,
+            height,
+            0,
+            rgba.as_mut_ptr(),
+            rgba.len(),
+            &mut stride,
+            &mut meta
+        ),
+        WsStatus::Ok
+    );
+    assert_eq!(stride, width * 4);
+    assert_eq!(meta.rendered_time_us, t_us);
+    assert_eq!(meta.backend_used, 2, "expected backend_used=2 (Dx12Warp)");
+    assert!(meta.render_ms >= 0.0);
+    assert!(meta.readback_ms >= 0.0);
+
+    assert_eq!(
+        ws_preview_render_frame_ex(
+            handle,
+            t_us,
+            width,
+            height,
+            1,
+            bgra.as_mut_ptr(),
+            bgra.len(),
+            &mut stride,
+            &mut meta
+        ),
+        WsStatus::Ok
+    );
+    assert_eq!(meta.backend_used, 2);
+    for (r_px, b_px) in rgba.chunks_exact(4).zip(bgra.chunks_exact(4)) {
+        assert_eq!(b_px[0], r_px[2]);
+        assert_eq!(b_px[1], r_px[1]);
+        assert_eq!(b_px[2], r_px[0]);
+        assert_eq!(b_px[3], r_px[3]);
+    }
+
+    // Verify Task 1 sentinel ws_preview_render_frame stays 100% intact on same handle
+    let mut sentinel = vec![0u8; (64 * 32 * 4) as usize];
+    let mut sentinel_stride = 0u32;
+    let mut sentinel_meta = WsFrameMetadata::default();
+    assert_eq!(
+        ws_preview_render_frame(
+            handle,
+            999_999,
+            64,
+            32,
+            sentinel.as_mut_ptr(),
+            sentinel.len(),
+            &mut sentinel_stride,
+            &mut sentinel_meta
+        ),
+        WsStatus::Ok
+    );
+    assert_eq!(sentinel_meta.backend_used, 0);
+    assert_eq!(sentinel_meta.flags, 1);
+
+    ws_engine_destroy(handle);
+}
+
+#[test]
+fn create_destroy_is_lazy_and_does_not_eagerly_init_dx12() {
+    let start = std::time::Instant::now();
+    let cfg = default_config();
+    for _ in 0..200 {
+        let mut handle: *mut WsEngineHandle = ptr::null_mut();
+        assert_eq!(ws_engine_create(&cfg, &mut handle), WsStatus::Ok);
+        ws_engine_destroy(handle);
+    }
+    let elapsed_ms = start.elapsed().as_millis();
+    assert!(
+        elapsed_ms < 500,
+        "200x create/destroy without GPU calls took {elapsed_ms}ms; DX12 must be lazily initialized"
+    );
 }

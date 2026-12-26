@@ -1,0 +1,149 @@
+use crate::{AdapterMode, RenderError, RendererCapabilities};
+
+pub fn create_dx12_instance() -> wgpu::Instance {
+    wgpu::Instance::new(&wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::DX12,
+        backend_options: wgpu::BackendOptions {
+            dx12: wgpu::Dx12BackendOptions {
+                shader_compiler: wgpu::Dx12Compiler::Fxc,
+            },
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+}
+
+fn device_type_name(device_type: wgpu::DeviceType) -> &'static str {
+    match device_type {
+        wgpu::DeviceType::DiscreteGpu => "DiscreteGpu",
+        wgpu::DeviceType::IntegratedGpu => "IntegratedGpu",
+        wgpu::DeviceType::Cpu => "Cpu",
+        wgpu::DeviceType::VirtualGpu => "VirtualGpu",
+        wgpu::DeviceType::Other => "Other",
+    }
+}
+
+fn is_warp_or_software(info: &wgpu::AdapterInfo) -> bool {
+    if info.device_type == wgpu::DeviceType::Cpu {
+        return true;
+    }
+    let lower = info.name.to_ascii_lowercase();
+    lower.contains("basic render") || lower.contains("warp")
+}
+
+pub fn capabilities_from_adapter(adapter: &wgpu::Adapter) -> RendererCapabilities {
+    let info = adapter.get_info();
+    let limits = adapter.limits();
+    RendererCapabilities {
+        adapter_name: info.name.clone(),
+        vendor_id: info.vendor,
+        device_type: device_type_name(info.device_type).to_owned(),
+        is_software_fallback: is_warp_or_software(&info),
+        max_texture_dimension_2d: limits.max_texture_dimension_2d,
+        backend: "DX12".to_owned(),
+    }
+}
+
+pub fn list_dx12_adapters() -> Vec<RendererCapabilities> {
+    let instance = create_dx12_instance();
+    let mut result: Vec<RendererCapabilities> = Vec::new();
+
+    for adapter in instance.enumerate_adapters(wgpu::Backends::DX12) {
+        let caps = capabilities_from_adapter(&adapter);
+        let duplicate = result.iter().any(|existing| {
+            existing.adapter_name == caps.adapter_name
+                && existing.vendor_id == caps.vendor_id
+                && existing.device_type == caps.device_type
+        });
+        if !duplicate {
+            result.push(caps);
+        }
+    }
+
+    if !result.iter().any(|c| c.is_software_fallback) {
+        if let Some(warp) = pollster::block_on(instance.request_adapter(
+            &wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::None,
+                force_fallback_adapter: true,
+                compatible_surface: None,
+            },
+        )) {
+            let mut caps = capabilities_from_adapter(&warp);
+            caps.is_software_fallback = true;
+            result.push(caps);
+        }
+    }
+
+    result
+}
+
+pub fn select_adapter(
+    instance: &wgpu::Instance,
+    mode: AdapterMode,
+) -> Result<(wgpu::Adapter, RendererCapabilities), RenderError> {
+    match mode {
+        AdapterMode::WarpSoftware => {
+            if let Some(adapter) = pollster::block_on(instance.request_adapter(
+                &wgpu::RequestAdapterOptions {
+                    power_preference: wgpu::PowerPreference::None,
+                    force_fallback_adapter: true,
+                    compatible_surface: None,
+                },
+            )) {
+                let mut caps = capabilities_from_adapter(&adapter);
+                caps.is_software_fallback = true;
+                return Ok((adapter, caps));
+            }
+
+            for adapter in instance.enumerate_adapters(wgpu::Backends::DX12) {
+                let info = adapter.get_info();
+                if is_warp_or_software(&info) {
+                    let mut caps = capabilities_from_adapter(&adapter);
+                    caps.is_software_fallback = true;
+                    return Ok((adapter, caps));
+                }
+            }
+
+            Err(RenderError::AdapterNotFound(
+                "Windows WARP DX12 software fallback adapter is unavailable".to_owned(),
+            ))
+        }
+        AdapterMode::DiscreteGpu => {
+            for adapter in instance.enumerate_adapters(wgpu::Backends::DX12) {
+                if adapter.get_info().device_type == wgpu::DeviceType::DiscreteGpu {
+                    let caps = capabilities_from_adapter(&adapter);
+                    return Ok((adapter, caps));
+                }
+            }
+            Err(RenderError::AdapterNotFound(
+                "no DiscreteGpu DX12 adapter found on this host".to_owned(),
+            ))
+        }
+        AdapterMode::IntegratedGpu => {
+            for adapter in instance.enumerate_adapters(wgpu::Backends::DX12) {
+                if adapter.get_info().device_type == wgpu::DeviceType::IntegratedGpu {
+                    let caps = capabilities_from_adapter(&adapter);
+                    return Ok((adapter, caps));
+                }
+            }
+            Err(RenderError::AdapterNotFound(
+                "no IntegratedGpu DX12 adapter found on this host".to_owned(),
+            ))
+        }
+        AdapterMode::Auto => {
+            let mut adapters = instance.enumerate_adapters(wgpu::Backends::DX12);
+            adapters.sort_by_key(|a| match a.get_info().device_type {
+                wgpu::DeviceType::DiscreteGpu => 0u8,
+                wgpu::DeviceType::IntegratedGpu => 1u8,
+                wgpu::DeviceType::VirtualGpu => 2u8,
+                wgpu::DeviceType::Other => 3u8,
+                wgpu::DeviceType::Cpu => 4u8,
+            });
+            if let Some(adapter) = adapters.into_iter().next() {
+                let caps = capabilities_from_adapter(&adapter);
+                return Ok((adapter, caps));
+            }
+            select_adapter(instance, AdapterMode::WarpSoftware)
+        }
+    }
+}

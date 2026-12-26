@@ -6,3 +6,7 @@ edition = "2021"
 [lib]
 name = "proto_engine"
 crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+proto-render = { path = "../proto-render" }
+serde_json = "1"

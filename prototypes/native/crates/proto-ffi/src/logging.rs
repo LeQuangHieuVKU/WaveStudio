@@ -14,7 +14,7 @@ thread_local! {
 
 static LOG_CALLBACK: RwLock<Option<WsLogCallback>> = RwLock::new(None);
 
-fn sanitize_cstring(value: &str) -> CString {
+pub(crate) fn sanitize_cstring(value: &str) -> CString {
     match CString::new(value) {
         Ok(s) => s,
         Err(_) => {
