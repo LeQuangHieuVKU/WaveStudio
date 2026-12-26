@@ -1,0 +1,21 @@
+[package]
+name = "proto-audio"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+blake3 = "1"
+crc32fast = "1"
+rubato = "0.16"
+rustfft = "6"
+symphonia = { version = "0.5", features = ["mp3", "pcm", "wav", "flac", "ogg", "vorbis", "aac", "isomp4"] }
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }
+
+[[bin]]
+name = "bench_longform"
+path = "src/bin/bench_longform.rs"

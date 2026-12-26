@@ -1,3 +1,8 @@
 [workspace]
-members = ["crates/proto-ffi", "crates/proto-render"]
+members = [
+    "crates/proto-ffi",
+    "crates/proto-render",
+    "crates/proto-audio",
+    "crates/proto-media",
+]
 resolver = "2"

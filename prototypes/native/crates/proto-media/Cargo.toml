@@ -1,0 +1,21 @@
+[package]
+name = "proto-media"
+version = "0.1.0"
+edition = "2021"
+description = "WaveStudio Prototype C: Managed FFmpeg discovery, encoder probing, Win32 Job Object video pipe, and CPAL A/V sync"
+
+[dependencies]
+cpal = "0.15"
+proto-audio = { path = "../proto-audio" }
+ringbuf = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
