@@ -1,6 +1,7 @@
 # Build outputs
 target/
 bin/
+!src/bin/
 obj/
 
 # Visual Studio / Rider / IDE

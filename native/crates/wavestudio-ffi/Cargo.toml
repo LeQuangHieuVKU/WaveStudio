@@ -1,0 +1,14 @@
+[package]
+name = "wavestudio-ffi"
+version = "0.1.0"
+edition = "2021"
+description = "WaveStudio C ABI v1 native engine bridge (wavestudio_engine.dll)"
+
+[lib]
+name = "wavestudio_engine"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wavestudio-core = { path = "../wavestudio-core" }
