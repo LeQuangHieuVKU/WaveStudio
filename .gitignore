@@ -1,0 +1,19 @@
+# Build outputs
+target/
+bin/
+obj/
+
+# Visual Studio / Rider / IDE
+.vs/
+*.user
+*.suo
+
+# Temporary & cache artifacts
+*.tmp
+*.part
+*.pcm16
+*.peaks
+*.analysis
+*.m4a
+*.mp4
+*.log
