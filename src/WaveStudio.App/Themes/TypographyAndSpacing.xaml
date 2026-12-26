@@ -1,0 +1,156 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sys="clr-namespace:System;assembly=mscorlib">
+
+    <!-- =================================================================== -->
+    <!-- WaveStudio Design System — Typography, 4px Spacing, & Sharp Radii   -->
+    <!-- Spec Sections 3.2 & 3.3                                             -->
+    <!-- =================================================================== -->
+
+    <!-- Font Families -->
+    <FontFamily x:Key="Font.Display">Segoe UI Variable Display, Segoe UI</FontFamily>
+    <FontFamily x:Key="Font.Text">Segoe UI Variable Text, Segoe UI</FontFamily>
+    <FontFamily x:Key="Font.Mono">Cascadia Mono, Consolas</FontFamily>
+
+    <!-- Font Sizes -->
+    <sys:Double x:Key="FontSize.Display">20</sys:Double>
+    <sys:Double x:Key="FontSize.Heading">15</sys:Double>
+    <sys:Double x:Key="FontSize.Section">11</sys:Double>
+    <sys:Double x:Key="FontSize.Body">13</sys:Double>
+    <sys:Double x:Key="FontSize.Label">12</sys:Double>
+    <sys:Double x:Key="FontSize.Caption">11</sys:Double>
+    <sys:Double x:Key="FontSize.MonoTimecode">12</sys:Double>
+    <sys:Double x:Key="FontSize.MonoSmall">11</sys:Double>
+
+    <!-- Line Heights -->
+    <sys:Double x:Key="LineHeight.Display">28</sys:Double>
+    <sys:Double x:Key="LineHeight.Heading">22</sys:Double>
+    <sys:Double x:Key="LineHeight.Section">16</sys:Double>
+    <sys:Double x:Key="LineHeight.Body">18</sys:Double>
+    <sys:Double x:Key="LineHeight.Label">16</sys:Double>
+    <sys:Double x:Key="LineHeight.Caption">14</sys:Double>
+    <sys:Double x:Key="LineHeight.MonoTimecode">16</sys:Double>
+    <sys:Double x:Key="LineHeight.MonoSmall">14</sys:Double>
+
+    <!-- 4px Base Spacing Scale -->
+    <sys:Double x:Key="Space.1">4</sys:Double>
+    <sys:Double x:Key="Space.2">8</sys:Double>
+    <sys:Double x:Key="Space.3">12</sys:Double>
+    <sys:Double x:Key="Space.4">16</sys:Double>
+    <sys:Double x:Key="Space.5">20</sys:Double>
+    <sys:Double x:Key="Space.6">24</sys:Double>
+
+    <!-- Spacing Thickness Helpers -->
+    <Thickness x:Key="Padding.1">4</Thickness>
+    <Thickness x:Key="Padding.2">8</Thickness>
+    <Thickness x:Key="Padding.3">12</Thickness>
+    <Thickness x:Key="Padding.4">16</Thickness>
+    <Thickness x:Key="Padding.5">20</Thickness>
+    <Thickness x:Key="Padding.6">24</Thickness>
+
+    <!-- Structural Border Weights -->
+    <Thickness x:Key="Border.Weight">1</Thickness>
+    <Thickness x:Key="Border.WeightSelectedClip">2</Thickness>
+
+    <!-- Sharp Creative-Studio Corner Radii (0 / 2 / 4 / 6 px) -->
+    <CornerRadius x:Key="Radius.None">0</CornerRadius>
+    <CornerRadius x:Key="Radius.XS">2</CornerRadius>
+    <CornerRadius x:Key="Radius.SM">4</CornerRadius>
+    <CornerRadius x:Key="Radius.MD">6</CornerRadius>
+
+    <!-- Studio Zone Dimensions -->
+    <sys:Double x:Key="Layout.TopBarHeight">40</sys:Double>
+    <sys:Double x:Key="Layout.TransportBarHeight">36</sys:Double>
+    <sys:Double x:Key="Layout.TimelineToolbarHeight">32</sys:Double>
+    <sys:Double x:Key="Layout.TimelineRulerHeight">28</sys:Double>
+    <sys:Double x:Key="Layout.TrackHeaderWidth">220</sys:Double>
+    <sys:Double x:Key="Layout.SplitterSize">4</sys:Double>
+    <sys:Double x:Key="Layout.CollapsedStripSize">24</sys:Double>
+    <sys:Double x:Key="Layout.AudioLaneHeight">64</sys:Double>
+    <sys:Double x:Key="Layout.TrackLaneHeight">40</sys:Double>
+
+    <!-- Subtle Motion Durations (120-160 ms) -->
+    <Duration x:Key="Motion.Fast">0:0:0.12</Duration>
+    <Duration x:Key="Motion.Standard">0:0:0.14</Duration>
+    <Duration x:Key="Motion.Panel">0:0:0.16</Duration>
+
+    <!-- =================================================================== -->
+    <!-- Typography TextBlock Styles                                         -->
+    <!-- =================================================================== -->
+
+    <Style x:Key="Type.Display" TargetType="{x:Type TextBlock}">
+        <Setter Property="FontFamily" Value="{StaticResource Font.Display}" />
+        <Setter Property="FontSize" Value="{StaticResource FontSize.Display}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="LineHeight" Value="{StaticResource LineHeight.Display}" />
+        <Setter Property="LineStackingStrategy" Value="BlockLineHeight" />
+        <Setter Property="Foreground" Value="{DynamicResource Text.Primary}" />
+        <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
+    </Style>
+
+    <Style x:Key="Type.Heading" TargetType="{x:Type TextBlock}">
+        <Setter Property="FontFamily" Value="{StaticResource Font.Text}" />
+        <Setter Property="FontSize" Value="{StaticResource FontSize.Heading}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="LineHeight" Value="{StaticResource LineHeight.Heading}" />
+        <Setter Property="LineStackingStrategy" Value="BlockLineHeight" />
+        <Setter Property="Foreground" Value="{DynamicResource Text.Primary}" />
+    </Style>
+
+    <Style x:Key="Type.Section" TargetType="{x:Type TextBlock}">
+        <Setter Property="FontFamily" Value="{StaticResource Font.Text}" />
+        <Setter Property="FontSize" Value="{StaticResource FontSize.Section}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="LineHeight" Value="{StaticResource LineHeight.Section}" />
+        <Setter Property="LineStackingStrategy" Value="BlockLineHeight" />
+        <Setter Property="Foreground" Value="{DynamicResource Text.Secondary}" />
+    </Style>
+
+    <Style x:Key="Type.Body" TargetType="{x:Type TextBlock}">
+        <Setter Property="FontFamily" Value="{StaticResource Font.Text}" />
+        <Setter Property="FontSize" Value="{StaticResource FontSize.Body}" />
+        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="LineHeight" Value="{StaticResource LineHeight.Body}" />
+        <Setter Property="LineStackingStrategy" Value="BlockLineHeight" />
+        <Setter Property="Foreground" Value="{DynamicResource Text.Primary}" />
+    </Style>
+
+    <Style x:Key="Type.Label" TargetType="{x:Type TextBlock}">
+        <Setter Property="FontFamily" Value="{StaticResource Font.Text}" />
+        <Setter Property="FontSize" Value="{StaticResource FontSize.Label}" />
+        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="LineHeight" Value="{StaticResource LineHeight.Label}" />
+        <Setter Property="LineStackingStrategy" Value="BlockLineHeight" />
+        <Setter Property="Foreground" Value="{DynamicResource Text.Secondary}" />
+    </Style>
+
+    <Style x:Key="Type.Caption" TargetType="{x:Type TextBlock}">
+        <Setter Property="FontFamily" Value="{StaticResource Font.Text}" />
+        <Setter Property="FontSize" Value="{StaticResource FontSize.Caption}" />
+        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="LineHeight" Value="{StaticResource LineHeight.Caption}" />
+        <Setter Property="LineStackingStrategy" Value="BlockLineHeight" />
+        <Setter Property="Foreground" Value="{DynamicResource Text.Muted}" />
+    </Style>
+
+    <Style x:Key="Type.MonoTimecode" TargetType="{x:Type TextBlock}">
+        <Setter Property="FontFamily" Value="{StaticResource Font.Mono}" />
+        <Setter Property="FontSize" Value="{StaticResource FontSize.MonoTimecode}" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="LineHeight" Value="{StaticResource LineHeight.MonoTimecode}" />
+        <Setter Property="LineStackingStrategy" Value="BlockLineHeight" />
+        <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
+        <Setter Property="Foreground" Value="{DynamicResource Text.Primary}" />
+    </Style>
+
+    <Style x:Key="Type.MonoSmall" TargetType="{x:Type TextBlock}">
+        <Setter Property="FontFamily" Value="{StaticResource Font.Mono}" />
+        <Setter Property="FontSize" Value="{StaticResource FontSize.MonoSmall}" />
+        <Setter Property="FontWeight" Value="Normal" />
+        <Setter Property="LineHeight" Value="{StaticResource LineHeight.MonoSmall}" />
+        <Setter Property="LineStackingStrategy" Value="BlockLineHeight" />
+        <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
+        <Setter Property="Foreground" Value="{DynamicResource Text.Secondary}" />
+    </Style>
+
+</ResourceDictionary>
