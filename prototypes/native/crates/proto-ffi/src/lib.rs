@@ -1,0 +1,288 @@
+pub mod abi;
+pub mod logging;
+
+use std::ffi::{c_char, CString};
+use std::mem::size_of;
+use std::ptr;
+use std::time::Instant;
+
+use abi::{
+    WsEngineConfig, WsEngineHandle, WsFrameMetadata, WsLogCallback, WsStatus,
+    DEFAULT_CHECKPOINT_INTERVAL_SEC, DEFAULT_DISK_CACHE_CAP_BYTES, DEFAULT_PCM_LRU_BYTES,
+    DEFAULT_SPECTRUM_LRU_BYTES, WS_ABI_VERSION,
+};
+use logging::{
+    catch_ffi_panic, clear_last_error, emit_log, last_error_ptr, set_last_error, set_log_callback,
+    LOG_LEVEL_ERROR, LOG_LEVEL_INFO,
+};
+
+const FRAME_FLAG_SENTINEL: u32 = 1;
+
+fn fail(status: WsStatus, target: &str, message: impl Into<String>) -> WsStatus {
+    let msg = message.into();
+    set_last_error(&msg);
+    emit_log(LOG_LEVEL_ERROR, target, &msg);
+    status
+}
+
+fn compute_row_checksum(time_us: i64, row: u32, row_payload: &[u8]) -> u32 {
+    let mut hash: u32 = 0x811C_9DC5 ^ row ^ (time_us as u32) ^ ((time_us >> 32) as u32);
+    for &b in row_payload {
+        hash ^= b as u32;
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    hash
+}
+
+fn write_sentinel_frame(time_us: i64, width: u32, height: u32, stride: u32, out: &mut [u8]) {
+    let row_len = stride as usize;
+    let payload_len = row_len - 4;
+    let time_mix = (time_us as u32) ^ ((time_us >> 32) as u32);
+
+    for row in 0..height {
+        let row_start = (row as usize) * row_len;
+        let row_bytes = &mut out[row_start..row_start + row_len];
+        let payload = &mut row_bytes[..payload_len];
+
+        for (i, byte) in payload.iter_mut().enumerate() {
+            let x = (i / 4) as u32;
+            let ch = (i % 4) as u32;
+            *byte = match ch {
+                0 => (x.wrapping_add(time_mix) & 0xFF) as u8,
+                1 => (row.wrapping_mul(3).wrapping_add(time_mix >> 8) & 0xFF) as u8,
+                2 => ((x ^ row).wrapping_add(time_mix >> 16) & 0xFF) as u8,
+                _ => 0xFF,
+            };
+        }
+
+        let checksum = compute_row_checksum(time_us, row, payload);
+        row_bytes[payload_len..].copy_from_slice(&checksum.to_le_bytes());
+    }
+
+    let _ = width;
+}
+
+#[no_mangle]
+pub extern "C" fn ws_get_abi_version() -> u32 {
+    WS_ABI_VERSION
+}
+
+#[no_mangle]
+pub extern "C" fn ws_set_log_callback(cb: Option<WsLogCallback>) -> WsStatus {
+    catch_ffi_panic("ws_set_log_callback", || {
+        clear_last_error();
+        set_log_callback(cb);
+        WsStatus::Ok
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn ws_get_last_error() -> *const c_char {
+    last_error_ptr()
+}
+
+#[no_mangle]
+pub extern "C" fn ws_free_string(ptr: *mut c_char) {
+    if ptr.is_null() {
+        return;
+    }
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        unsafe {
+            let _ = CString::from_raw(ptr);
+        }
+    }));
+}
+
+#[no_mangle]
+pub extern "C" fn ws_engine_create(
+    cfg: *const WsEngineConfig,
+    out_engine: *mut *mut WsEngineHandle,
+) -> WsStatus {
+    catch_ffi_panic("ws_engine_create", || {
+        clear_last_error();
+
+        if out_engine.is_null() {
+            return fail(
+                WsStatus::NullPointer,
+                "ws_engine_create",
+                "out_engine pointer must not be null",
+            );
+        }
+        unsafe {
+            *out_engine = ptr::null_mut();
+        }
+
+        if cfg.is_null() {
+            return fail(
+                WsStatus::NullPointer,
+                "ws_engine_create",
+                "cfg pointer must not be null",
+            );
+        }
+
+        let config = unsafe { *cfg };
+        if config.abi_version != WS_ABI_VERSION {
+            return fail(
+                WsStatus::AbiMismatch,
+                "ws_engine_create",
+                format!(
+                    "ABI version mismatch: expected {WS_ABI_VERSION}, got {}",
+                    config.abi_version
+                ),
+            );
+        }
+
+        let expected_size = size_of::<WsEngineConfig>() as u32;
+        if config.struct_size != expected_size {
+            return fail(
+                WsStatus::InvalidArgument,
+                "ws_engine_create",
+                format!(
+                    "WsEngineConfig struct_size mismatch: expected {expected_size}, got {}",
+                    config.struct_size
+                ),
+            );
+        }
+
+        let handle = WsEngineHandle {
+            pcm_lru_bytes: if config.pcm_lru_bytes == 0 {
+                DEFAULT_PCM_LRU_BYTES
+            } else {
+                config.pcm_lru_bytes
+            },
+            spectrum_lru_bytes: if config.spectrum_lru_bytes == 0 {
+                DEFAULT_SPECTRUM_LRU_BYTES
+            } else {
+                config.spectrum_lru_bytes
+            },
+            disk_cache_cap_bytes: if config.disk_cache_cap_bytes == 0 {
+                DEFAULT_DISK_CACHE_CAP_BYTES
+            } else {
+                config.disk_cache_cap_bytes
+            },
+            checkpoint_interval_sec: if config.checkpoint_interval_sec == 0 {
+                DEFAULT_CHECKPOINT_INTERVAL_SEC
+            } else {
+                config.checkpoint_interval_sec
+            },
+            preferred_adapter_mode: config.preferred_adapter_mode,
+        };
+
+        emit_log(
+            LOG_LEVEL_INFO,
+            "ws_engine_create",
+            &format!(
+                "engine created (pcm_lru={}, spectrum_lru={}, disk_cap={}, checkpoint_sec={}, adapter_mode={})",
+                handle.pcm_lru_bytes,
+                handle.spectrum_lru_bytes,
+                handle.disk_cache_cap_bytes,
+                handle.checkpoint_interval_sec,
+                handle.preferred_adapter_mode
+            ),
+        );
+
+        unsafe {
+            *out_engine = Box::into_raw(Box::new(handle));
+        }
+        WsStatus::Ok
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn ws_engine_destroy(engine: *mut WsEngineHandle) {
+    if engine.is_null() {
+        return;
+    }
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+        let _ = Box::from_raw(engine);
+    }));
+}
+
+#[no_mangle]
+pub extern "C" fn ws_preview_render_frame(
+    engine: *mut WsEngineHandle,
+    time_us: i64,
+    width: u32,
+    height: u32,
+    out_rgba_ptr: *mut u8,
+    out_rgba_len: usize,
+    out_stride_bytes: *mut u32,
+    out_meta: *mut WsFrameMetadata,
+) -> WsStatus {
+    catch_ffi_panic("ws_preview_render_frame", || {
+        clear_last_error();
+
+        if engine.is_null()
+            || out_rgba_ptr.is_null()
+            || out_stride_bytes.is_null()
+            || out_meta.is_null()
+        {
+            return fail(
+                WsStatus::NullPointer,
+                "ws_preview_render_frame",
+                "engine, out_rgba_ptr, out_stride_bytes, and out_meta must not be null",
+            );
+        }
+
+        if width == 0 || height == 0 {
+            return fail(
+                WsStatus::InvalidArgument,
+                "ws_preview_render_frame",
+                format!("invalid frame dimensions: {width}x{height}"),
+            );
+        }
+
+        let Some(stride) = width.checked_mul(4) else {
+            return fail(
+                WsStatus::InvalidArgument,
+                "ws_preview_render_frame",
+                format!("frame width overflow: {width}"),
+            );
+        };
+
+        let Some(required_len) = (stride as usize).checked_mul(height as usize) else {
+            return fail(
+                WsStatus::InvalidArgument,
+                "ws_preview_render_frame",
+                format!("frame buffer size overflow: {width}x{height}"),
+            );
+        };
+
+        if out_rgba_len < required_len {
+            return fail(
+                WsStatus::BufferTooSmall,
+                "ws_preview_render_frame",
+                format!(
+                    "output buffer too small: need {required_len} bytes for {width}x{height}, got {out_rgba_len}"
+                ),
+            );
+        }
+
+        let start = Instant::now();
+        let out_slice = unsafe { std::slice::from_raw_parts_mut(out_rgba_ptr, required_len) };
+        write_sentinel_frame(time_us, width, height, stride, out_slice);
+        let elapsed_ms = start.elapsed().as_secs_f32() * 1000.0;
+
+        unsafe {
+            *out_stride_bytes = stride;
+            *out_meta = WsFrameMetadata {
+                rendered_time_us: time_us,
+                backend_used: 0,
+                render_ms: elapsed_ms,
+                readback_ms: 0.0,
+                flags: FRAME_FLAG_SENTINEL,
+            };
+        }
+
+        WsStatus::Ok
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn ws_debug_trigger_panic(engine: *mut WsEngineHandle) -> WsStatus {
+    catch_ffi_panic("ws_debug_trigger_panic", || {
+        clear_last_error();
+        let _ = engine;
+        panic!("prototype panic test");
+    })
+}
