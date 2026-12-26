@@ -1,0 +1,494 @@
+<Window x:Class="WaveStudio.Proto.PreviewApp.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="WaveStudio Prototype B — Preview Bridge"
+        Width="1280"
+        Height="780"
+        MinWidth="1024"
+        MinHeight="680"
+        Background="{StaticResource Surface.Window}"
+        Foreground="{StaticResource Text.Primary}"
+        FontFamily="{StaticResource Font.Ui}"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        WindowStartupLocation="CenterScreen"
+        KeyDown="Window_KeyDown">
+
+    <Grid x:Name="RootLayoutGrid">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="44" />
+            <RowDefinition Height="32" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="28" />
+        </Grid.RowDefinitions>
+
+        <!-- Row 0: Studio Top Bar -->
+        <Border Grid.Row="0"
+                Background="{StaticResource Surface.Panel}"
+                BorderBrush="{StaticResource Border.Subtle}"
+                BorderThickness="0,0,0,1"
+                Padding="12,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Left: Studio Brand + Adapter Selector -->
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Path Width="16"
+                          Height="16"
+                          Stretch="Uniform"
+                          Fill="{StaticResource Accent.Primary}"
+                          Data="M 1 10 H 3 V 6 H 1 Z M 5 13 H 7 V 3 H 5 Z M 9 15 H 11 V 1 H 9 Z M 13 11 H 15 V 5 H 13 Z"
+                          VerticalAlignment="Center"
+                          Margin="0,0,8,0" />
+                    <TextBlock Text="WAVESTUDIO"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource Text.Primary}"
+                               VerticalAlignment="Center" />
+                    <Border Background="{StaticResource Surface.Input}"
+                            BorderBrush="{StaticResource Border.Subtle}"
+                            BorderThickness="1"
+                            CornerRadius="2"
+                            Padding="5,1"
+                            Margin="8,0,0,0"
+                            VerticalAlignment="Center">
+                        <TextBlock Text="PROTO B"
+                                   FontFamily="{StaticResource Font.Mono}"
+                                   FontSize="10"
+                                   Foreground="{StaticResource Text.Secondary}" />
+                    </Border>
+
+                    <Border Width="1"
+                            Height="18"
+                            Background="{StaticResource Border.Subtle}"
+                            Margin="12,0" />
+
+                    <TextBlock Text="ADAPTER"
+                               FontSize="11"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource Text.Secondary}"
+                               VerticalAlignment="Center"
+                               Margin="0,0,8,0" />
+                    <ComboBox x:Name="AdapterComboBox"
+                              Style="{StaticResource StudioComboBoxStyle}"
+                              Width="260"
+                              DisplayMemberPath="DisplayLabel"
+                              SelectionChanged="AdapterComboBox_SelectionChanged" />
+                </StackPanel>
+
+                <!-- Center: Quality Toggle + Play/Pause -->
+                <StackPanel Grid.Column="1"
+                            Orientation="Horizontal"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center">
+                    <TextBlock Text="QUALITY"
+                               FontSize="11"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource Text.Secondary}"
+                               VerticalAlignment="Center"
+                               Margin="0,0,8,0" />
+
+                    <Border Background="{StaticResource Surface.Input}"
+                            BorderBrush="{StaticResource Border.Default}"
+                            BorderThickness="1"
+                            CornerRadius="4"
+                            Padding="2">
+                        <StackPanel Orientation="Horizontal">
+                            <Button x:Name="QualityFullButton"
+                                    Content="Full"
+                                    Style="{StaticResource SegmentedButtonStyle}"
+                                    Tag="Active"
+                                    Click="QualityButton_Click" />
+                            <Button x:Name="QualityHalfButton"
+                                    Content="1/2"
+                                    Style="{StaticResource SegmentedButtonStyle}"
+                                    Click="QualityButton_Click" />
+                            <Button x:Name="QualityQuarterButton"
+                                    Content="1/4"
+                                    Style="{StaticResource SegmentedButtonStyle}"
+                                    Click="QualityButton_Click" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Width="1"
+                            Height="18"
+                            Background="{StaticResource Border.Subtle}"
+                            Margin="12,0" />
+
+                    <Button x:Name="PlayPauseButton"
+                            Style="{StaticResource StudioButtonStyle}"
+                            MinWidth="86"
+                            Click="PlayPauseButton_Click">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Path x:Name="PlayPauseGlyph"
+                                  Width="10"
+                                  Height="10"
+                                  Stretch="Uniform"
+                                  Fill="{StaticResource Text.Primary}"
+                                  Data="M 0 0 H 3 V 10 H 0 Z M 6 0 H 9 V 10 H 6 Z"
+                                  Margin="0,0,6,0"
+                                  VerticalAlignment="Center" />
+                            <TextBlock x:Name="PlayPauseLabel"
+                                       Text="Pause"
+                                       FontSize="12"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+
+                <!-- Right: Backend Status Pill -->
+                <Border Grid.Column="2"
+                        Background="{StaticResource Surface.Input}"
+                        BorderBrush="{StaticResource Border.Subtle}"
+                        BorderThickness="1"
+                        CornerRadius="4"
+                        Padding="10,0"
+                        Height="28"
+                        VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse x:Name="BackendStatusDot"
+                                 Width="7"
+                                 Height="7"
+                                 Fill="{StaticResource Status.Success}"
+                                 VerticalAlignment="Center"
+                                 Margin="0,0,7,0" />
+                        <TextBlock x:Name="BackendStatusPillText"
+                                   Text="DX12 GPU"
+                                   FontFamily="{StaticResource Font.Mono}"
+                                   FontSize="11"
+                                   FontWeight="Medium"
+                                   Foreground="{StaticResource Text.Primary}"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Border>
+
+        <!-- Row 1: Monospace Tabular Telemetry Readout Strip -->
+        <Border Grid.Row="1"
+                Background="{StaticResource Surface.TelemetryBar}"
+                BorderBrush="{StaticResource Border.Subtle}"
+                BorderThickness="0,0,0,1"
+                Padding="12,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="ADAPTER"
+                               FontFamily="{StaticResource Font.Mono}"
+                               FontSize="10"
+                               Foreground="{StaticResource Text.Muted}"
+                               VerticalAlignment="Center"
+                               Margin="0,0,6,0" />
+                    <TextBlock x:Name="ReadoutAdapter"
+                               Text="Initializing..."
+                               FontFamily="{StaticResource Font.Mono}"
+                               FontSize="11"
+                               Foreground="{StaticResource Text.Primary}"
+                               VerticalAlignment="Center" />
+
+                    <Border Width="1" Height="14" Background="{StaticResource Border.Subtle}" Margin="10,0" />
+
+                    <TextBlock Text="BACKEND"
+                               FontFamily="{StaticResource Font.Mono}"
+                               FontSize="10"
+                               Foreground="{StaticResource Text.Muted}"
+                               VerticalAlignment="Center"
+                               Margin="0,0,6,0" />
+                    <TextBlock x:Name="ReadoutBackend"
+                               Text="--"
+                               FontFamily="{StaticResource Font.Mono}"
+                               FontSize="11"
+                               Foreground="{StaticResource Text.Secondary}"
+                               VerticalAlignment="Center" />
+
+                    <Border Width="1" Height="14" Background="{StaticResource Border.Subtle}" Margin="10,0" />
+
+                    <TextBlock Text="RES"
+                               FontFamily="{StaticResource Font.Mono}"
+                               FontSize="10"
+                               Foreground="{StaticResource Text.Muted}"
+                               VerticalAlignment="Center"
+                               Margin="0,0,6,0" />
+                    <TextBlock x:Name="ReadoutResolution"
+                               Text="1920x1080"
+                               FontFamily="{StaticResource Font.Mono}"
+                               FontSize="11"
+                               Typography.NumeralAlignment="Tabular"
+                               Foreground="{StaticResource Text.Secondary}"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="FPS"
+                               FontFamily="{StaticResource Font.Mono}"
+                               FontSize="10"
+                               Foreground="{StaticResource Text.Muted}"
+                               VerticalAlignment="Center"
+                               Margin="0,0,5,0" />
+                    <TextBlock x:Name="ReadoutFps"
+                               Text="0.0"
+                               Width="46"
+                               FontFamily="{StaticResource Font.Mono}"
+                               FontSize="11"
+                               FontWeight="Medium"
+                               Typography.NumeralAlignment="Tabular"
+                               Foreground="{StaticResource Accent.Hover}"
+                               VerticalAlignment="Center" />
+
+                    <Border Width="1" Height="14" Background="{StaticResource Border.Subtle}" Margin="8,0" />
+
+                    <TextBlock Text="RENDER"
+                               FontFamily="{StaticResource Font.Mono}"
+                               FontSize="10"
+                               Foreground="{StaticResource Text.Muted}"
+                               VerticalAlignment="Center"
+                               Margin="0,0,5,0" />
+                    <TextBlock x:Name="ReadoutRenderMs"
+                               Text="0.00 ms"
+                               Width="58"
+                               FontFamily="{StaticResource Font.Mono}"
+                               FontSize="11"
+                               Typography.NumeralAlignment="Tabular"
+                               Foreground="{StaticResource Text.Primary}"
+                               VerticalAlignment="Center" />
+
+                    <Border Width="1" Height="14" Background="{StaticResource Border.Subtle}" Margin="8,0" />
+
+                    <TextBlock Text="READBACK"
+                               FontFamily="{StaticResource Font.Mono}"
+                               FontSize="10"
+                               Foreground="{StaticResource Text.Muted}"
+                               VerticalAlignment="Center"
+                               Margin="0,0,5,0" />
+                    <TextBlock x:Name="ReadoutReadbackMs"
+                               Text="0.00 ms"
+                               Width="58"
+                               FontFamily="{StaticResource Font.Mono}"
+                               FontSize="11"
+                               Typography.NumeralAlignment="Tabular"
+                               Foreground="{StaticResource Text.Primary}"
+                               VerticalAlignment="Center" />
+
+                    <Border Width="1" Height="14" Background="{StaticResource Border.Subtle}" Margin="8,0" />
+
+                    <TextBlock Text="WPF COPY"
+                               FontFamily="{StaticResource Font.Mono}"
+                               FontSize="10"
+                               Foreground="{StaticResource Text.Muted}"
+                               VerticalAlignment="Center"
+                               Margin="0,0,5,0" />
+                    <TextBlock x:Name="ReadoutCopyMs"
+                               Text="0.00 ms"
+                               Width="58"
+                               FontFamily="{StaticResource Font.Mono}"
+                               FontSize="11"
+                               Typography.NumeralAlignment="Tabular"
+                               Foreground="{StaticResource Text.Primary}"
+                               VerticalAlignment="Center" />
+
+                    <Border Width="1" Height="14" Background="{StaticResource Border.Subtle}" Margin="8,0" />
+
+                    <TextBlock Text="TOTAL"
+                               FontFamily="{StaticResource Font.Mono}"
+                               FontSize="10"
+                               Foreground="{StaticResource Text.Muted}"
+                               VerticalAlignment="Center"
+                               Margin="0,0,5,0" />
+                    <TextBlock x:Name="ReadoutTotalMs"
+                               Text="0.00 ms"
+                               Width="58"
+                               FontFamily="{StaticResource Font.Mono}"
+                               FontSize="11"
+                               FontWeight="Medium"
+                               Typography.NumeralAlignment="Tabular"
+                               Foreground="{StaticResource Text.Primary}"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Row 2: Preview Stage (Matte Charcoal Backdrop + 16:9 Surface + WPF Overlay Canvas) -->
+        <Grid x:Name="StageViewport"
+              Grid.Row="2"
+              Background="{StaticResource Surface.CanvasStage}"
+              SizeChanged="StageViewport_SizeChanged">
+            <Border x:Name="StageFrameBorder"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    BorderBrush="{StaticResource Border.Subtle}"
+                    BorderThickness="1"
+                    CornerRadius="0"
+                    Background="#000000"
+                    SnapsToDevicePixels="True">
+                <Grid x:Name="StageFrameGrid">
+                    <!-- Live wgpu WriteableBitmap Preview Surface -->
+                    <Image x:Name="PreviewImage"
+                           Panel.ZIndex="0"
+                           Stretch="Fill"
+                           RenderOptions.BitmapScalingMode="Linear"
+                           SnapsToDevicePixels="True" />
+
+                    <!-- Direct WPF Overlay Canvas (Zero Airspace Clipping) -->
+                    <Canvas x:Name="OverlayCanvas"
+                            Panel.ZIndex="10"
+                            Background="Transparent"
+                            ClipToBounds="True">
+                        <Line x:Name="GuideVertical"
+                              Stroke="#663B82F6"
+                              StrokeThickness="1"
+                              StrokeDashArray="4,3"
+                              Visibility="Collapsed"
+                              IsHitTestVisible="False" />
+                        <Line x:Name="GuideHorizontal"
+                              Stroke="#663B82F6"
+                              StrokeThickness="1"
+                              StrokeDashArray="4,3"
+                              Visibility="Collapsed"
+                              IsHitTestVisible="False" />
+
+                        <!-- Draggable Selection Box -->
+                        <Border x:Name="SelectionBoxBorder"
+                                Panel.ZIndex="15"
+                                BorderBrush="{StaticResource Accent.Primary}"
+                                BorderThickness="1.5"
+                                Background="#1C3B82F6"
+                                Cursor="SizeAll"
+                                MouseLeftButtonDown="SelectionBox_MouseLeftButtonDown"
+                                MouseMove="OverlayElement_MouseMove"
+                                MouseLeftButtonUp="OverlayElement_MouseLeftButtonUp"
+                                LostMouseCapture="OverlayElement_LostMouseCapture">
+                            <Grid>
+                                <!-- Corner registration hairlines inside box -->
+                                <Border HorizontalAlignment="Left"
+                                        VerticalAlignment="Top"
+                                        Background="{StaticResource Accent.Primary}"
+                                        CornerRadius="0,0,2,0"
+                                        Padding="6,2"
+                                        IsHitTestVisible="False">
+                                    <TextBlock Text="SPECTRUM LAYER  |  WPF OVERLAY"
+                                               FontFamily="{StaticResource Font.Mono}"
+                                               FontSize="10"
+                                               FontWeight="Medium"
+                                               Foreground="{StaticResource Text.OnAccent}" />
+                                </Border>
+                            </Grid>
+                        </Border>
+
+                        <!-- 4 Corner Resize Handles -->
+                        <Border x:Name="HandleNW"
+                                Panel.ZIndex="20"
+                                Width="10"
+                                Height="10"
+                                Background="{StaticResource Text.Primary}"
+                                BorderBrush="{StaticResource Accent.Primary}"
+                                BorderThickness="1.5"
+                                CornerRadius="1"
+                                Cursor="SizeNWSE"
+                                MouseLeftButtonDown="Handle_MouseLeftButtonDown"
+                                MouseMove="OverlayElement_MouseMove"
+                                MouseLeftButtonUp="OverlayElement_MouseLeftButtonUp"
+                                LostMouseCapture="OverlayElement_LostMouseCapture" />
+
+                        <Border x:Name="HandleNE"
+                                Panel.ZIndex="20"
+                                Width="10"
+                                Height="10"
+                                Background="{StaticResource Text.Primary}"
+                                BorderBrush="{StaticResource Accent.Primary}"
+                                BorderThickness="1.5"
+                                CornerRadius="1"
+                                Cursor="SizeNESW"
+                                MouseLeftButtonDown="Handle_MouseLeftButtonDown"
+                                MouseMove="OverlayElement_MouseMove"
+                                MouseLeftButtonUp="OverlayElement_MouseLeftButtonUp"
+                                LostMouseCapture="OverlayElement_LostMouseCapture" />
+
+                        <Border x:Name="HandleSW"
+                                Panel.ZIndex="20"
+                                Width="10"
+                                Height="10"
+                                Background="{StaticResource Text.Primary}"
+                                BorderBrush="{StaticResource Accent.Primary}"
+                                BorderThickness="1.5"
+                                CornerRadius="1"
+                                Cursor="SizeNESW"
+                                MouseLeftButtonDown="Handle_MouseLeftButtonDown"
+                                MouseMove="OverlayElement_MouseMove"
+                                MouseLeftButtonUp="OverlayElement_MouseLeftButtonUp"
+                                LostMouseCapture="OverlayElement_LostMouseCapture" />
+
+                        <Border x:Name="HandleSE"
+                                Panel.ZIndex="20"
+                                Width="10"
+                                Height="10"
+                                Background="{StaticResource Text.Primary}"
+                                BorderBrush="{StaticResource Accent.Primary}"
+                                BorderThickness="1.5"
+                                CornerRadius="1"
+                                Cursor="SizeNWSE"
+                                MouseLeftButtonDown="Handle_MouseLeftButtonDown"
+                                MouseMove="OverlayElement_MouseMove"
+                                MouseLeftButtonUp="OverlayElement_MouseLeftButtonUp"
+                                LostMouseCapture="OverlayElement_LostMouseCapture" />
+                    </Canvas>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- Row 3: Minimal Studio Footer Bar -->
+        <Border Grid.Row="3"
+                Background="{StaticResource Surface.Panel}"
+                BorderBrush="{StaticResource Border.Subtle}"
+                BorderThickness="0,1,0,0"
+                Padding="12,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="TIMECODE"
+                               FontFamily="{StaticResource Font.Mono}"
+                               FontSize="10"
+                               Foreground="{StaticResource Text.Muted}"
+                               VerticalAlignment="Center"
+                               Margin="0,0,6,0" />
+                    <TextBlock x:Name="ReadoutTimecode"
+                               Text="00:00.000"
+                               FontFamily="{StaticResource Font.Mono}"
+                               FontSize="11"
+                               Typography.NumeralAlignment="Tabular"
+                               Foreground="{StaticResource Text.Primary}"
+                               VerticalAlignment="Center" />
+
+                    <Border Width="1" Height="12" Background="{StaticResource Border.Subtle}" Margin="10,0" />
+
+                    <TextBlock x:Name="StatusHintText"
+                               Text="SPACE: PLAY/PAUSE  |  DRAG SELECTION BOX OR 4 CORNER HANDLES"
+                               FontFamily="{StaticResource Font.Mono}"
+                               FontSize="10"
+                               Foreground="{StaticResource Text.Muted}"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+
+                <TextBlock x:Name="ReadoutOverlayRect"
+                           Grid.Column="1"
+                           Text="OVERLAY X:0 Y:0  W:0 H:0"
+                           FontFamily="{StaticResource Font.Mono}"
+                           FontSize="10"
+                           Typography.NumeralAlignment="Tabular"
+                           Foreground="{StaticResource Text.Secondary}"
+                           VerticalAlignment="Center" />
+            </Grid>
+        </Border>
+    </Grid>
+</Window>
