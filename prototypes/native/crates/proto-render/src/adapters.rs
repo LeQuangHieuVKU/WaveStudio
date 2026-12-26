@@ -1,4 +1,14 @@
+use std::sync::{Mutex, MutexGuard};
+
 use crate::{AdapterMode, RenderError, RendererCapabilities};
+
+/// Serializes DX12 `wgpu::Instance` / adapter enumeration / WARP device creation and
+/// `Dx12Compiler::Fxc` (`d3dcompiler_47.dll`) shader compilation across threads in the same process.
+static DX12_INIT_LOCK: Mutex<()> = Mutex::new(());
+
+pub(crate) fn lock_dx12_init() -> MutexGuard<'static, ()> {
+    DX12_INIT_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 pub fn create_dx12_instance() -> wgpu::Instance {
     wgpu::Instance::new(&wgpu::InstanceDescriptor {
@@ -45,6 +55,7 @@ pub fn capabilities_from_adapter(adapter: &wgpu::Adapter) -> RendererCapabilitie
 }
 
 pub fn list_dx12_adapters() -> Vec<RendererCapabilities> {
+    let _dx12_guard = lock_dx12_init();
     let instance = create_dx12_instance();
     let mut result: Vec<RendererCapabilities> = Vec::new();
 

@@ -6,7 +6,7 @@ use std::time::Instant;
 use bytemuck::{Pod, Zeroable};
 use serde::Serialize;
 
-use crate::adapters::{create_dx12_instance, select_adapter};
+use crate::adapters::{create_dx12_instance, lock_dx12_init, select_adapter};
 use crate::text::TextOverlayRenderer;
 
 pub use crate::adapters::list_dx12_adapters;
@@ -165,6 +165,7 @@ fn compute_deterministic_spectrum(time_us: i64) -> ([f32; 64], f32) {
 
 impl ProtoRenderer {
     pub fn new(mode: AdapterMode) -> Result<Self, RenderError> {
+        let _dx12_guard = lock_dx12_init();
         let instance = create_dx12_instance();
         let (adapter, capabilities) = select_adapter(&instance, mode)?;
 
