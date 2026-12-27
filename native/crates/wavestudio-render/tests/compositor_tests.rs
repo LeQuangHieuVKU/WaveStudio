@@ -1,0 +1,777 @@
+use std::collections::HashMap;
+
+use wavestudio_core::{
+    AspectPreset, CanvasConfig, Clip, EffectBlendMode, EffectConfig, EffectTargeting,
+    EffectTargetingMode, EndBehavior, EngineProjectState, FadeOutCurve, FitMode, FrequencyBand,
+    ModulatedFloat, TextAlignment, TextConfig, TextWeight, TimeUs, TimingBehavior, Track,
+    TrackType, Transform, VisualizerConfig, VisualizerStyle, WorkArea, CURRENT_SCHEMA_VERSION,
+};
+use wavestudio_render::{
+    list_dx12_adapters, AdapterMode, EmptyMediaProvider, FrameAudioState, FrameMediaProvider,
+    MediaFrameRef, UnifiedCompositor,
+};
+
+fn fnv1a_hash(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for &b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+fn empty_project(width: u32, height: u32, tracks: Vec<Track>) -> EngineProjectState {
+    EngineProjectState {
+        schema_version: CURRENT_SCHEMA_VERSION,
+        project_id: "render-test".to_owned(),
+        name: "Render Test".to_owned(),
+        created_at_utc: String::new(),
+        updated_at_utc: String::new(),
+        canvas: CanvasConfig {
+            aspect_preset: if width > height {
+                AspectPreset::Landscape16x9
+            } else if height > width {
+                AspectPreset::Portrait9x16
+            } else {
+                AspectPreset::Square1x1
+            },
+            width,
+            height,
+            fps: 60,
+        },
+        work_area: WorkArea {
+            start_us: 0,
+            end_us: 10_000_000,
+        },
+        primary_audio_asset_id: None,
+        assets: Vec::new(),
+        tracks,
+    }
+}
+
+fn make_visualizer_clip(id: &str, style: VisualizerStyle) -> Clip {
+    Clip {
+        id: id.to_owned(),
+        name: id.to_owned(),
+        clip_type: TrackType::Visualizer,
+        asset_id: None,
+        enabled: true,
+        start_us: 0,
+        duration_us: 10_000_000,
+        source_in_us: 0,
+        source_out_us: 10_000_000,
+        timing_behavior: TimingBehavior::FullTrack,
+        end_behavior: EndBehavior::HoldLastFrame,
+        fit_mode: None,
+        crop: None,
+        playback_speed: 1.0,
+        volume: 1.0,
+        video_audio: None,
+        transform: Some(Transform {
+            x: ModulatedFloat::constant(0.5),
+            y: ModulatedFloat::constant(0.58),
+            scale: ModulatedFloat::constant(1.0),
+            opacity: ModulatedFloat::constant(1.0),
+        }),
+        visualizer: Some(VisualizerConfig {
+            style,
+            primary_color: "#3B82F6".to_owned(),
+            secondary_color: "#EC4899".to_owned(),
+            size: 0.45,
+            bar_count: 64,
+            bar_thickness: 4.0,
+            bar_gap: 2.0,
+            corner_radius: 2.0,
+            mirrored: false,
+            radius: None,
+            baseline: None,
+            line_thickness: Some(4.0),
+            amplitude: Some(0.9),
+            audio_source: "ProjectAudio".to_owned(),
+            frequency_band: FrequencyBand::FullSpectrum,
+            frequency_min_hz: 30.0,
+            frequency_max_hz: 12000.0,
+            sensitivity: ModulatedFloat::constant(1.2),
+            smoothing: 0.35,
+            intensity: ModulatedFloat::constant(1.0),
+        }),
+        effect: None,
+        text: None,
+    }
+}
+
+fn make_text_clip(id: &str, content: &str, y_norm: f64, font_size: f64) -> Clip {
+    Clip {
+        id: id.to_owned(),
+        name: id.to_owned(),
+        clip_type: TrackType::Text,
+        asset_id: None,
+        enabled: true,
+        start_us: 0,
+        duration_us: 10_000_000,
+        source_in_us: 0,
+        source_out_us: 10_000_000,
+        timing_behavior: TimingBehavior::FullTrack,
+        end_behavior: EndBehavior::HoldLastFrame,
+        fit_mode: None,
+        crop: None,
+        playback_speed: 1.0,
+        volume: 1.0,
+        video_audio: None,
+        transform: Some(Transform {
+            x: ModulatedFloat::constant(0.5),
+            y: ModulatedFloat::constant(y_norm),
+            scale: ModulatedFloat::constant(1.0),
+            opacity: ModulatedFloat::constant(1.0),
+        }),
+        visualizer: None,
+        effect: None,
+        text: Some(TextConfig {
+            content: content.to_owned(),
+            font_family: "Segoe UI".to_owned(),
+            font_size,
+            font_weight: TextWeight::Bold,
+            alignment: TextAlignment::Center,
+            color: "#FFFFFF".to_owned(),
+        }),
+    }
+}
+
+fn make_image_clip(id: &str, fit_mode: FitMode) -> Clip {
+    Clip {
+        id: id.to_owned(),
+        name: id.to_owned(),
+        clip_type: TrackType::Image,
+        asset_id: Some(id.to_owned()),
+        enabled: true,
+        start_us: 0,
+        duration_us: 10_000_000,
+        source_in_us: 0,
+        source_out_us: 10_000_000,
+        timing_behavior: TimingBehavior::FullTrack,
+        end_behavior: EndBehavior::HoldLastFrame,
+        fit_mode: Some(fit_mode),
+        crop: None,
+        playback_speed: 1.0,
+        volume: 1.0,
+        video_audio: None,
+        transform: Some(Transform::default()),
+        visualizer: None,
+        effect: None,
+        text: None,
+    }
+}
+
+struct InMemoryMediaProvider {
+    frames: HashMap<String, (u32, u32, Vec<u8>)>,
+}
+
+impl FrameMediaProvider for InMemoryMediaProvider {
+    fn resolve_clip_frame<'a>(
+        &'a self,
+        clip: &Clip,
+        _time_us: TimeUs,
+    ) -> Option<MediaFrameRef<'a>> {
+        let (w, h, rgba) = self.frames.get(&clip.id)?;
+        Some(MediaFrameRef {
+            width: *w,
+            height: *h,
+            rgba: rgba.as_slice(),
+            content_key: 1,
+        })
+    }
+}
+
+fn make_solid_rgba(w: u32, h: u32, rgba: [u8; 4]) -> Vec<u8> {
+    let mut out = vec![0u8; (w * h * 4) as usize];
+    for px in out.chunks_exact_mut(4) {
+        px.copy_from_slice(&rgba);
+    }
+    out
+}
+
+#[test]
+fn warp_adapter_and_parallel_init_safety() {
+    let adapters = list_dx12_adapters();
+    assert!(!adapters.is_empty(), "expected at least one DX12/WARP adapter");
+
+    // 4 threads concurrently initializing WARP compositors under DX12_INIT_LOCK
+    let handles: Vec<_> = (0..4)
+        .map(|i| {
+            std::thread::spawn(move || {
+                let mut comp = UnifiedCompositor::new(AdapterMode::WarpSoftware).unwrap();
+                assert!(comp.capabilities().is_software_fallback);
+                let project = empty_project(
+                    160,
+                    90,
+                    vec![Track {
+                        id: "t_viz".to_owned(),
+                        name: "Viz".to_owned(),
+                        track_type: TrackType::Visualizer,
+                        z_order: 10,
+                        is_visible: true,
+                        is_muted: false,
+                        is_locked: false,
+                        clips: vec![make_visualizer_clip("c_viz", VisualizerStyle::Spectrum)],
+                    }],
+                );
+                let audio = FrameAudioState::deterministic_synthetic(i * 250_000);
+                let mut buf = vec![0u8; 160 * 90 * 4];
+                comp.render_frame(
+                    &project,
+                    i * 250_000,
+                    &audio,
+                    &EmptyMediaProvider,
+                    160,
+                    90,
+                    false,
+                    &mut buf,
+                )
+                .unwrap();
+                assert!(buf.chunks_exact(4).any(|p| p[0] > 0 || p[1] > 0 || p[2] > 0));
+            })
+        })
+        .collect();
+
+    for h in handles {
+        h.join().expect("parallel WARP init thread panicked");
+    }
+}
+
+#[test]
+fn all_below_bass_pulse_leaves_text_above_unaffected() {
+    let mut comp = UnifiedCompositor::new(AdapterMode::WarpSoftware).unwrap();
+    let w = 320u32;
+    let h = 180u32;
+    let audio = FrameAudioState {
+        bass: 0.95,
+        ..FrameAudioState::deterministic_synthetic(500_000)
+    };
+
+    let build_project = |pulse_enabled: bool| {
+        empty_project(
+            w,
+            h,
+            vec![
+                Track {
+                    id: "t_viz".to_owned(),
+                    name: "Spectrum".to_owned(),
+                    track_type: TrackType::Visualizer,
+                    z_order: 10,
+                    is_visible: true,
+                    is_muted: false,
+                    is_locked: false,
+                    clips: vec![make_visualizer_clip("c_viz", VisualizerStyle::Spectrum)],
+                },
+                Track {
+                    id: "t_fx".to_owned(),
+                    name: "Bass Pulse".to_owned(),
+                    track_type: TrackType::Effect,
+                    z_order: 20,
+                    is_visible: true,
+                    is_muted: false,
+                    is_locked: false,
+                    clips: vec![Clip {
+                        id: "c_pulse".to_owned(),
+                        name: "Bass Pulse".to_owned(),
+                        clip_type: TrackType::Effect,
+                        asset_id: None,
+                        enabled: pulse_enabled,
+                        start_us: 0,
+                        duration_us: 10_000_000,
+                        source_in_us: 0,
+                        source_out_us: 10_000_000,
+                        timing_behavior: TimingBehavior::FullTrack,
+                        end_behavior: EndBehavior::HoldLastFrame,
+                        fit_mode: None,
+                        crop: None,
+                        playback_speed: 1.0,
+                        volume: 1.0,
+                        video_audio: None,
+                        transform: None,
+                        visualizer: None,
+                        effect: Some(EffectConfig::BassPulse {
+                            targeting: EffectTargeting {
+                                mode: EffectTargetingMode::AllBelow,
+                                target_track_ids: vec![],
+                            },
+                            audio_source: "ProjectAudio".to_owned(),
+                            frequency_band: FrequencyBand::Bass,
+                            sensitivity: ModulatedFloat::constant(1.5),
+                            intensity: ModulatedFloat::constant(1.0),
+                            min_scale: ModulatedFloat::constant(1.0),
+                            max_scale: ModulatedFloat::constant(1.20),
+                            attack_ms: 15.0,
+                            release_ms: 120.0,
+                            smoothing: 0.2,
+                        }),
+                        text: None,
+                    }],
+                },
+                Track {
+                    id: "t_text".to_owned(),
+                    name: "Top Title".to_owned(),
+                    track_type: TrackType::Text,
+                    z_order: 30,
+                    is_visible: true,
+                    is_muted: false,
+                    is_locked: false,
+                    clips: vec![make_text_clip("c_text", "WAVESTUDIO", 0.14, 60.0)],
+                },
+            ],
+        )
+    };
+
+    let mut no_pulse = vec![0u8; (w * h * 4) as usize];
+    let mut with_pulse = vec![0u8; (w * h * 4) as usize];
+    comp.render_frame(
+        &build_project(false),
+        500_000,
+        &audio,
+        &EmptyMediaProvider,
+        w,
+        h,
+        false,
+        &mut no_pulse,
+    )
+    .unwrap();
+    comp.render_frame(
+        &build_project(true),
+        500_000,
+        &audio,
+        &EmptyMediaProvider,
+        w,
+        h,
+        false,
+        &mut with_pulse,
+    )
+    .unwrap();
+
+    // Top 25% band contains the Text clip above BassPulse -> MUST be 100% bit-identical!
+    let top_band_bytes = ((h / 4) * w * 4) as usize;
+    assert!(
+        no_pulse[..top_band_bytes].chunks_exact(4).any(|p| p[0] > 180),
+        "expected bright text pixels in top band"
+    );
+    assert_eq!(
+        &no_pulse[..top_band_bytes],
+        &with_pulse[..top_band_bytes],
+        "Text layer stacked ABOVE AllBelow BassPulse must remain bit-identical"
+    );
+
+    // Lower 50% band contains the Spectrum below BassPulse -> MUST differ due to zoom!
+    let lower_start = ((h / 2) * w * 4) as usize;
+    assert_ne!(
+        &no_pulse[lower_start..],
+        &with_pulse[lower_start..],
+        "Spectrum layer below AllBelow BassPulse must visibly pulse"
+    );
+}
+
+#[test]
+fn specific_track_beat_flash_is_alpha_masked_and_isolates_target() {
+    let mut comp = UnifiedCompositor::new(AdapterMode::WarpSoftware).unwrap();
+    let w = 240u32;
+    let h = 160u32;
+
+    // Dark-blue opaque background + small centered green square with transparent surround
+    let bg_rgba = make_solid_rgba(16, 16, [10, 20, 90, 255]);
+    let mut badge_rgba = vec![0u8; (w * h * 4) as usize];
+    for y in 60..100 {
+        for x in 100..140 {
+            let off = ((y * w + x) * 4) as usize;
+            badge_rgba[off..off + 4].copy_from_slice(&[20, 140, 40, 255]);
+        }
+    }
+    let media = InMemoryMediaProvider {
+        frames: HashMap::from([
+            ("c_bg".to_owned(), (16, 16, bg_rgba)),
+            ("c_badge".to_owned(), (w, h, badge_rgba)),
+        ]),
+    };
+
+    // Exact beat timestamp at 1_000_000 us so flash_alpha = 0.8
+    let audio = FrameAudioState {
+        beat_timestamps_us: vec![1_000_000],
+        ..FrameAudioState::default()
+    };
+
+    let build = |flash_enabled: bool| {
+        empty_project(
+            w,
+            h,
+            vec![
+                Track {
+                    id: "t_bg".to_owned(),
+                    name: "Bg".to_owned(),
+                    track_type: TrackType::Image,
+                    z_order: 10,
+                    is_visible: true,
+                    is_muted: false,
+                    is_locked: false,
+                    clips: vec![make_image_clip("c_bg", FitMode::Stretch)],
+                },
+                Track {
+                    id: "t_badge".to_owned(),
+                    name: "Badge".to_owned(),
+                    track_type: TrackType::Image,
+                    z_order: 20,
+                    is_visible: true,
+                    is_muted: false,
+                    is_locked: false,
+                    clips: vec![make_image_clip("c_badge", FitMode::Stretch)],
+                },
+                Track {
+                    id: "t_fx".to_owned(),
+                    name: "Targeted Flash".to_owned(),
+                    track_type: TrackType::Effect,
+                    z_order: 30,
+                    is_visible: true,
+                    is_muted: false,
+                    is_locked: false,
+                    clips: vec![Clip {
+                        id: "c_flash".to_owned(),
+                        name: "Beat Flash".to_owned(),
+                        clip_type: TrackType::Effect,
+                        asset_id: None,
+                        enabled: flash_enabled,
+                        start_us: 0,
+                        duration_us: 10_000_000,
+                        source_in_us: 0,
+                        source_out_us: 10_000_000,
+                        timing_behavior: TimingBehavior::FullTrack,
+                        end_behavior: EndBehavior::HoldLastFrame,
+                        fit_mode: None,
+                        crop: None,
+                        playback_speed: 1.0,
+                        volume: 1.0,
+                        video_audio: None,
+                        transform: None,
+                        visualizer: None,
+                        effect: Some(EffectConfig::BeatFlash {
+                            targeting: EffectTargeting {
+                                mode: EffectTargetingMode::SpecificTrack,
+                                target_track_ids: vec!["t_badge".to_owned()],
+                            },
+                            audio_source: "ProjectAudio".to_owned(),
+                            beat_sensitivity: 0.65,
+                            flash_duration_ms: 140.0,
+                            flash_intensity: ModulatedFloat::constant(0.8),
+                            fade_out_ms: 120.0,
+                            fade_out_curve: FadeOutCurve::EaseOut,
+                            color: "#FFFFFF".to_owned(),
+                            blend_mode: EffectBlendMode::Add,
+                        }),
+                        text: None,
+                    }],
+                },
+            ],
+        )
+    };
+
+    let mut base = vec![0u8; (w * h * 4) as usize];
+    let mut flashed = vec![0u8; (w * h * 4) as usize];
+    comp.render_frame(&build(false), 1_000_000, &audio, &media, w, h, false, &mut base)
+        .unwrap();
+    comp.render_frame(&build(true), 1_000_000, &audio, &media, w, h, false, &mut flashed)
+        .unwrap();
+
+    // Outside badge (pixel 10,10): must remain untouched dark-blue [10, 20, 90, 255]
+    // proving BOTH target isolation AND alpha masking (`flash_alpha * src.a == 0`).
+    let bg_off = ((10 * w + 10) * 4) as usize;
+    assert_eq!(&base[bg_off..bg_off + 4], &[10, 20, 90, 255]);
+    assert_eq!(
+        &flashed[bg_off..bg_off + 4],
+        &[10, 20, 90, 255],
+        "untargeted background / transparent alpha region must not flash"
+    );
+
+    // Inside badge (pixel 120,80): Add blend with white 0.8 must visibly brighten!
+    let fg_off = ((80 * w + 120) * 4) as usize;
+    assert_eq!(&base[fg_off..fg_off + 4], &[20, 140, 40, 255]);
+    assert!(
+        flashed[fg_off] > 200 && flashed[fg_off + 1] > 240 && flashed[fg_off + 2] > 200,
+        "targeted opaque pixels must brighten on beat flash, got {:?}",
+        &flashed[fg_off..fg_off + 4]
+    );
+}
+
+#[test]
+fn all_three_visualizers_render_deterministically() {
+    let mut comp = UnifiedCompositor::new(AdapterMode::WarpSoftware).unwrap();
+    let w = 320u32;
+    let h = 180u32;
+    let audio = FrameAudioState::deterministic_synthetic(750_000);
+
+    let mut style_hashes = Vec::new();
+    for style in [
+        VisualizerStyle::Circle,
+        VisualizerStyle::Spectrum,
+        VisualizerStyle::Waveform,
+    ] {
+        let project = empty_project(
+            w,
+            h,
+            vec![Track {
+                id: "t_viz".to_owned(),
+                name: "Viz".to_owned(),
+                track_type: TrackType::Visualizer,
+                z_order: 10,
+                is_visible: true,
+                is_muted: false,
+                is_locked: false,
+                clips: vec![make_visualizer_clip("c_viz", style)],
+            }],
+        );
+        let mut a = vec![0u8; (w * h * 4) as usize];
+        let mut b = vec![0u8; (w * h * 4) as usize];
+        comp.render_frame(&project, 750_000, &audio, &EmptyMediaProvider, w, h, false, &mut a)
+            .unwrap();
+        comp.render_frame(&project, 750_000, &audio, &EmptyMediaProvider, w, h, false, &mut b)
+            .unwrap();
+
+        let lit_pixels = a
+            .chunks_exact(4)
+            .filter(|p| p[0] > 10 || p[1] > 10 || p[2] > 10)
+            .count();
+        assert!(lit_pixels > 100, "style {style:?} produced too few lit pixels ({lit_pixels})");
+        assert_eq!(a, b, "style {style:?} must be bit-for-bit deterministic");
+        style_hashes.push(fnv1a_hash(&a));
+    }
+
+    assert_ne!(style_hashes[0], style_hashes[1]);
+    assert_ne!(style_hashes[1], style_hashes[2]);
+    assert_ne!(style_hashes[0], style_hashes[2]);
+}
+
+#[test]
+fn preview_and_export_produce_identical_pixel_hash_at_same_resolution() {
+    let mut comp = UnifiedCompositor::new(AdapterMode::WarpSoftware).unwrap();
+    let w = 480u32;
+    let h = 270u32;
+    let audio = FrameAudioState::deterministic_synthetic(1_000_000);
+
+    let project = empty_project(
+        w,
+        h,
+        vec![
+            Track {
+                id: "t_viz".to_owned(),
+                name: "Circle".to_owned(),
+                track_type: TrackType::Visualizer,
+                z_order: 10,
+                is_visible: true,
+                is_muted: false,
+                is_locked: false,
+                clips: vec![make_visualizer_clip("c_viz", VisualizerStyle::Circle)],
+            },
+            Track {
+                id: "t_fx".to_owned(),
+                name: "Flash".to_owned(),
+                track_type: TrackType::Effect,
+                z_order: 20,
+                is_visible: true,
+                is_muted: false,
+                is_locked: false,
+                clips: vec![Clip {
+                    id: "c_flash".to_owned(),
+                    name: "Flash".to_owned(),
+                    clip_type: TrackType::Effect,
+                    asset_id: None,
+                    enabled: true,
+                    start_us: 0,
+                    duration_us: 10_000_000,
+                    source_in_us: 0,
+                    source_out_us: 10_000_000,
+                    timing_behavior: TimingBehavior::FullTrack,
+                    end_behavior: EndBehavior::HoldLastFrame,
+                    fit_mode: None,
+                    crop: None,
+                    playback_speed: 1.0,
+                    volume: 1.0,
+                    video_audio: None,
+                    transform: None,
+                    visualizer: None,
+                    effect: Some(EffectConfig::BeatFlash {
+                        targeting: EffectTargeting::default(),
+                        audio_source: "ProjectAudio".to_owned(),
+                        beat_sensitivity: 0.65,
+                        flash_duration_ms: 140.0,
+                        flash_intensity: ModulatedFloat::constant(0.35),
+                        fade_out_ms: 120.0,
+                        fade_out_curve: FadeOutCurve::EaseOut,
+                        color: "#FFFFFF".to_owned(),
+                        blend_mode: EffectBlendMode::Screen,
+                    }),
+                    text: None,
+                }],
+            },
+            Track {
+                id: "t_text".to_owned(),
+                name: "Title".to_owned(),
+                track_type: TrackType::Text,
+                z_order: 30,
+                is_visible: true,
+                is_muted: false,
+                is_locked: false,
+                clips: vec![make_text_clip("c_text", "PARITY CHECK", 0.2, 48.0)],
+            },
+        ],
+    );
+
+    let mut preview = vec![0u8; (w * h * 4) as usize];
+    let mut export = vec![0u8; (w * h * 4) as usize];
+    comp.render_preview_frame(
+        &project,
+        1_000_000,
+        &audio,
+        &EmptyMediaProvider,
+        w,
+        h,
+        false,
+        &mut preview,
+    )
+    .unwrap();
+    comp.render_export_frame(
+        &project,
+        1_000_000,
+        &audio,
+        &EmptyMediaProvider,
+        w,
+        h,
+        &mut export,
+    )
+    .unwrap();
+
+    assert_eq!(fnv1a_hash(&preview), fnv1a_hash(&export));
+    assert_eq!(preview, export);
+}
+
+#[test]
+fn short_edge_text_scaling_matches_across_aspect_ratios() {
+    let mut comp = UnifiedCompositor::new(AdapterMode::WarpSoftware).unwrap();
+    let audio = FrameAudioState::default();
+
+    let measure_glyph_bbox_height = |comp: &mut UnifiedCompositor, w: u32, h: u32| -> u32 {
+        let project = empty_project(
+            w,
+            h,
+            vec![Track {
+                id: "t_text".to_owned(),
+                name: "Title".to_owned(),
+                track_type: TrackType::Text,
+                z_order: 10,
+                is_visible: true,
+                is_muted: false,
+                is_locked: false,
+                clips: vec![make_text_clip("c_text", "WAVESTUDIO", 0.5, 64.0)],
+            }],
+        );
+        let mut buf = vec![0u8; (w * h * 4) as usize];
+        comp.render_frame(&project, 0, &audio, &EmptyMediaProvider, w, h, false, &mut buf)
+            .unwrap();
+
+        let mut min_y = h;
+        let mut max_y = 0u32;
+        for y in 0..h {
+            for x in 0..w {
+                let off = ((y * w + x) * 4) as usize;
+                if buf[off] > 40 || buf[off + 1] > 40 || buf[off + 2] > 40 {
+                    min_y = min_y.min(y);
+                    max_y = max_y.max(y);
+                }
+            }
+        }
+        assert!(max_y > min_y, "no visible text pixels found for {w}x{h}");
+        max_y - min_y + 1
+    };
+
+    // All three aspect ratios share short edge == 540px -> identical glyph height!
+    let h_16_9 = measure_glyph_bbox_height(&mut comp, 960, 540);
+    let h_9_16 = measure_glyph_bbox_height(&mut comp, 540, 960);
+    let h_1_1 = measure_glyph_bbox_height(&mut comp, 540, 540);
+
+    assert_eq!(h_16_9, h_9_16);
+    assert_eq!(h_16_9, h_1_1);
+}
+
+#[test]
+fn effect_respects_timeline_start_end_boundaries() {
+    let mut comp = UnifiedCompositor::new(AdapterMode::WarpSoftware).unwrap();
+    let w = 160u32;
+    let h = 90u32;
+
+    let audio = FrameAudioState {
+        beat_timestamps_us: vec![999_999, 1_500_000, 2_000_000],
+        ..FrameAudioState::default()
+    };
+
+    let fx_clip = Clip {
+        id: "c_flash".to_owned(),
+        name: "Windowed Flash".to_owned(),
+        clip_type: TrackType::Effect,
+        asset_id: None,
+        enabled: true,
+        start_us: 1_000_000,
+        duration_us: 1_000_000, // active strictly on [1_000_000, 2_000_000)
+        source_in_us: 0,
+        source_out_us: 1_000_000,
+        timing_behavior: TimingBehavior::FixedDuration,
+        end_behavior: EndBehavior::HoldLastFrame,
+        fit_mode: None,
+        crop: None,
+        playback_speed: 1.0,
+        volume: 1.0,
+        video_audio: None,
+        transform: None,
+        visualizer: None,
+        effect: Some(EffectConfig::BeatFlash {
+            targeting: EffectTargeting::default(),
+            audio_source: "ProjectAudio".to_owned(),
+            beat_sensitivity: 0.65,
+            flash_duration_ms: 140.0,
+            flash_intensity: ModulatedFloat::constant(0.9),
+            fade_out_ms: 120.0,
+            fade_out_curve: FadeOutCurve::Linear,
+            color: "#FFFFFF".to_owned(),
+            blend_mode: EffectBlendMode::Add,
+        }),
+        text: None,
+    };
+
+    let project = empty_project(
+        w,
+        h,
+        vec![Track {
+            id: "t_fx".to_owned(),
+            name: "FX".to_owned(),
+            track_type: TrackType::Effect,
+            z_order: 20,
+            is_visible: true,
+            is_muted: false,
+            is_locked: false,
+            clips: vec![fx_clip],
+        }],
+    );
+
+    let mut before = vec![0u8; (w * h * 4) as usize];
+    let mut inside = vec![0u8; (w * h * 4) as usize];
+    let mut at_end = vec![0u8; (w * h * 4) as usize];
+
+    comp.render_frame(&project, 999_999, &audio, &EmptyMediaProvider, w, h, false, &mut before)
+        .unwrap();
+    comp.render_frame(&project, 1_500_000, &audio, &EmptyMediaProvider, w, h, false, &mut inside)
+        .unwrap();
+    comp.render_frame(&project, 2_000_000, &audio, &EmptyMediaProvider, w, h, false, &mut at_end)
+        .unwrap();
+
+    // Before start and at exact end (half-open): opaque black [0, 0, 0, 255]
+    assert_eq!(&before[0..4], &[0, 0, 0, 255]);
+    assert_eq!(&at_end[0..4], &[0, 0, 0, 255]);
+    // Inside [1_000_000, 2_000_000): bright white flash!
+    assert!(
+        inside[0] > 200 && inside[1] > 200 && inside[2] > 200,
+        "expected bright flash inside clip window, got {:?}",
+        &inside[0..4]
+    );
+}

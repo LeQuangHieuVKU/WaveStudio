@@ -1,0 +1,1785 @@
+pub mod adapters;
+pub mod color;
+mod text;
+
+use std::collections::HashMap;
+use std::time::Instant;
+
+use bytemuck::{Pod, Zeroable};
+use thiserror::Error;
+use wavestudio_core::{
+    fit_dimensions, scale_by_short_edge, Clip, Crop, EffectBlendMode, EffectConfig,
+    EffectTargetingMode, EngineError, EngineProjectState, FadeOutCurve, FitMode, FrequencyBand,
+    TimeUs, TrackType, Transform, VisualizerConfig, VisualizerStyle,
+};
+
+use crate::adapters::{create_dx12_instance, lock_dx12_init, select_adapter};
+use crate::color::parse_hex_rgba_f32;
+use crate::text::TextRasterizer;
+
+pub use crate::adapters::{list_dx12_adapters, AdapterMode, RendererCapabilities};
+
+const COPY_ROW_ALIGN: u32 = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+const MAX_CACHED_MEDIA_TEXTURES: usize = 32;
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RenderTimings {
+    pub render_ms: f32,
+    pub readback_ms: f32,
+}
+
+#[derive(Debug, Error)]
+pub enum RenderError {
+    #[error("DX12 adapter not found: {0}")]
+    AdapterNotFound(String),
+
+    #[error("DX12 device initialization failed: {0}")]
+    DeviceInit(String),
+
+    #[error("invalid render dimensions: {0}")]
+    InvalidDimensions(String),
+
+    #[error("output buffer too small: need {required} bytes, got {actual}")]
+    BufferTooSmall { required: usize, actual: usize },
+
+    #[error("GPU staging readback failed: {0}")]
+    ReadbackFailed(String),
+}
+
+impl From<RenderError> for EngineError {
+    fn from(err: RenderError) -> Self {
+        match err {
+            RenderError::InvalidDimensions(msg) => EngineError::InvalidArgument(msg),
+            RenderError::BufferTooSmall { required, actual } => {
+                EngineError::BufferTooSmall { required, actual }
+            }
+            other => EngineError::GpuAdapter(other.to_string()),
+        }
+    }
+}
+
+/// Deterministic audio snapshot for a single frame timestamp `time_us`.
+#[derive(Debug, Clone)]
+pub struct FrameAudioState {
+    pub bass: f32,
+    pub mid: f32,
+    pub treble: f32,
+    pub spectrum_bins: [f32; 128],
+    pub waveform_samples: [f32; 128],
+    pub beat_timestamps_us: Vec<TimeUs>,
+}
+
+impl Default for FrameAudioState {
+    fn default() -> Self {
+        Self {
+            bass: 0.0,
+            mid: 0.0,
+            treble: 0.0,
+            spectrum_bins: [0.0; 128],
+            waveform_samples: [0.0; 128],
+            beat_timestamps_us: Vec::new(),
+        }
+    }
+}
+
+impl FrameAudioState {
+    /// Deterministic synthetic audio state for smoke tests and audio-less preview.
+    pub fn deterministic_synthetic(time_us: TimeUs) -> Self {
+        let t = (time_us as f64) * 1e-6;
+        let beat_phase = (t * 2.0).rem_euclid(1.0);
+        let beat_env = (-beat_phase * 5.0).exp();
+
+        let mut spectrum_bins = [0.0f32; 128];
+        for (i, slot) in spectrum_bins.iter_mut().enumerate() {
+            let u = i as f64 / 127.0;
+            let bass_w = (1.0 - u).powf(2.0);
+            let wave = 0.5 + 0.5 * (t * 4.0 + u * 16.0).sin();
+            *slot = (0.12 + bass_w * (0.25 + 0.6 * beat_env) + 0.25 * wave).clamp(0.05, 1.0) as f32;
+        }
+
+        let mut waveform_samples = [0.0f32; 128];
+        for (i, slot) in waveform_samples.iter_mut().enumerate() {
+            let u = i as f64 / 127.0;
+            let s = 0.65 * (std::f64::consts::TAU * (2.0 * u + t * 3.0)).sin()
+                + 0.25 * (std::f64::consts::TAU * (7.0 * u - t * 5.0)).cos();
+            *slot = s.clamp(-1.0, 1.0) as f32;
+        }
+
+        let bass = (spectrum_bins[..16].iter().sum::<f32>() / 16.0).clamp(0.0, 1.0);
+        let mid = (spectrum_bins[16..64].iter().sum::<f32>() / 48.0).clamp(0.0, 1.0);
+        let treble = (spectrum_bins[64..].iter().sum::<f32>() / 64.0).clamp(0.0, 1.0);
+
+        Self {
+            bass,
+            mid,
+            treble,
+            spectrum_bins,
+            waveform_samples,
+            beat_timestamps_us: vec![0, 500_000, 1_000_000, 1_500_000, 2_000_000],
+        }
+    }
+
+    pub fn band_level(&self, band: FrequencyBand) -> f32 {
+        match band {
+            FrequencyBand::Bass => self.bass,
+            FrequencyBand::Mid => self.mid,
+            FrequencyBand::Treble => self.treble,
+            FrequencyBand::FullSpectrum => (self.bass + self.mid + self.treble) / 3.0,
+        }
+    }
+}
+
+/// Borrowed decoded RGBA8 media frame supplied by `FrameMediaProvider`.
+pub struct MediaFrameRef<'a> {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: &'a [u8],
+    pub content_key: u64,
+}
+
+/// Media texture provider trait decoupling `wavestudio-render` from disk/FFmpeg I/O.
+pub trait FrameMediaProvider {
+    fn resolve_clip_frame<'a>(
+        &'a self,
+        clip: &Clip,
+        time_us: TimeUs,
+    ) -> Option<MediaFrameRef<'a>>;
+}
+
+pub struct EmptyMediaProvider;
+
+impl FrameMediaProvider for EmptyMediaProvider {
+    fn resolve_clip_frame<'a>(
+        &'a self,
+        _clip: &Clip,
+        _time_us: TimeUs,
+    ) -> Option<MediaFrameRef<'a>> {
+        None
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct BlitTransformUniforms {
+    dst_rect: [f32; 4],
+    uv_rect: [f32; 4],
+    params: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct SpectrumUniforms {
+    canvas_and_pos: [f32; 4],
+    layout: [f32; 4],
+    style_params: [f32; 4],
+    primary_color: [f32; 4],
+    secondary_color: [f32; 4],
+    bars: [[f32; 4]; 32],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct CircleUniforms {
+    canvas_and_pos: [f32; 4],
+    layout: [f32; 4],
+    style_params: [f32; 4],
+    primary_color: [f32; 4],
+    secondary_color: [f32; 4],
+    bars: [[f32; 4]; 32],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct WaveformUniforms {
+    canvas_and_pos: [f32; 4],
+    layout: [f32; 4],
+    style_params: [f32; 4],
+    primary_color: [f32; 4],
+    secondary_color: [f32; 4],
+    samples: [[f32; 4]; 32],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct BassPulseUniforms {
+    pulse_scale: f32,
+    bass_energy: f32,
+    preserve_alpha: f32,
+    _pad0: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct BeatFlashUniforms {
+    color: [f32; 4],
+    params: [f32; 4],
+}
+
+struct CachedMediaTexture {
+    width: u32,
+    height: u32,
+    content_key: u64,
+    _texture: wgpu::Texture,
+    view: wgpu::TextureView,
+}
+
+struct RenderTargets {
+    width: u32,
+    height: u32,
+    padded_bytes_per_row: u32,
+    canvas_a: wgpu::Texture,
+    canvas_a_view: wgpu::TextureView,
+    canvas_b: wgpu::Texture,
+    canvas_b_view: wgpu::TextureView,
+    _scratch_a: wgpu::Texture,
+    scratch_a_view: wgpu::TextureView,
+    _scratch_b: wgpu::Texture,
+    scratch_b_view: wgpu::TextureView,
+    canvas_bgra: wgpu::Texture,
+    canvas_bgra_view: wgpu::TextureView,
+    staging_buffer: wgpu::Buffer,
+}
+
+/// Unified `wgpu` DX12 + WARP compositor shared identically by Preview and Export (Spec Section 10).
+/// Holds ONE `wgpu::Device` and all 7 precompiled WGSL pipelines guarded by `DX12_INIT_LOCK`.
+pub struct UnifiedCompositor {
+    capabilities: RendererCapabilities,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    linear_sampler: wgpu::Sampler,
+    nearest_sampler: wgpu::Sampler,
+    blit_bgl: wgpu::BindGroupLayout,
+    blit_straight_pipeline: wgpu::RenderPipeline,
+    blit_premul_pipeline: wgpu::RenderPipeline,
+    spectrum_bgl: wgpu::BindGroupLayout,
+    spectrum_pipeline: wgpu::RenderPipeline,
+    circle_bgl: wgpu::BindGroupLayout,
+    circle_pipeline: wgpu::RenderPipeline,
+    waveform_bgl: wgpu::BindGroupLayout,
+    waveform_pipeline: wgpu::RenderPipeline,
+    bass_pulse_bgl: wgpu::BindGroupLayout,
+    bass_pulse_pipeline: wgpu::RenderPipeline,
+    beat_flash_bgl: wgpu::BindGroupLayout,
+    beat_flash_pipeline: wgpu::RenderPipeline,
+    bgra_bgl: wgpu::BindGroupLayout,
+    bgra_pipeline: wgpu::RenderPipeline,
+    text_rasterizer: TextRasterizer,
+    media_textures: HashMap<String, CachedMediaTexture>,
+    targets: Option<RenderTargets>,
+}
+
+fn align_bytes_per_row(unpadded: u32) -> u32 {
+    let rem = unpadded % COPY_ROW_ALIGN;
+    if rem == 0 {
+        unpadded
+    } else {
+        unpadded + (COPY_ROW_ALIGN - rem)
+    }
+}
+
+fn create_uniform_buffer<T: Pod>(device: &wgpu::Device, label: &str, data: &T) -> wgpu::Buffer {
+    let bytes = bytemuck::bytes_of(data);
+    let buf = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size: bytes.len() as u64,
+        usage: wgpu::BufferUsages::UNIFORM,
+        mapped_at_creation: true,
+    });
+    buf.slice(..).get_mapped_range_mut().copy_from_slice(bytes);
+    buf.unmap();
+    buf
+}
+
+fn pack_128_floats(src: &[f32; 128]) -> [[f32; 4]; 32] {
+    let mut out = [[0.0f32; 4]; 32];
+    for i in 0..32 {
+        out[i] = [
+            src[i * 4],
+            src[i * 4 + 1],
+            src[i * 4 + 2],
+            src[i * 4 + 3],
+        ];
+    }
+    out
+}
+
+fn resample_bars_for_visualizer(
+    audio: &FrameAudioState,
+    viz: &VisualizerConfig,
+) -> [[f32; 4]; 32] {
+    let count = viz.bar_count.clamp(1, 128) as usize;
+    let sens = viz.sensitivity.base_value().max(0.0) as f32;
+    let (lo_idx, hi_idx) = match viz.frequency_band {
+        FrequencyBand::Bass => (0usize, 24usize),
+        FrequencyBand::Mid => (24usize, 76usize),
+        FrequencyBand::Treble => (76usize, 128usize),
+        FrequencyBand::FullSpectrum => (0usize, 128usize),
+    };
+    let span = (hi_idx - lo_idx).max(1);
+    let mut bars = [0.0f32; 128];
+    for i in 0..count {
+        let src_pos = lo_idx + (i * span) / count;
+        let idx = src_pos.min(127);
+        bars[i] = (audio.spectrum_bins[idx] * sens).clamp(0.0, 1.0);
+    }
+    pack_128_floats(&bars)
+}
+
+/// Evaluates deterministic BassPulse scale factor at `time_us`.
+pub fn evaluate_bass_pulse_scale(cfg: &EffectConfig, audio: &FrameAudioState) -> (f32, f32) {
+    match cfg {
+        EffectConfig::BassPulse {
+            frequency_band,
+            sensitivity,
+            intensity,
+            min_scale,
+            max_scale,
+            ..
+        } => {
+            let level = audio.band_level(*frequency_band);
+            let driven = (level * sensitivity.base_value().max(0.0) as f32).clamp(0.0, 1.0);
+            let inten = intensity.base_value().clamp(0.0, 2.0) as f32;
+            let lo = min_scale.base_value().max(0.1) as f32;
+            let hi = max_scale.base_value().max(f64::from(lo)) as f32;
+            let scale = lo + (hi - lo) * (driven * inten).clamp(0.0, 1.0);
+            (scale, driven)
+        }
+        EffectConfig::BeatFlash { .. } => (1.0, 0.0),
+    }
+}
+
+/// Evaluates deterministic BeatFlash alpha at `time_us` via O(log N) binary search over beats
+/// (Spec Section 9.3).
+pub fn evaluate_beat_flash_alpha(
+    cfg: &EffectConfig,
+    time_us: TimeUs,
+    audio: &FrameAudioState,
+) -> f32 {
+    let EffectConfig::BeatFlash {
+        flash_duration_ms,
+        flash_intensity,
+        fade_out_ms,
+        fade_out_curve,
+        ..
+    } = cfg
+    else {
+        return 0.0;
+    };
+
+    if audio.beat_timestamps_us.is_empty() || time_us < 0 {
+        return 0.0;
+    }
+    let idx = audio.beat_timestamps_us.partition_point(|&b| b <= time_us);
+    if idx == 0 {
+        return 0.0;
+    }
+    let elapsed_ms = (time_us - audio.beat_timestamps_us[idx - 1]) as f64 / 1000.0;
+    let total_ms = flash_duration_ms.max(*fade_out_ms).max(1.0);
+    if elapsed_ms < 0.0 || elapsed_ms >= total_ms {
+        return 0.0;
+    }
+
+    let fade_ms = fade_out_ms.max(1.0);
+    let hold_ms = (total_ms - fade_ms).max(0.0);
+    let decay = if elapsed_ms <= hold_ms {
+        1.0
+    } else {
+        let u = ((elapsed_ms - hold_ms) / fade_ms).clamp(0.0, 1.0);
+        match fade_out_curve {
+            FadeOutCurve::Linear => 1.0 - u,
+            FadeOutCurve::EaseOut => (1.0 - u) * (1.0 - u),
+        }
+    };
+
+    (decay * flash_intensity.base_value().clamp(0.0, 1.0)) as f32
+}
+
+fn compute_media_dst_and_uv_rects(
+    src_w: u32,
+    src_h: u32,
+    dst_w: u32,
+    dst_h: u32,
+    transform: &Transform,
+    fit_mode: FitMode,
+    crop: Crop,
+) -> ([f32; 4], [f32; 4]) {
+    let u0 = crop.left.clamp(0.0, 0.99);
+    let u1 = (1.0 - crop.right.clamp(0.0, 0.99)).max(u0 + 0.01);
+    let v0 = crop.top.clamp(0.0, 0.99);
+    let v1 = (1.0 - crop.bottom.clamp(0.0, 0.99)).max(v0 + 0.01);
+
+    let eff_src_w = ((f64::from(src_w) * (u1 - u0)).round() as u32).max(1);
+    let eff_src_h = ((f64::from(src_h) * (v1 - v0)).round() as u32).max(1);
+
+    let (base_w, base_h) = fit_dimensions(eff_src_w, eff_src_h, dst_w, dst_h, fit_mode);
+    let scale = transform.scale.base_value().max(0.01);
+    let draw_w = base_w * scale;
+    let draw_h = base_h * scale;
+
+    let cx = transform.x.base_value() * f64::from(dst_w);
+    let cy = transform.y.base_value() * f64::from(dst_h);
+
+    let x0 = ((cx - draw_w * 0.5) / f64::from(dst_w)) as f32;
+    let y0 = ((cy - draw_h * 0.5) / f64::from(dst_h)) as f32;
+    let x1 = ((cx + draw_w * 0.5) / f64::from(dst_w)) as f32;
+    let y1 = ((cy + draw_h * 0.5) / f64::from(dst_h)) as f32;
+
+    ([x0, y0, x1, y1], [u0 as f32, v0 as f32, u1 as f32, v1 as f32])
+}
+
+impl UnifiedCompositor {
+    pub fn new(mode: AdapterMode) -> Result<Self, RenderError> {
+        let _dx12_guard = lock_dx12_init();
+        let instance = create_dx12_instance();
+        let (adapter, capabilities) = select_adapter(&instance, mode)?;
+
+        let (device, queue) = pollster::block_on(adapter.request_device(
+            &wgpu::DeviceDescriptor {
+                label: Some("wavestudio_unified_dx12_device"),
+                required_features: wgpu::Features::empty(),
+                required_limits: wgpu::Limits::downlevel_defaults()
+                    .using_resolution(adapter.limits()),
+                memory_hints: wgpu::MemoryHints::Performance,
+            },
+            None,
+        ))
+        .map_err(|e| RenderError::DeviceInit(e.to_string()))?;
+
+        let linear_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("ws_linear_sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let nearest_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("ws_nearest_sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Nearest,
+            min_filter: wgpu::FilterMode::Nearest,
+            ..Default::default()
+        });
+
+        // 1. Blit Transform pipelines (straight alpha + premultiplied scratch merge)
+        let blit_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("blit_transform_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/blit_transform.wgsl").into()),
+        });
+        let blit_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("blit_transform_bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let blit_straight_pipeline = create_pipeline(
+            &device,
+            "blit_straight_pipeline",
+            &blit_bgl,
+            &blit_shader,
+            Some(wgpu::BlendState::ALPHA_BLENDING),
+        );
+        let blit_premul_pipeline = create_pipeline(
+            &device,
+            "blit_premul_pipeline",
+            &blit_bgl,
+            &blit_shader,
+            Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+        );
+
+        // 2. Visualizer Spectrum pipeline
+        let spectrum_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("visualizer_spectrum_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(
+                include_str!("shaders/visualizer_spectrum.wgsl").into(),
+            ),
+        });
+        let spectrum_bgl = create_single_uniform_bgl(&device, "visualizer_spectrum_bgl");
+        let spectrum_pipeline = create_pipeline(
+            &device,
+            "visualizer_spectrum_pipeline",
+            &spectrum_bgl,
+            &spectrum_shader,
+            Some(wgpu::BlendState::ALPHA_BLENDING),
+        );
+
+        // 3. Visualizer Circle pipeline
+        let circle_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("visualizer_circle_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(
+                include_str!("shaders/visualizer_circle.wgsl").into(),
+            ),
+        });
+        let circle_bgl = create_single_uniform_bgl(&device, "visualizer_circle_bgl");
+        let circle_pipeline = create_pipeline(
+            &device,
+            "visualizer_circle_pipeline",
+            &circle_bgl,
+            &circle_shader,
+            Some(wgpu::BlendState::ALPHA_BLENDING),
+        );
+
+        // 4. Visualizer Waveform pipeline
+        let waveform_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("visualizer_waveform_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(
+                include_str!("shaders/visualizer_waveform.wgsl").into(),
+            ),
+        });
+        let waveform_bgl = create_single_uniform_bgl(&device, "visualizer_waveform_bgl");
+        let waveform_pipeline = create_pipeline(
+            &device,
+            "visualizer_waveform_pipeline",
+            &waveform_bgl,
+            &waveform_shader,
+            Some(wgpu::BlendState::ALPHA_BLENDING),
+        );
+
+        // 5. Effect Bass Pulse pipeline
+        let bass_pulse_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("effect_bass_pulse_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(
+                include_str!("shaders/effect_bass_pulse.wgsl").into(),
+            ),
+        });
+        let bass_pulse_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("effect_bass_pulse_bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let bass_pulse_pipeline = create_pipeline(
+            &device,
+            "effect_bass_pulse_pipeline",
+            &bass_pulse_bgl,
+            &bass_pulse_shader,
+            None,
+        );
+
+        // 6. Effect Beat Flash pipeline
+        let beat_flash_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("effect_beat_flash_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(
+                include_str!("shaders/effect_beat_flash.wgsl").into(),
+            ),
+        });
+        let beat_flash_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("effect_beat_flash_bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let beat_flash_pipeline = create_pipeline(
+            &device,
+            "effect_beat_flash_pipeline",
+            &beat_flash_bgl,
+            &beat_flash_shader,
+            None,
+        );
+
+        // 7. BGRA Readback swizzle pipeline
+        let bgra_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("bgra_readback_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/bgra_readback.wgsl").into()),
+        });
+        let bgra_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("bgra_readback_bgl"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }],
+        });
+        let bgra_pipeline = create_pipeline(
+            &device,
+            "bgra_readback_pipeline",
+            &bgra_bgl,
+            &bgra_shader,
+            None,
+        );
+
+        Ok(Self {
+            capabilities,
+            device,
+            queue,
+            linear_sampler,
+            nearest_sampler,
+            blit_bgl,
+            blit_straight_pipeline,
+            blit_premul_pipeline,
+            spectrum_bgl,
+            spectrum_pipeline,
+            circle_bgl,
+            circle_pipeline,
+            waveform_bgl,
+            waveform_pipeline,
+            bass_pulse_bgl,
+            bass_pulse_pipeline,
+            beat_flash_bgl,
+            beat_flash_pipeline,
+            bgra_bgl,
+            bgra_pipeline,
+            text_rasterizer: TextRasterizer::new(),
+            media_textures: HashMap::new(),
+            targets: None,
+        })
+    }
+
+    pub fn capabilities(&self) -> &RendererCapabilities {
+        &self.capabilities
+    }
+
+    fn ensure_targets(&mut self, width: u32, height: u32) {
+        let needs_alloc = match &self.targets {
+            Some(t) => t.width != width || t.height != height,
+            None => true,
+        };
+        if !needs_alloc {
+            return;
+        }
+
+        let make_rt = |label: &str| {
+            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            (texture, view)
+        };
+
+        let (canvas_a, canvas_a_view) = make_rt("ws_canvas_a");
+        let (canvas_b, canvas_b_view) = make_rt("ws_canvas_b");
+        let (scratch_a, scratch_a_view) = make_rt("ws_scratch_a");
+        let (scratch_b, scratch_b_view) = make_rt("ws_scratch_b");
+        let (canvas_bgra, canvas_bgra_view) = make_rt("ws_canvas_bgra");
+
+        let padded_bytes_per_row = align_bytes_per_row(width * 4);
+        let staging_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ws_readback_staging"),
+            size: u64::from(padded_bytes_per_row) * u64::from(height),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+
+        self.targets = Some(RenderTargets {
+            width,
+            height,
+            padded_bytes_per_row,
+            canvas_a,
+            canvas_a_view,
+            canvas_b,
+            canvas_b_view,
+            _scratch_a: scratch_a,
+            scratch_a_view,
+            _scratch_b: scratch_b,
+            scratch_b_view,
+            canvas_bgra,
+            canvas_bgra_view,
+            staging_buffer,
+        });
+    }
+
+    fn upload_or_get_media_texture(
+        &mut self,
+        clip_id: &str,
+        frame: &MediaFrameRef<'_>,
+    ) -> Option<(u32, u32)> {
+        if frame.width == 0 || frame.height == 0 {
+            return None;
+        }
+        let expected_len = (frame.width as usize) * (frame.height as usize) * 4;
+        if frame.rgba.len() < expected_len {
+            return None;
+        }
+
+        let needs_upload = match self.media_textures.get(clip_id) {
+            Some(entry) => {
+                entry.width != frame.width
+                    || entry.height != frame.height
+                    || entry.content_key != frame.content_key
+            }
+            None => true,
+        };
+
+        if needs_upload {
+            if self.media_textures.len() >= MAX_CACHED_MEDIA_TEXTURES {
+                self.media_textures.clear();
+            }
+            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("ws_media_texture"),
+                size: wgpu::Extent3d {
+                    width: frame.width,
+                    height: frame.height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &frame.rgba[..expected_len],
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(frame.width * 4),
+                    rows_per_image: Some(frame.height),
+                },
+                wgpu::Extent3d {
+                    width: frame.width,
+                    height: frame.height,
+                    depth_or_array_layers: 1,
+                },
+            );
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            self.media_textures.insert(
+                clip_id.to_owned(),
+                CachedMediaTexture {
+                    width: frame.width,
+                    height: frame.height,
+                    content_key: frame.content_key,
+                    _texture: texture,
+                    view,
+                },
+            );
+        }
+
+        Some((frame.width, frame.height))
+    }
+
+    /// Preview entry point — routes identically through `render_frame`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_preview_frame(
+        &mut self,
+        state: &EngineProjectState,
+        time_us: TimeUs,
+        audio: &FrameAudioState,
+        media: &dyn FrameMediaProvider,
+        width: u32,
+        height: u32,
+        bgra_swizzle: bool,
+        out_pixels: &mut [u8],
+    ) -> Result<RenderTimings, RenderError> {
+        self.render_frame(
+            state,
+            time_us,
+            audio,
+            media,
+            width,
+            height,
+            bgra_swizzle,
+            out_pixels,
+        )
+    }
+
+    /// Export entry point — routes identically through `render_frame` (RGBA8 for FFmpeg pipe).
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_export_frame(
+        &mut self,
+        state: &EngineProjectState,
+        time_us: TimeUs,
+        audio: &FrameAudioState,
+        media: &dyn FrameMediaProvider,
+        width: u32,
+        height: u32,
+        out_rgba: &mut [u8],
+    ) -> Result<RenderTimings, RenderError> {
+        self.render_frame(state, time_us, audio, media, width, height, false, out_rgba)
+    }
+
+    /// Core unified Spec Section 10.2 Z-order layer stack & adjustment-layer compositor.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_frame(
+        &mut self,
+        state: &EngineProjectState,
+        time_us: TimeUs,
+        audio: &FrameAudioState,
+        media: &dyn FrameMediaProvider,
+        target_width: u32,
+        target_height: u32,
+        bgra_swizzle: bool,
+        out_pixels: &mut [u8],
+    ) -> Result<RenderTimings, RenderError> {
+        if target_width == 0 || target_height == 0 {
+            return Err(RenderError::InvalidDimensions(format!(
+                "{target_width}x{target_height}"
+            )));
+        }
+        let max_dim = self.capabilities.max_texture_dimension_2d;
+        if target_width > max_dim || target_height > max_dim {
+            return Err(RenderError::InvalidDimensions(format!(
+                "{target_width}x{target_height} exceeds adapter max_texture_dimension_2d={max_dim}"
+            )));
+        }
+
+        let unpadded_bytes_per_row = target_width.checked_mul(4).ok_or_else(|| {
+            RenderError::InvalidDimensions(format!("width overflow: {target_width}"))
+        })?;
+        let required_len = (unpadded_bytes_per_row as usize)
+            .checked_mul(target_height as usize)
+            .ok_or_else(|| {
+                RenderError::InvalidDimensions(format!(
+                    "buffer size overflow: {target_width}x{target_height}"
+                ))
+            })?;
+
+        if out_pixels.len() < required_len {
+            return Err(RenderError::BufferTooSmall {
+                required: required_len,
+                actual: out_pixels.len(),
+            });
+        }
+
+        self.ensure_targets(target_width, target_height);
+
+        // 1. Sort visible tracks ascending by zOrder (bottom -> top) with deterministic tie-breaker.
+        let mut sorted_tracks: Vec<(usize, &wavestudio_core::Track)> = state
+            .tracks
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.is_visible)
+            .collect();
+        sorted_tracks.sort_by_key(|&(orig_idx, t)| (t.z_order, orig_idx));
+
+        // 2. Pre-upload any active media/text textures before opening the CommandEncoder.
+        for &(_, track) in &sorted_tracks {
+            let Some(clip) = track.clips.iter().find(|c| c.is_active_at(time_us)) else {
+                continue;
+            };
+            match clip.clip_type {
+                TrackType::Image | TrackType::Gif | TrackType::Video => {
+                    if let Some(frame_ref) = media.resolve_clip_frame(clip, time_us) {
+                        let _ = self.upload_or_get_media_texture(&clip.id, &frame_ref);
+                    }
+                }
+                TrackType::Text => {
+                    if let Some(text_cfg) = clip.text.as_ref() {
+                        let _ = self.text_rasterizer.get_or_rasterize(
+                            &self.device,
+                            &self.queue,
+                            text_cfg,
+                            target_width,
+                            target_height,
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        // 3. Collect SpecificTrack effects per targeted track (strictly below the Effect track).
+        let mut specific_effects_by_track: HashMap<&str, Vec<&EffectConfig>> = HashMap::new();
+        for &(_, track) in &sorted_tracks {
+            if track.track_type != TrackType::Effect {
+                continue;
+            }
+            let Some(clip) = track.clips.iter().find(|c| c.is_active_at(time_us)) else {
+                continue;
+            };
+            let Some(effect_cfg) = clip.effect.as_ref() else {
+                continue;
+            };
+            let targeting = effect_cfg.targeting();
+            if targeting.mode == EffectTargetingMode::SpecificTrack {
+                for target_id in &targeting.target_track_ids {
+                    // Enforce Spec Section 10.2: only target tracks strictly below this Effect track.
+                    let is_strictly_below = sorted_tracks
+                        .iter()
+                        .any(|&(_, cand)| cand.id == *target_id && cand.z_order < track.z_order);
+                    if is_strictly_below {
+                        specific_effects_by_track
+                            .entry(target_id.as_str())
+                            .or_default()
+                            .push(effect_cfg);
+                    }
+                }
+            }
+        }
+
+        let render_start = Instant::now();
+        let targets = self.targets.as_ref().expect("targets initialized");
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("ws_unified_compositor_encoder"),
+            });
+
+        // Step 1: Clear canvas_a to opaque black (0, 0, 0, 1).
+        {
+            let _clear = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("clear_canvas_a"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &targets.canvas_a_view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+        }
+
+        let mut active_is_a = true;
+
+        // Keep per-pass bind groups alive until encoder finishes.
+        for &(_, track) in &sorted_tracks {
+            let Some(clip) = track.clips.iter().find(|c| c.is_active_at(time_us)) else {
+                continue;
+            };
+
+            if track.track_type == TrackType::Effect {
+                let Some(effect_cfg) = clip.effect.as_ref() else {
+                    continue;
+                };
+                if effect_cfg.targeting().mode == EffectTargetingMode::AllBelow {
+                    let (src_view, dst_view) = if active_is_a {
+                        (&targets.canvas_a_view, &targets.canvas_b_view)
+                    } else {
+                        (&targets.canvas_b_view, &targets.canvas_a_view)
+                    };
+                    self.encode_effect_pass(
+                        &mut encoder,
+                        effect_cfg,
+                        time_us,
+                        audio,
+                        src_view,
+                        dst_view,
+                        false,
+                    );
+                    active_is_a = !active_is_a;
+                }
+                continue;
+            }
+
+            if track.track_type == TrackType::Audio {
+                continue;
+            }
+
+            let cur_canvas_view = if active_is_a {
+                &targets.canvas_a_view
+            } else {
+                &targets.canvas_b_view
+            };
+
+            let targeted_effects = specific_effects_by_track
+                .get(track.id.as_str())
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+
+            if targeted_effects.is_empty() {
+                self.encode_clip_pass(
+                    &mut encoder,
+                    clip,
+                    audio,
+                    target_width,
+                    target_height,
+                    cur_canvas_view,
+                );
+            } else {
+                // Render isolated track into transparent scratch_a, apply SpecificTrack effects
+                // in ascending zOrder with alpha masking, then premultiplied-blend onto canvas.
+                {
+                    let _clear_scratch = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("clear_scratch_a"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: &targets.scratch_a_view,
+                            resolve_target: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: None,
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                    });
+                }
+
+                self.encode_clip_pass(
+                    &mut encoder,
+                    clip,
+                    audio,
+                    target_width,
+                    target_height,
+                    &targets.scratch_a_view,
+                );
+
+                let mut scratch_is_a = true;
+                for &fx in targeted_effects {
+                    let (src_view, dst_view) = if scratch_is_a {
+                        (&targets.scratch_a_view, &targets.scratch_b_view)
+                    } else {
+                        (&targets.scratch_b_view, &targets.scratch_a_view)
+                    };
+                    self.encode_effect_pass(
+                        &mut encoder,
+                        fx,
+                        time_us,
+                        audio,
+                        src_view,
+                        dst_view,
+                        true,
+                    );
+                    scratch_is_a = !scratch_is_a;
+                }
+
+                let final_scratch_view = if scratch_is_a {
+                    &targets.scratch_a_view
+                } else {
+                    &targets.scratch_b_view
+                };
+                self.encode_blit_pass(
+                    &mut encoder,
+                    final_scratch_view,
+                    &self.nearest_sampler,
+                    cur_canvas_view,
+                    [0.0, 0.0, 1.0, 1.0],
+                    [0.0, 0.0, 1.0, 1.0],
+                    1.0,
+                    true,
+                );
+            }
+        }
+
+        let final_rgba_tex = if active_is_a {
+            &targets.canvas_a
+        } else {
+            &targets.canvas_b
+        };
+        let final_rgba_view = if active_is_a {
+            &targets.canvas_a_view
+        } else {
+            &targets.canvas_b_view
+        };
+
+        if bgra_swizzle {
+            let bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("bgra_swizzle_bg"),
+                layout: &self.bgra_bgl,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(final_rgba_view),
+                }],
+            });
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("bgra_swizzle_pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &targets.canvas_bgra_view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            pass.set_pipeline(&self.bgra_pipeline);
+            pass.set_bind_group(0, &bg, &[]);
+            pass.draw(0..3, 0..1);
+        }
+
+        let render_sub = self.queue.submit(std::iter::once(encoder.finish()));
+        self.device
+            .poll(wgpu::Maintain::WaitForSubmissionIndex(render_sub));
+        let render_ms = render_start.elapsed().as_secs_f32() * 1000.0;
+
+        // Staging readback
+        let readback_start = Instant::now();
+        let src_tex = if bgra_swizzle {
+            &targets.canvas_bgra
+        } else {
+            final_rgba_tex
+        };
+        let mut copy_encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("ws_readback_encoder"),
+            });
+        copy_encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: src_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &targets.staging_buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(targets.padded_bytes_per_row),
+                    rows_per_image: Some(target_height),
+                },
+            },
+            wgpu::Extent3d {
+                width: target_width,
+                height: target_height,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.queue.submit(std::iter::once(copy_encoder.finish()));
+
+        let slice = targets.staging_buffer.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        self.device.poll(wgpu::Maintain::Wait);
+
+        let map_res = rx
+            .recv()
+            .map_err(|e| RenderError::ReadbackFailed(format!("map channel closed: {e}")))?;
+        if let Err(err) = map_res {
+            return Err(RenderError::ReadbackFailed(format!(
+                "map_async failed: {err}"
+            )));
+        }
+
+        {
+            let mapped = slice.get_mapped_range();
+            let padded = targets.padded_bytes_per_row as usize;
+            let unpadded = unpadded_bytes_per_row as usize;
+            if padded == unpadded {
+                out_pixels[..required_len].copy_from_slice(&mapped[..required_len]);
+            } else {
+                for row in 0..(target_height as usize) {
+                    let src_start = row * padded;
+                    let dst_start = row * unpadded;
+                    out_pixels[dst_start..dst_start + unpadded]
+                        .copy_from_slice(&mapped[src_start..src_start + unpadded]);
+                }
+            }
+        }
+        targets.staging_buffer.unmap();
+        let readback_ms = readback_start.elapsed().as_secs_f32() * 1000.0;
+
+        Ok(RenderTimings {
+            render_ms,
+            readback_ms,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn encode_blit_pass(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        src_view: &wgpu::TextureView,
+        sampler: &wgpu::Sampler,
+        dst_view: &wgpu::TextureView,
+        dst_rect: [f32; 4],
+        uv_rect: [f32; 4],
+        opacity: f32,
+        premultiplied: bool,
+    ) {
+        let uniforms = BlitTransformUniforms {
+            dst_rect,
+            uv_rect,
+            params: [opacity, if premultiplied { 1.0 } else { 0.0 }, 0.0, 0.0],
+        };
+        let ubuf = create_uniform_buffer(&self.device, "blit_u", &uniforms);
+        let bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("blit_bg"),
+            layout: &self.blit_bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(src_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: ubuf.as_entire_binding(),
+                },
+            ],
+        });
+
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("blit_transform_pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: dst_view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        pass.set_pipeline(if premultiplied {
+            &self.blit_premul_pipeline
+        } else {
+            &self.blit_straight_pipeline
+        });
+        pass.set_bind_group(0, &bg, &[]);
+        pass.draw(0..6, 0..1);
+    }
+
+    fn encode_clip_pass(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        clip: &Clip,
+        audio: &FrameAudioState,
+        target_width: u32,
+        target_height: u32,
+        dst_view: &wgpu::TextureView,
+    ) {
+        let transform = clip.transform.clone().unwrap_or_default();
+        let opacity = transform.opacity.base_value().clamp(0.0, 1.0) as f32;
+        if opacity <= 0.0001 {
+            return;
+        }
+
+        match clip.clip_type {
+            TrackType::Image | TrackType::Gif | TrackType::Video => {
+                if let Some(entry) = self.media_textures.get(&clip.id) {
+                    let fit = clip.fit_mode.unwrap_or(FitMode::Cover);
+                    let crop = clip.crop.unwrap_or_default();
+                    let (dst_rect, uv_rect) = compute_media_dst_and_uv_rects(
+                        entry.width,
+                        entry.height,
+                        target_width,
+                        target_height,
+                        &transform,
+                        fit,
+                        crop,
+                    );
+                    self.encode_blit_pass(
+                        encoder,
+                        &entry.view,
+                        &self.linear_sampler,
+                        dst_view,
+                        dst_rect,
+                        uv_rect,
+                        opacity,
+                        false,
+                    );
+                }
+            }
+            TrackType::Text => {
+                if let Some(text_cfg) = clip.text.as_ref() {
+                    if let Some(entry) =
+                        self.lookup_cached_text(text_cfg, target_width, target_height)
+                    {
+                        let scale = transform.scale.base_value().max(0.01) as f32;
+                        let tw = target_width as f32;
+                        let th = target_height as f32;
+                        let ew = entry.width as f32 * scale;
+                        let eh = entry.height as f32 * scale;
+                        let cx = transform.x.base_value() as f32 * tw;
+                        let cy = transform.y.base_value() as f32 * th;
+                        let x0 = (cx - ew * 0.5).round();
+                        let y0 = (cy - eh * 0.5).round();
+                        let dst_rect = [x0 / tw, y0 / th, (x0 + ew) / tw, (y0 + eh) / th];
+                        self.encode_blit_pass(
+                            encoder,
+                            &entry.view,
+                            &self.nearest_sampler,
+                            dst_view,
+                            dst_rect,
+                            [0.0, 0.0, 1.0, 1.0],
+                            opacity,
+                            false,
+                        );
+                    }
+                }
+            }
+            TrackType::Visualizer => {
+                if let Some(viz) = clip.visualizer.as_ref() {
+                    self.encode_visualizer_pass(
+                        encoder,
+                        viz,
+                        &transform,
+                        audio,
+                        target_width,
+                        target_height,
+                        dst_view,
+                    );
+                }
+            }
+            TrackType::Audio | TrackType::Effect => {}
+        }
+    }
+
+    fn lookup_cached_text(
+        &self,
+        cfg: &wavestudio_core::TextConfig,
+        target_width: u32,
+        target_height: u32,
+    ) -> Option<&crate::text::CachedTextEntry> {
+        let scaled_font_size =
+            (scale_by_short_edge(cfg.font_size.max(4.0), target_width, target_height) as f32)
+                .max(6.0);
+        let color_rgba = parse_hex_rgba_u8_for_lookup(&cfg.color);
+        let weight = match cfg.font_weight {
+            wavestudio_core::TextWeight::Regular => 0,
+            wavestudio_core::TextWeight::Medium => 1,
+            wavestudio_core::TextWeight::SemiBold => 2,
+            wavestudio_core::TextWeight::Bold => 3,
+        };
+        let alignment = match cfg.alignment {
+            wavestudio_core::TextAlignment::Left => 0,
+            wavestudio_core::TextAlignment::Center => 1,
+            wavestudio_core::TextAlignment::Right => 2,
+        };
+        self.text_rasterizer.get_cached(
+            &cfg.content,
+            &cfg.font_family,
+            scaled_font_size.to_bits(),
+            weight,
+            alignment,
+            color_rgba,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn encode_visualizer_pass(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        viz: &VisualizerConfig,
+        transform: &Transform,
+        audio: &FrameAudioState,
+        target_width: u32,
+        target_height: u32,
+        dst_view: &wgpu::TextureView,
+    ) {
+        let short_edge = f64::from(target_width.min(target_height));
+        let scale_factor = transform.scale.base_value().max(0.05);
+        let short_scale = scale_by_short_edge(1.0, target_width, target_height);
+        let opacity = transform.opacity.base_value().clamp(0.0, 1.0) as f32;
+        let primary = parse_hex_rgba_f32(&viz.primary_color);
+        let secondary = parse_hex_rgba_f32(&viz.secondary_color);
+        let cx = transform.x.base_value() as f32;
+        let cy = transform.y.base_value() as f32;
+        let intensity = viz.intensity.base_value().max(0.0) as f32;
+
+        match viz.style {
+            VisualizerStyle::Spectrum => {
+                let region_h = (short_edge * viz.size.clamp(0.05, 1.5) * scale_factor) as f32;
+                let region_w = (f64::from(target_width) * 0.82 * scale_factor).min(f64::from(target_width)) as f32;
+                let uniforms = SpectrumUniforms {
+                    canvas_and_pos: [target_width as f32, target_height as f32, cx, cy],
+                    layout: [
+                        region_w,
+                        region_h,
+                        viz.bar_count.clamp(1, 128) as f32,
+                        (viz.bar_gap * short_scale) as f32,
+                    ],
+                    style_params: [
+                        (viz.corner_radius * short_scale) as f32,
+                        opacity,
+                        if viz.mirrored { 1.0 } else { 0.0 },
+                        intensity,
+                    ],
+                    primary_color: primary,
+                    secondary_color: secondary,
+                    bars: resample_bars_for_visualizer(audio, viz),
+                };
+                let ubuf = create_uniform_buffer(&self.device, "spectrum_u", &uniforms);
+                let bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("spectrum_bg"),
+                    layout: &self.spectrum_bgl,
+                    entries: &[wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: ubuf.as_entire_binding(),
+                    }],
+                });
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("visualizer_spectrum_pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: dst_view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                pass.set_pipeline(&self.spectrum_pipeline);
+                pass.set_bind_group(0, &bg, &[]);
+                pass.draw(0..3, 0..1);
+            }
+            VisualizerStyle::Circle => {
+                let base_r = short_edge * viz.size.clamp(0.05, 1.0) * 0.5 * scale_factor;
+                let inner_r = viz
+                    .radius
+                    .map(|r| short_edge * r.clamp(0.02, 0.8) * scale_factor)
+                    .unwrap_or(base_r * 0.65) as f32;
+                let max_bar_len = (base_r * 0.65).max(8.0) as f32;
+                let uniforms = CircleUniforms {
+                    canvas_and_pos: [target_width as f32, target_height as f32, cx, cy],
+                    layout: [
+                        inner_r,
+                        max_bar_len,
+                        viz.bar_count.clamp(4, 128) as f32,
+                        (viz.bar_thickness * short_scale).max(1.5) as f32,
+                    ],
+                    style_params: [
+                        opacity,
+                        if viz.mirrored { 1.0 } else { 0.0 },
+                        intensity,
+                        (2.5 * short_scale).max(1.5) as f32,
+                    ],
+                    primary_color: primary,
+                    secondary_color: secondary,
+                    bars: resample_bars_for_visualizer(audio, viz),
+                };
+                let ubuf = create_uniform_buffer(&self.device, "circle_u", &uniforms);
+                let bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("circle_bg"),
+                    layout: &self.circle_bgl,
+                    entries: &[wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: ubuf.as_entire_binding(),
+                    }],
+                });
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("visualizer_circle_pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: dst_view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                pass.set_pipeline(&self.circle_pipeline);
+                pass.set_bind_group(0, &bg, &[]);
+                pass.draw(0..3, 0..1);
+            }
+            VisualizerStyle::Waveform => {
+                let region_h = (short_edge * viz.size.clamp(0.05, 1.5) * scale_factor) as f32;
+                let region_w = (f64::from(target_width) * 0.84 * scale_factor).min(f64::from(target_width)) as f32;
+                let line_thick = (viz.line_thickness.unwrap_or(3.0) * short_scale).max(1.5) as f32;
+                let amplitude = viz.amplitude.unwrap_or(1.0).max(0.1) as f32;
+                let uniforms = WaveformUniforms {
+                    canvas_and_pos: [target_width as f32, target_height as f32, cx, cy],
+                    layout: [region_w, region_h, line_thick, amplitude],
+                    style_params: [
+                        opacity,
+                        if viz.mirrored { 1.0 } else { 0.0 },
+                        128.0,
+                        intensity,
+                    ],
+                    primary_color: primary,
+                    secondary_color: secondary,
+                    samples: pack_128_floats(&audio.waveform_samples),
+                };
+                let ubuf = create_uniform_buffer(&self.device, "waveform_u", &uniforms);
+                let bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("waveform_bg"),
+                    layout: &self.waveform_bgl,
+                    entries: &[wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: ubuf.as_entire_binding(),
+                    }],
+                });
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("visualizer_waveform_pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: dst_view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                pass.set_pipeline(&self.waveform_pipeline);
+                pass.set_bind_group(0, &bg, &[]);
+                pass.draw(0..3, 0..1);
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn encode_effect_pass(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        effect: &EffectConfig,
+        time_us: TimeUs,
+        audio: &FrameAudioState,
+        src_view: &wgpu::TextureView,
+        dst_view: &wgpu::TextureView,
+        is_specific_track: bool,
+    ) {
+        let clear_color = if is_specific_track {
+            wgpu::Color::TRANSPARENT
+        } else {
+            wgpu::Color::BLACK
+        };
+
+        match effect {
+            EffectConfig::BassPulse { .. } => {
+                let (pulse_scale, bass_energy) = evaluate_bass_pulse_scale(effect, audio);
+                let uniforms = BassPulseUniforms {
+                    pulse_scale,
+                    bass_energy,
+                    preserve_alpha: if is_specific_track { 1.0 } else { 0.0 },
+                    _pad0: 0.0,
+                };
+                let ubuf = create_uniform_buffer(&self.device, "bass_pulse_u", &uniforms);
+                let bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("bass_pulse_bg"),
+                    layout: &self.bass_pulse_bgl,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(src_view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::Sampler(&self.linear_sampler),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: ubuf.as_entire_binding(),
+                        },
+                    ],
+                });
+
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("effect_bass_pulse_pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: dst_view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(clear_color),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                pass.set_pipeline(&self.bass_pulse_pipeline);
+                pass.set_bind_group(0, &bg, &[]);
+                pass.draw(0..3, 0..1);
+            }
+            EffectConfig::BeatFlash {
+                color, blend_mode, ..
+            } => {
+                let flash_alpha = evaluate_beat_flash_alpha(effect, time_us, audio);
+                let mode_f32 = match blend_mode {
+                    EffectBlendMode::Add => 0.0,
+                    EffectBlendMode::Screen => 1.0,
+                    EffectBlendMode::Normal => 2.0,
+                };
+                let uniforms = BeatFlashUniforms {
+                    color: parse_hex_rgba_f32(color),
+                    params: [
+                        flash_alpha,
+                        mode_f32,
+                        if is_specific_track { 1.0 } else { 0.0 },
+                        0.0,
+                    ],
+                };
+                let ubuf = create_uniform_buffer(&self.device, "beat_flash_u", &uniforms);
+                let bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("beat_flash_bg"),
+                    layout: &self.beat_flash_bgl,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(src_view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: ubuf.as_entire_binding(),
+                        },
+                    ],
+                });
+
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("effect_beat_flash_pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: dst_view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(clear_color),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                pass.set_pipeline(&self.beat_flash_pipeline);
+                pass.set_bind_group(0, &bg, &[]);
+                pass.draw(0..3, 0..1);
+            }
+        }
+    }
+}
+
+fn parse_hex_rgba_u8_for_lookup(hex: &str) -> [u8; 4] {
+    crate::color::parse_hex_rgba_u8(hex)
+}
+
+fn create_single_uniform_bgl(device: &wgpu::Device, label: &str) -> wgpu::BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some(label),
+        entries: &[wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        }],
+    })
+}
+
+fn create_pipeline(
+    device: &wgpu::Device,
+    label: &str,
+    bind_group_layout: &wgpu::BindGroupLayout,
+    shader: &wgpu::ShaderModule,
+    blend: Option<wgpu::BlendState>,
+) -> wgpu::RenderPipeline {
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some(&format!("{label}_layout")),
+        bind_group_layouts: &[bind_group_layout],
+        push_constant_ranges: &[],
+    });
+
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_main"),
+            buffers: &[],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_main"),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                blend,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        multiview: None,
+        cache: None,
+    })
+}
