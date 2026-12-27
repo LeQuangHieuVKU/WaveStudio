@@ -1,0 +1,15 @@
+[package]
+name = "wavestudio-export"
+version = "0.1.0"
+edition = "2021"
+description = "WaveStudio offline MP4 H.264/AAC export engine, chunked m4a mixdown, encoder presets, and progress runner"
+
+[dependencies]
+blake3 = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+wavestudio-audio = { path = "../wavestudio-audio" }
+wavestudio-core = { path = "../wavestudio-core" }
+wavestudio-media = { path = "../wavestudio-media" }
+wavestudio-render = { path = "../wavestudio-render" }

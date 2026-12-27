@@ -4,6 +4,7 @@ members = [
     "crates/wavestudio-audio",
     "crates/wavestudio-media",
     "crates/wavestudio-render",
+    "crates/wavestudio-export",
     "crates/wavestudio-ffi",
 ]
 resolver = "2"
