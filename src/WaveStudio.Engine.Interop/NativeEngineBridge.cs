@@ -98,6 +98,60 @@ public sealed unsafe class NativeEngineBridge : IEngineBridge
         return NativeMethods.GetCapabilities(engine, out capabilitiesJson);
     }
 
+    public WsStatus SetFfmpegPaths(string? ffmpegExePath, string? ffprobeExePath)
+    {
+        EngineSafeHandle engine = RequireInitializedEngine();
+        return NativeMethods.SetFfmpegPaths(engine, ffmpegExePath, ffprobeExePath);
+    }
+
+    public WsStatus ProbeEncoders(out string encodersJson)
+    {
+        EngineSafeHandle engine = RequireInitializedEngine();
+        return NativeMethods.ProbeEncoders(engine, out encodersJson);
+    }
+
+    public WsStatus ProbeMedia(string filePath, string? expectedCategory, out string mediaProbeJson)
+    {
+        EngineSafeHandle engine = RequireInitializedEngine();
+        return NativeMethods.ProbeMedia(engine, filePath, expectedCategory, out mediaProbeJson);
+    }
+
+    public WsStatus GetAudioAnalysisSummary(string assetId, int peakBucketCount, out string summaryJson)
+    {
+        EngineSafeHandle engine = RequireInitializedEngine();
+        return NativeMethods.GetAudioAnalysisSummary(engine, assetId, peakBucketCount, out summaryJson);
+    }
+
+    public WsStatus Play()
+    {
+        EngineSafeHandle engine = RequireInitializedEngine();
+        return NativeMethods.PlaybackPlay(engine);
+    }
+
+    public WsStatus Pause()
+    {
+        EngineSafeHandle engine = RequireInitializedEngine();
+        return NativeMethods.PlaybackPause(engine);
+    }
+
+    public WsStatus Stop()
+    {
+        EngineSafeHandle engine = RequireInitializedEngine();
+        return NativeMethods.PlaybackStop(engine);
+    }
+
+    public WsStatus Seek(long timeUs)
+    {
+        EngineSafeHandle engine = RequireInitializedEngine();
+        return NativeMethods.PlaybackSeek(engine, timeUs);
+    }
+
+    public WsStatus GetPlaybackState(out WsPlaybackState state)
+    {
+        EngineSafeHandle engine = RequireInitializedEngine();
+        return NativeMethods.PlaybackGetState(engine, out state);
+    }
+
     public string GetLastError() => NativeMethods.GetLastError();
 
     public void Dispose()

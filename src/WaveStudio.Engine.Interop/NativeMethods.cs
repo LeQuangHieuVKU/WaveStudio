@@ -134,4 +134,138 @@ public static partial class NativeMethods
         json = ConsumeOwnedUtf8String(rawJson);
         return status;
     }
+
+    [LibraryImport(LibraryName, EntryPoint = "ws_engine_set_ffmpeg_paths")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static unsafe partial WsStatus EngineSetFfmpegPaths(
+        EngineSafeHandle engine,
+        byte* ffmpegExeUtf8,
+        byte* ffprobeExeUtf8);
+
+    public static unsafe WsStatus SetFfmpegPaths(
+        EngineSafeHandle engine,
+        string? ffmpegExePath,
+        string? ffprobeExePath)
+    {
+        ArgumentNullException.ThrowIfNull(engine);
+
+        byte[]? ffmpegBytes = ToNullTerminatedUtf8(ffmpegExePath);
+        byte[]? ffprobeBytes = ToNullTerminatedUtf8(ffprobeExePath);
+
+        fixed (byte* ffmpegPtr = ffmpegBytes)
+        fixed (byte* ffprobePtr = ffprobeBytes)
+        {
+            return EngineSetFfmpegPaths(engine, ffmpegPtr, ffprobePtr);
+        }
+    }
+
+    [LibraryImport(LibraryName, EntryPoint = "ws_engine_probe_encoders")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static unsafe partial WsStatus EngineProbeEncoders(
+        EngineSafeHandle engine,
+        out byte* outJson);
+
+    public static unsafe WsStatus ProbeEncoders(EngineSafeHandle engine, out string json)
+    {
+        ArgumentNullException.ThrowIfNull(engine);
+
+        byte* rawJson = null;
+        WsStatus status = EngineProbeEncoders(engine, out rawJson);
+        json = ConsumeOwnedUtf8String(rawJson);
+        return status;
+    }
+
+    [LibraryImport(LibraryName, EntryPoint = "ws_engine_probe_media")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static unsafe partial WsStatus EngineProbeMedia(
+        EngineSafeHandle engine,
+        byte* filePathUtf8,
+        byte* expectedCategoryUtf8,
+        out byte* outJson);
+
+    public static unsafe WsStatus ProbeMedia(
+        EngineSafeHandle engine,
+        string filePath,
+        string? expectedCategory,
+        out string json)
+    {
+        ArgumentNullException.ThrowIfNull(engine);
+        ArgumentNullException.ThrowIfNull(filePath);
+
+        byte[] pathBytes = ToNullTerminatedUtf8(filePath)!;
+        byte[]? categoryBytes = ToNullTerminatedUtf8(expectedCategory);
+
+        byte* rawJson = null;
+        WsStatus status;
+        fixed (byte* pathPtr = pathBytes)
+        fixed (byte* catPtr = categoryBytes)
+        {
+            status = EngineProbeMedia(engine, pathPtr, catPtr, out rawJson);
+        }
+
+        json = ConsumeOwnedUtf8String(rawJson);
+        return status;
+    }
+
+    [LibraryImport(LibraryName, EntryPoint = "ws_engine_get_audio_analysis_summary")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static unsafe partial WsStatus EngineGetAudioAnalysisSummary(
+        EngineSafeHandle engine,
+        byte* assetIdUtf8,
+        int peakBucketCount,
+        out byte* outJson);
+
+    public static unsafe WsStatus GetAudioAnalysisSummary(
+        EngineSafeHandle engine,
+        string assetId,
+        int peakBucketCount,
+        out string json)
+    {
+        ArgumentNullException.ThrowIfNull(engine);
+        ArgumentException.ThrowIfNullOrWhiteSpace(assetId);
+
+        byte[] assetIdBytes = ToNullTerminatedUtf8(assetId)!;
+        byte* rawJson = null;
+        WsStatus status;
+        fixed (byte* idPtr = assetIdBytes)
+        {
+            status = EngineGetAudioAnalysisSummary(engine, idPtr, peakBucketCount, out rawJson);
+        }
+
+        json = ConsumeOwnedUtf8String(rawJson);
+        return status;
+    }
+
+    [LibraryImport(LibraryName, EntryPoint = "ws_playback_play")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial WsStatus PlaybackPlay(EngineSafeHandle engine);
+
+    [LibraryImport(LibraryName, EntryPoint = "ws_playback_pause")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial WsStatus PlaybackPause(EngineSafeHandle engine);
+
+    [LibraryImport(LibraryName, EntryPoint = "ws_playback_stop")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial WsStatus PlaybackStop(EngineSafeHandle engine);
+
+    [LibraryImport(LibraryName, EntryPoint = "ws_playback_seek")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial WsStatus PlaybackSeek(EngineSafeHandle engine, long timeUs);
+
+    [LibraryImport(LibraryName, EntryPoint = "ws_playback_get_state")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial WsStatus PlaybackGetState(EngineSafeHandle engine, out WsPlaybackState outState);
+
+    private static byte[]? ToNullTerminatedUtf8(string? value)
+    {
+        if (value is null)
+        {
+            return null;
+        }
+
+        byte[] utf8 = Encoding.UTF8.GetBytes(value);
+        byte[] result = new byte[utf8.Length + 1];
+        utf8.CopyTo(result, 0);
+        return result;
+    }
 }

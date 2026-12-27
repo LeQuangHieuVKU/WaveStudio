@@ -411,13 +411,18 @@ public sealed class ProjectFolderService : IProjectFolderService
                 continue;
             }
 
-            string sourcePath = AssetPathResolver.Resolve(asset, sourceDir);
+            // Reject '..' traversal or rooted paths escaping sourceDir/targetDir (#76 hardening).
+            if (!AssetPathResolver.TryResolveSafeRelative(asset.Path, sourceDir, out string sourcePath) ||
+                !AssetPathResolver.TryResolveSafeRelative(asset.Path, targetDir, out string destPath))
+            {
+                continue;
+            }
+
             if (!File.Exists(sourcePath))
             {
                 continue;
             }
 
-            string destPath = AssetPathResolver.Resolve(asset, targetDir);
             string? destFolder = Path.GetDirectoryName(destPath);
             if (!string.IsNullOrWhiteSpace(destFolder))
             {

@@ -91,3 +91,21 @@ public struct WsFrameMetadata
     public float ReadbackMs;
     public uint Flags;
 }
+
+/// <summary>
+/// Live playback & deterministic audio-reactivity telemetry (exact 48 bytes, zero implicit padding).
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct WsPlaybackState
+{
+    public long TimeUs;
+    public uint IsPlaying;
+    public float BassLevel;
+    public float MidLevel;
+    public float TrebleLevel;
+    public uint BeatActive;
+    public float ActiveBassPulseScale;
+    public float ActiveBeatFlashAlpha;
+    public uint Reserved;
+    public ulong AudioUnderrunCount;
+}

@@ -24,16 +24,58 @@ public static class AssetPathResolver
                 throw new ArgumentException("Project directory is required to resolve relative asset paths.", nameof(projectDir));
             }
 
-            return Path.GetFullPath(Path.Combine(projectDir, path));
+            if (!TryResolveSafeRelative(path, projectDir, out string resolved))
+            {
+                throw new InvalidOperationException(
+                    $"Relative asset path '{path}' escapes project directory '{projectDir}'.");
+            }
+
+            return resolved;
         }
 
         return path;
     }
 
+    /// <summary>
+    /// Resolves a relative asset path strictly inside <paramref name="projectDir"/>,
+    /// rejecting rooted paths and any '..' traversal that escapes outside the project root.
+    /// </summary>
+    public static bool TryResolveSafeRelative(string relativePath, string projectDir, out string resolvedFullPath)
+    {
+        resolvedFullPath = string.Empty;
+        if (string.IsNullOrWhiteSpace(relativePath) || string.IsNullOrWhiteSpace(projectDir))
+        {
+            return false;
+        }
+
+        if (Path.IsPathRooted(relativePath))
+        {
+            return false;
+        }
+
+        string normalizedRoot = Path.GetFullPath(projectDir)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string rootWithSeparator = normalizedRoot + Path.DirectorySeparatorChar;
+        string candidate = Path.GetFullPath(Path.Combine(normalizedRoot, relativePath));
+
+        if (!candidate.StartsWith(rootWithSeparator, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        resolvedFullPath = candidate;
+        return true;
+    }
+
     public static bool Exists(MediaAsset asset, string projectDir)
     {
-        string resolved = Resolve(asset, projectDir);
-        return !string.IsNullOrWhiteSpace(resolved) && File.Exists(resolved);
+        ArgumentNullException.ThrowIfNull(asset);
+        if (asset.PathMode == AssetPathMode.Relative)
+        {
+            return TryResolveSafeRelative(asset.Path, projectDir, out string resolved) && File.Exists(resolved);
+        }
+
+        return !string.IsNullOrWhiteSpace(asset.Path) && File.Exists(asset.Path);
     }
 
     public static IReadOnlyList<MediaAsset> GetMissingAssets(Project project, string projectDir)

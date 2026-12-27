@@ -14,6 +14,18 @@ public sealed class EngineBridgeContractTests
     {
         Assert.Equal(48, Unsafe.SizeOf<WsEngineConfig>());
         Assert.Equal(24, Unsafe.SizeOf<WsFrameMetadata>());
+        Assert.Equal(48, Unsafe.SizeOf<WsPlaybackState>());
+
+        Assert.Equal(0, Marshal.OffsetOf<WsPlaybackState>(nameof(WsPlaybackState.TimeUs)).ToInt32());
+        Assert.Equal(8, Marshal.OffsetOf<WsPlaybackState>(nameof(WsPlaybackState.IsPlaying)).ToInt32());
+        Assert.Equal(12, Marshal.OffsetOf<WsPlaybackState>(nameof(WsPlaybackState.BassLevel)).ToInt32());
+        Assert.Equal(16, Marshal.OffsetOf<WsPlaybackState>(nameof(WsPlaybackState.MidLevel)).ToInt32());
+        Assert.Equal(20, Marshal.OffsetOf<WsPlaybackState>(nameof(WsPlaybackState.TrebleLevel)).ToInt32());
+        Assert.Equal(24, Marshal.OffsetOf<WsPlaybackState>(nameof(WsPlaybackState.BeatActive)).ToInt32());
+        Assert.Equal(28, Marshal.OffsetOf<WsPlaybackState>(nameof(WsPlaybackState.ActiveBassPulseScale)).ToInt32());
+        Assert.Equal(32, Marshal.OffsetOf<WsPlaybackState>(nameof(WsPlaybackState.ActiveBeatFlashAlpha)).ToInt32());
+        Assert.Equal(36, Marshal.OffsetOf<WsPlaybackState>(nameof(WsPlaybackState.Reserved)).ToInt32());
+        Assert.Equal(40, Marshal.OffsetOf<WsPlaybackState>(nameof(WsPlaybackState.AudioUnderrunCount)).ToInt32());
 
         WsEngineConfig cfg = WsEngineConfig.CreateDefault();
         Assert.Equal(48u, cfg.StructSize);
