@@ -1,0 +1,22 @@
+[package]
+name = "wavestudio-audio"
+version = "0.1.0"
+edition = "2021"
+description = "WaveStudio long-form chunked audio engine, 120 Hz FFT/beat analyzer, dual-bus mixer, and CPAL master clock"
+
+[dependencies]
+blake3 = "1"
+cpal = "0.15"
+crc32fast = "1"
+ringbuf = "0.4"
+rubato = "0.16"
+rustfft = "6"
+serde = { version = "1", features = ["derive"] }
+symphonia = { version = "0.5", features = ["mp3", "pcm", "wav", "flac", "ogg", "vorbis", "aac", "isomp4"] }
+thiserror = "2"
+wavestudio-core = { path = "../wavestudio-core" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Storage_FileSystem",
+] }

@@ -1,0 +1,21 @@
+[package]
+name = "wavestudio-media"
+version = "0.1.0"
+edition = "2021"
+description = "WaveStudio FFmpeg discovery, encoder probing, Win32 Job Object video pipes, Image/GIF decoding, and MediaValidator"
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+wavestudio-audio = { path = "../wavestudio-audio" }
+wavestudio-core = { path = "../wavestudio-core" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
