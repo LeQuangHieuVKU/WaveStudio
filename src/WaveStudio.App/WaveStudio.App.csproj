@@ -1,12 +1,14 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <!-- Minimal Wave 1.1 skeleton: Wave 1.2 switches OutputType to WinExe once App.xaml is added. -->
-    <OutputType>Library</OutputType>
+    <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>WaveStudio.App</AssemblyName>
+    <RootNamespace>WaveStudio.App</RootNamespace>
   </PropertyGroup>
 
   <ItemGroup>
@@ -20,6 +22,14 @@
     <ProjectReference Include="..\WaveStudio.Storage\WaveStudio.Storage.csproj" />
     <ProjectReference Include="..\WaveStudio.Engine.Interop\WaveStudio.Engine.Interop.csproj" />
     <ProjectReference Include="..\WaveStudio.ViewModels\WaveStudio.ViewModels.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="..\..\native\target\release\wavestudio_engine.dll"
+             Condition="Exists('..\..\native\target\release\wavestudio_engine.dll')">
+      <Link>wavestudio_engine.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
   </ItemGroup>
 
 </Project>

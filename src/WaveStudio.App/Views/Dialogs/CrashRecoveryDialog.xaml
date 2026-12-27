@@ -1,0 +1,110 @@
+<Window x:Class="WaveStudio.App.Views.Dialogs.CrashRecoveryDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Recover Unsaved Changes"
+        Width="520"
+        SizeToContent="Height"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        Background="{DynamicResource Surface.PanelElevated}"
+        Foreground="{DynamicResource Text.Primary}"
+        SnapsToDevicePixels="True">
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+    </Window.Resources>
+
+    <Border Padding="20">
+        <StackPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                <Path Style="{DynamicResource Icon.20}"
+                      Data="{DynamicResource Icon.Warning}"
+                      Fill="{DynamicResource Status.Warning}"
+                      Margin="0,0,8,0" />
+                <TextBlock Text="Project Recovery" Style="{DynamicResource Type.Heading}" VerticalAlignment="Center" />
+            </StackPanel>
+
+            <TextBlock Text="{Binding SummaryMessage}"
+                       Style="{DynamicResource Type.Body}"
+                       TextWrapping="Wrap"
+                       Margin="0,0,0,12" />
+
+            <!-- Timestamp Comparison -->
+            <Border Background="{DynamicResource Surface.Panel}"
+                    BorderBrush="{DynamicResource Border.Subtle}"
+                    BorderThickness="1"
+                    CornerRadius="{DynamicResource Radius.SM}"
+                    Padding="12"
+                    Margin="0,0,0,12">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="12" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0">
+                        <TextBlock Text="LAST SAVED (project.json)" Style="{DynamicResource Type.Section}" />
+                        <TextBlock Text="{Binding SavedTimestampText}" Style="{DynamicResource Type.MonoTimecode}" Margin="0,4,0,0" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="2">
+                        <TextBlock Text="AUTOSAVE (project.autosave.json)" Style="{DynamicResource Type.Section}" />
+                        <TextBlock Text="{Binding AutosaveTimestampText}" Style="{DynamicResource Type.MonoTimecode}" Margin="0,4,0,0" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- Backups List (when available) -->
+            <StackPanel Visibility="{Binding HasBackups, Converter={StaticResource BoolToVis}}" Margin="0,0,0,12">
+                <TextBlock Text="AVAILABLE BACKUPS" Style="{DynamicResource Type.Section}" Margin="0,0,0,6" />
+                <ListBox ItemsSource="{Binding AvailableBackups}"
+                         SelectedItem="{Binding SelectedBackup}"
+                         MaxHeight="120"
+                         Background="{DynamicResource Surface.Input}"
+                         BorderBrush="{DynamicResource Border.Default}"
+                         BorderThickness="1">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="{Binding FileName}" Style="{DynamicResource Type.MonoSmall}" Foreground="{DynamicResource Text.Primary}" />
+                                <TextBlock Grid.Column="1" Text="{Binding CreatedAtUtc, StringFormat='{}{0:yyyy-MM-dd HH:mm:ss}'}" Style="{DynamicResource Type.Caption}" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </StackPanel>
+
+            <!-- Recovery Choices -->
+            <WrapPanel HorizontalAlignment="Right" Margin="0,8,0,0">
+                <Button Style="{DynamicResource Button.Secondary}"
+                        Content="Cancel"
+                        IsCancel="True"
+                        Command="{Binding CancelCommand}"
+                        Margin="0,4,8,0" />
+                <Button Style="{DynamicResource Button.Secondary}"
+                        Content="Restore Selected Backup"
+                        Command="{Binding RestoreSelectedBackupCommand}"
+                        Visibility="{Binding HasBackups, Converter={StaticResource BoolToVis}}"
+                        Margin="0,4,8,0" />
+                <Button Style="{DynamicResource Button.Secondary}"
+                        Content="Keep Both (Save Copy)"
+                        Command="{Binding SaveRecoveredAsCopyCommand}"
+                        Visibility="{Binding CanRecoverAutosave, Converter={StaticResource BoolToVis}}"
+                        Margin="0,4,8,0" />
+                <Button Style="{DynamicResource Button.Secondary}"
+                        Content="Open Last Saved"
+                        Command="{Binding OpenLastSavedCommand}"
+                        Visibility="{Binding CanOpenLastSaved, Converter={StaticResource BoolToVis}}"
+                        Margin="0,4,8,0" />
+                <Button Style="{DynamicResource Button.Primary}"
+                        Content="Recover Autosave"
+                        IsDefault="True"
+                        Command="{Binding RecoverAutosaveCommand}"
+                        Visibility="{Binding CanRecoverAutosave, Converter={StaticResource BoolToVis}}"
+                        Margin="0,4,0,0" />
+            </WrapPanel>
+        </StackPanel>
+    </Border>
+</Window>

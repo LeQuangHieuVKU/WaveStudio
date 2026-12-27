@@ -1,0 +1,147 @@
+<Window x:Class="WaveStudio.App.Views.Dialogs.SettingsDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="clr-namespace:WaveStudio.App.Views"
+        Title="Studio Settings"
+        Width="560"
+        SizeToContent="Height"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        Background="{DynamicResource Surface.PanelElevated}"
+        Foreground="{DynamicResource Text.Primary}"
+        SnapsToDevicePixels="True">
+    <Window.Resources>
+        <views:NullOrEmptyToVisibilityConverter x:Key="NullToVis" />
+    </Window.Resources>
+
+    <Border Padding="20">
+        <StackPanel>
+            <TextBlock Text="WaveStudio Settings" Style="{DynamicResource Type.Heading}" Margin="0,0,0,14" />
+
+            <!-- Appearance & Workspace -->
+            <TextBlock Text="APPEARANCE AND WORKSPACE" Style="{DynamicResource Type.Section}" Margin="0,0,0,8" />
+            <Grid Margin="0,0,0,14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="12" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="Theme" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                    <ComboBox ItemsSource="{Binding AvailableThemes}"
+                              SelectedItem="{Binding SelectedTheme}" />
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                    <TextBlock Text="Default Preview Quality" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                    <ComboBox ItemsSource="{Binding PreviewQualityOptions}"
+                              SelectedItem="{Binding PreviewQualityDefault}" />
+                </StackPanel>
+            </Grid>
+
+            <!-- Render & Export Hardware -->
+            <TextBlock Text="HARDWARE AND ENCODING" Style="{DynamicResource Type.Section}" Margin="0,0,0,8" />
+            <Grid Margin="0,0,0,10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="12" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="Render Adapter Preference" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                    <ComboBox ItemsSource="{Binding RenderAdapterOptions}"
+                              SelectedItem="{Binding RenderAdapterPreference}" />
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                    <TextBlock Text="Autosave Interval (Seconds)" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                    <TextBox Style="{DynamicResource TextBox.Mono}"
+                             Text="{Binding AutosaveIntervalSeconds, UpdateSourceTrigger=PropertyChanged}" />
+                </StackPanel>
+            </Grid>
+
+            <CheckBox Style="{DynamicResource CheckBox.ToggleSwitch}"
+                      IsChecked="{Binding AutoCpuEncoderFallback}"
+                      Content="Automatically retry with CPU libx264 (same quality) if hardware encoder fails"
+                      Margin="0,0,0,14" />
+
+            <!-- FFmpeg Paths -->
+            <TextBlock Text="MANAGED FFMPEG" Style="{DynamicResource Type.Section}" Margin="0,0,0,8" />
+            <TextBlock Text="Custom ffmpeg.exe Path (Optional)" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+            <Grid Margin="0,0,0,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="8" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="8" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBox Grid.Column="0"
+                         Text="{Binding FfmpegPath, UpdateSourceTrigger=PropertyChanged}"
+                         Tag="Auto-detect tools\ffmpeg or WAVESTUDIO_FFMPEG_DIR" />
+                <Button Grid.Column="2" Style="{DynamicResource Button.Secondary}" Content="Browse..." Command="{Binding BrowseFfmpegCommand}" />
+                <Button Grid.Column="4" Style="{DynamicResource Button.Secondary}" Content="Validate" Command="{Binding ValidateFfmpegPathCommand}" />
+            </Grid>
+
+            <TextBlock Text="Custom ffprobe.exe Path (Optional)" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+            <Grid Margin="0,0,0,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="8" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBox Grid.Column="0"
+                         Text="{Binding FfprobePath, UpdateSourceTrigger=PropertyChanged}"
+                         Tag="Sibling ffprobe.exe" />
+                <Button Grid.Column="2" Style="{DynamicResource Button.Secondary}" Content="Browse..." Command="{Binding BrowseFfprobeCommand}" />
+            </Grid>
+
+            <TextBlock Text="{Binding FfmpegValidationStatus}"
+                       Style="{DynamicResource Type.Caption}"
+                       Foreground="{DynamicResource Status.Info}"
+                       TextWrapping="Wrap"
+                       Visibility="{Binding FfmpegValidationStatus, Converter={StaticResource NullToVis}}"
+                       Margin="0,0,0,12" />
+
+            <!-- Storage & Cache -->
+            <TextBlock Text="STORAGE AND AUDIO CACHE" Style="{DynamicResource Type.Section}" Margin="0,0,0,8" />
+            <Grid Margin="0,0,0,12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="8" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="12" />
+                    <ColumnDefinition Width="110" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="Default Projects Folder" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                    <TextBox Text="{Binding DefaultProjectsRoot, UpdateSourceTrigger=PropertyChanged}"
+                             Tag="Documents\WaveStudio Projects" />
+                </StackPanel>
+                <Button Grid.Column="2"
+                        VerticalAlignment="Bottom"
+                        Style="{DynamicResource Button.Secondary}"
+                        Content="Browse..."
+                        Command="{Binding BrowseProjectsRootCommand}" />
+                <StackPanel Grid.Column="4">
+                    <TextBlock Text="Disk Cache (GiB)" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                    <TextBox Style="{DynamicResource TextBox.Mono}"
+                             Text="{Binding DiskCacheCapGb, UpdateSourceTrigger=PropertyChanged}" />
+                </StackPanel>
+            </Grid>
+
+            <!-- Footer -->
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+                <Button Style="{DynamicResource Button.Secondary}"
+                        Content="Cancel"
+                        IsCancel="True"
+                        Command="{Binding CancelCommand}"
+                        MinWidth="84"
+                        Margin="0,0,8,0" />
+                <Button Style="{DynamicResource Button.Primary}"
+                        Content="Save Settings"
+                        IsDefault="True"
+                        Command="{Binding ConfirmCommand}"
+                        MinWidth="112" />
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</Window>

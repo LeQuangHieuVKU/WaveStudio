@@ -1,0 +1,40 @@
+<Window x:Class="WaveStudio.App.Views.Dialogs.UnsavedChangesDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Unsaved Changes"
+        Width="440"
+        SizeToContent="Height"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        Background="{DynamicResource Surface.PanelElevated}"
+        Foreground="{DynamicResource Text.Primary}"
+        SnapsToDevicePixels="True">
+    <Border Padding="20">
+        <StackPanel>
+            <TextBlock Text="Unsaved Changes" Style="{DynamicResource Type.Heading}" Margin="0,0,0,8" />
+            <TextBlock Text="{Binding Message}"
+                       Style="{DynamicResource Type.Body}"
+                       TextWrapping="Wrap"
+                       Margin="0,0,0,20" />
+
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Style="{DynamicResource Button.Secondary}"
+                        Content="Cancel"
+                        IsCancel="True"
+                        Command="{Binding CancelCommand}"
+                        MinWidth="80"
+                        Margin="0,0,8,0" />
+                <Button Style="{DynamicResource Button.Secondary}"
+                        Content="Don't Save"
+                        Command="{Binding DontSaveCommand}"
+                        MinWidth="96"
+                        Margin="0,0,8,0" />
+                <Button Style="{DynamicResource Button.Primary}"
+                        Content="Save"
+                        IsDefault="True"
+                        Command="{Binding SaveCommand}"
+                        MinWidth="84" />
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</Window>

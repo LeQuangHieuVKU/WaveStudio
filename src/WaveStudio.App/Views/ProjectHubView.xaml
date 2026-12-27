@@ -1,0 +1,462 @@
+<UserControl x:Class="WaveStudio.App.Views.ProjectHubView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:WaveStudio.ViewModels;assembly=WaveStudio.ViewModels"
+             xmlns:views="clr-namespace:WaveStudio.App.Views"
+             Background="{DynamicResource Surface.Window}"
+             SnapsToDevicePixels="True">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+        <views:InverseBoolToVisibilityConverter x:Key="InvBoolToVis" />
+        <views:NullOrEmptyToVisibilityConverter x:Key="NullToVis" />
+        <views:EnumEqualsConverter x:Key="EnumEquals" />
+    </UserControl.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="56" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="40" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Row 0: Hub Header Bar -->
+        <Border Grid.Row="0"
+                Background="{DynamicResource Surface.PanelElevated}"
+                BorderBrush="{DynamicResource Border.Subtle}"
+                BorderThickness="0,0,0,1"
+                Padding="20,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="24" />
+                    <ColumnDefinition Width="*" MaxWidth="360" />
+                    <ColumnDefinition Width="12" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Brand Mark + Title -->
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Width="28"
+                            Height="28"
+                            Background="{DynamicResource Accent.SubtleFill}"
+                            BorderBrush="{DynamicResource Accent.Primary}"
+                            BorderThickness="1"
+                            CornerRadius="{DynamicResource Radius.SM}"
+                            Margin="0,0,10,0">
+                        <Path Style="{DynamicResource Icon.16}"
+                              Data="{DynamicResource Icon.WaveStudioMark}"
+                              Fill="{DynamicResource Accent.Primary}" />
+                    </Border>
+                    <TextBlock Text="WaveStudio" Style="{DynamicResource Type.Display}" VerticalAlignment="Center" />
+                </StackPanel>
+
+                <!-- Global Search Input -->
+                <Grid Grid.Column="2" VerticalAlignment="Center">
+                    <TextBox Text="{Binding Hub.SearchQuery, UpdateSourceTrigger=PropertyChanged}"
+                             Tag="Search projects and templates..."
+                             Padding="28,5,28,5" />
+                    <Path Style="{DynamicResource Icon.14}"
+                          Data="{DynamicResource Icon.Search}"
+                          HorizontalAlignment="Left"
+                          Margin="8,0,0,0" />
+                    <Button Style="{DynamicResource Button.IconCompact}"
+                            HorizontalAlignment="Right"
+                            Margin="0,0,2,0"
+                            Command="{Binding Hub.ClearSearchCommand}"
+                            Visibility="{Binding Hub.HasSearchQuery, Converter={StaticResource BoolToVis}}"
+                            ToolTip="Clear Search">
+                        <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.Close}" />
+                    </Button>
+                </Grid>
+
+                <!-- Sort + Grid/List Toggle -->
+                <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center">
+                    <ComboBox Width="136"
+                              ItemsSource="{Binding Hub.SortModes}"
+                              SelectedItem="{Binding Hub.SortMode}"
+                              ToolTip="Sort Projects"
+                              Margin="0,0,8,0" />
+
+                    <Border Background="{DynamicResource Surface.Input}"
+                            BorderBrush="{DynamicResource Border.Default}"
+                            BorderThickness="1"
+                            CornerRadius="{DynamicResource Radius.SM}"
+                            Padding="2">
+                        <StackPanel Orientation="Horizontal">
+                            <ToggleButton Style="{DynamicResource Button.ToggleCompact}"
+                                          IsChecked="{Binding Hub.IsGridView, Mode=OneWay}"
+                                          Command="{Binding Hub.SetViewModeCommand}"
+                                          CommandParameter="{x:Static vm:ProjectViewMode.Grid}"
+                                          ToolTip="Grid View">
+                                <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.GridView}" />
+                            </ToggleButton>
+                            <ToggleButton Style="{DynamicResource Button.ToggleCompact}"
+                                          IsChecked="{Binding Hub.IsListView, Mode=OneWay}"
+                                          Command="{Binding Hub.SetViewModeCommand}"
+                                          CommandParameter="{x:Static vm:ProjectViewMode.List}"
+                                          ToolTip="List View">
+                                <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.ListView}" />
+                            </ToggleButton>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- Primary Actions -->
+                <StackPanel Grid.Column="6" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Style="{DynamicResource Button.Secondary}"
+                            Command="{Binding Hub.OpenFolderCommand}"
+                            Margin="0,0,8,0">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.FolderOpen}" Margin="0,0,6,0" />
+                            <TextBlock Text="Open Folder..." VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button Style="{DynamicResource Button.Primary}"
+                            Command="{Binding Hub.NewProjectCommand}"
+                            Margin="0,0,8,0">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Style="{DynamicResource Icon.14}"
+                                  Data="{DynamicResource Icon.Plus}"
+                                  Fill="{DynamicResource Text.OnAccent}"
+                                  Margin="0,0,6,0" />
+                            <TextBlock Text="New Project" Foreground="{DynamicResource Text.OnAccent}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button Style="{DynamicResource Button.Icon}"
+                            Command="{Binding Hub.OpenSettingsCommand}"
+                            ToolTip="Settings">
+                        <Path Style="{DynamicResource Icon.16}" Data="{DynamicResource Icon.Settings}" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Row 1: Active Project Resume Bar (Spec Section 2.1/2.2) -->
+        <Border Grid.Row="1"
+                Background="{DynamicResource Accent.SubtleFill}"
+                BorderBrush="{DynamicResource Accent.Primary}"
+                BorderThickness="0,0,0,1"
+                Padding="20,8"
+                Visibility="{Binding ShowActiveProjectResumeBar, Converter={StaticResource BoolToVis}}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="ACTIVE PROJECT" Style="{DynamicResource Type.Section}" Foreground="{DynamicResource Accent.Primary}" Margin="0,0,10,0" />
+                    <TextBlock Text="{Binding ActiveProjectName}" Style="{DynamicResource Type.Body}" FontWeight="SemiBold" />
+                    <TextBlock Text=" (unsaved changes)"
+                               Style="{DynamicResource Type.Label}"
+                               Foreground="{DynamicResource Status.Warning}"
+                               Visibility="{Binding ActiveProjectIsDirty, Converter={StaticResource BoolToVis}}" />
+                </StackPanel>
+                <Button Grid.Column="1"
+                        Style="{DynamicResource Button.Primary}"
+                        Content="Return to Editor"
+                        Command="{Binding ReturnToEditorCommand}" />
+            </Grid>
+        </Border>
+
+        <!-- Row 2: Error Banner -->
+        <Border Grid.Row="2"
+                Background="{DynamicResource Status.ErrorSubtle}"
+                BorderBrush="{DynamicResource Status.Error}"
+                BorderThickness="0,0,0,1"
+                Padding="20,10"
+                Visibility="{Binding Hub.HasError, Converter={StaticResource BoolToVis}}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Path Grid.Column="0"
+                      Style="{DynamicResource Icon.16}"
+                      Data="{DynamicResource Icon.Error}"
+                      Fill="{DynamicResource Status.Error}"
+                      Margin="0,0,10,0" />
+                <TextBlock Grid.Column="1"
+                           Text="{Binding Hub.ErrorMessage}"
+                           Style="{DynamicResource Type.Body}"
+                           Foreground="{DynamicResource Status.Error}"
+                           TextWrapping="Wrap"
+                           VerticalAlignment="Center" />
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="12,0,0,0">
+                    <Button Style="{DynamicResource Button.Secondary}"
+                            Content="Open Folder"
+                            Command="{Binding Hub.RevealInExplorerCommand}"
+                            CommandParameter="{Binding Hub.CorruptedProjectFolder}"
+                            Visibility="{Binding Hub.CorruptedProjectFolder, Converter={StaticResource NullToVis}}"
+                            Margin="0,0,8,0" />
+                    <Button Style="{DynamicResource Button.IconCompact}"
+                            Command="{Binding Hub.DismissErrorCommand}"
+                            ToolTip="Dismiss">
+                        <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.Close}" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Row 3: Navigation Tabs (Recent | All | Templates) -->
+        <Border Grid.Row="3"
+                Background="{DynamicResource Surface.Panel}"
+                BorderBrush="{DynamicResource Border.Subtle}"
+                BorderThickness="0,0,0,1"
+                Padding="20,0">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Stretch">
+                <RadioButton Style="{DynamicResource RadioButton.Segmented}"
+                             GroupName="HubTabs"
+                             Content="Recent Projects"
+                             IsChecked="{Binding Hub.ActiveTab, Converter={StaticResource EnumEquals}, ConverterParameter=Recent}" />
+                <RadioButton Style="{DynamicResource RadioButton.Segmented}"
+                             GroupName="HubTabs"
+                             Content="All Projects"
+                             IsChecked="{Binding Hub.ActiveTab, Converter={StaticResource EnumEquals}, ConverterParameter=All}" />
+                <RadioButton Style="{DynamicResource RadioButton.Segmented}"
+                             GroupName="HubTabs"
+                             Content="Templates"
+                             IsChecked="{Binding Hub.ActiveTab, Converter={StaticResource EnumEquals}, ConverterParameter=Templates}" />
+            </StackPanel>
+        </Border>
+
+        <!-- Row 4: Main Content Area -->
+        <Grid Grid.Row="4">
+            <!-- Loading State -->
+            <StackPanel VerticalAlignment="Center"
+                        HorizontalAlignment="Center"
+                        Width="260"
+                        Visibility="{Binding Hub.IsLoading, Converter={StaticResource BoolToVis}}">
+                <TextBlock Text="Loading Project Hub..." Style="{DynamicResource Type.Label}" HorizontalAlignment="Center" Margin="0,0,0,8" />
+                <ProgressBar IsIndeterminate="True" Height="4" />
+            </StackPanel>
+
+            <!-- Empty State (Zero Projects) -->
+            <StackPanel VerticalAlignment="Center"
+                        HorizontalAlignment="Center"
+                        MaxWidth="420"
+                        Visibility="{Binding Hub.IsEmpty, Converter={StaticResource BoolToVis}}">
+                <Border Width="48"
+                        Height="48"
+                        Background="{DynamicResource Surface.PanelElevated}"
+                        BorderBrush="{DynamicResource Border.Subtle}"
+                        BorderThickness="1"
+                        CornerRadius="{DynamicResource Radius.MD}"
+                        HorizontalAlignment="Center"
+                        Margin="0,0,0,14">
+                    <Path Style="{DynamicResource Icon.20}" Data="{DynamicResource Icon.WaveStudioMark}" Fill="{DynamicResource Text.Secondary}" />
+                </Border>
+                <TextBlock Text="No Projects Yet" Style="{DynamicResource Type.Heading}" HorizontalAlignment="Center" Margin="0,0,0,6" />
+                <TextBlock Text="Create your first music visualizer project or open an existing WaveStudio project folder."
+                           Style="{DynamicResource Type.Body}"
+                           Foreground="{DynamicResource Text.Secondary}"
+                           TextAlignment="Center"
+                           TextWrapping="Wrap"
+                           Margin="0,0,0,16" />
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                    <Button Style="{DynamicResource Button.Primary}"
+                            Content="Create Your First Project"
+                            Command="{Binding Hub.NewProjectCommand}"
+                            Margin="0,0,8,0" />
+                    <Button Style="{DynamicResource Button.Secondary}"
+                            Content="Open Existing Folder"
+                            Command="{Binding Hub.OpenFolderCommand}" />
+                </StackPanel>
+            </StackPanel>
+
+            <!-- Empty Search Results State -->
+            <StackPanel VerticalAlignment="Center"
+                        HorizontalAlignment="Center"
+                        Visibility="{Binding Hub.IsSearchEmpty, Converter={StaticResource BoolToVis}}">
+                <TextBlock Text="No matching items found" Style="{DynamicResource Type.Heading}" HorizontalAlignment="Center" Margin="0,0,0,6" />
+                <TextBlock Text="Try a different search term or clear your filter."
+                           Style="{DynamicResource Type.Label}"
+                           HorizontalAlignment="Center"
+                           Margin="0,0,0,12" />
+                <Button Style="{DynamicResource Button.Secondary}"
+                        Content="Clear Search"
+                        Command="{Binding Hub.ClearSearchCommand}"
+                        HorizontalAlignment="Center" />
+            </StackPanel>
+
+            <!-- Projects List / Grid Content -->
+            <ScrollViewer VerticalScrollBarVisibility="Auto"
+                          Padding="20"
+                          Visibility="{Binding Hub.IsProjectsTab, Converter={StaticResource BoolToVis}}">
+                <Grid>
+                    <!-- Grid View -->
+                    <ItemsControl ItemsSource="{Binding Hub.Projects}"
+                                  Visibility="{Binding Hub.IsGridView, Converter={StaticResource BoolToVis}}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel Orientation="Horizontal" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{DynamicResource Border.HubCard}"
+                                        Width="268"
+                                        Margin="0,0,16,16"
+                                        Cursor="Hand"
+                                        MouseLeftButtonUp="OnProjectCardClick">
+                                    <Border.ContextMenu>
+                                        <ContextMenu>
+                                            <MenuItem Header="Open Project" Command="{Binding PlacementTarget.Tag.OpenProjectCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" CommandParameter="{Binding}" />
+                                            <MenuItem Header="Duplicate Project" Command="{Binding PlacementTarget.Tag.DuplicateProjectCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" CommandParameter="{Binding}" />
+                                            <MenuItem Header="Rename..." Command="{Binding PlacementTarget.Tag.RenameProjectCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" CommandParameter="{Binding}" />
+                                            <MenuItem Header="Save as Template..." Command="{Binding PlacementTarget.Tag.SaveAsTemplateCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" CommandParameter="{Binding}" />
+                                            <Separator />
+                                            <MenuItem Header="Reveal in File Explorer" Command="{Binding PlacementTarget.Tag.RevealInExplorerCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" CommandParameter="{Binding FolderPath}" />
+                                            <MenuItem Header="Delete..." Command="{Binding PlacementTarget.Tag.DeleteProjectCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" CommandParameter="{Binding}" />
+                                        </ContextMenu>
+                                    </Border.ContextMenu>
+                                    <Border.Tag>
+                                        <Binding Path="DataContext.Hub" RelativeSource="{RelativeSource AncestorType=UserControl}" />
+                                    </Border.Tag>
+
+                                    <StackPanel>
+                                        <!-- Thumbnail Preview Area -->
+                                        <Border Height="132"
+                                                Background="{DynamicResource Surface.CanvasStage}"
+                                                BorderBrush="{DynamicResource Border.Subtle}"
+                                                BorderThickness="0,0,0,1"
+                                                CornerRadius="5,5,0,0">
+                                            <Grid>
+                                                <Path Style="{DynamicResource Icon.20}"
+                                                      Width="28"
+                                                      Height="28"
+                                                      Data="{DynamicResource Icon.WaveStudioMark}"
+                                                      Fill="{DynamicResource Border.Default}"
+                                                      HorizontalAlignment="Center"
+                                                      VerticalAlignment="Center" />
+                                                <Border Style="{DynamicResource Border.Badge}"
+                                                        HorizontalAlignment="Left"
+                                                        VerticalAlignment="Top"
+                                                        Margin="8">
+                                                    <TextBlock Text="{Binding CanvasBadge}" Style="{DynamicResource Type.MonoSmall}" />
+                                                </Border>
+                                                <Ellipse Width="8"
+                                                         Height="8"
+                                                         Fill="{DynamicResource Status.Warning}"
+                                                         HorizontalAlignment="Right"
+                                                         VerticalAlignment="Top"
+                                                         Margin="10"
+                                                         ToolTip="Missing media files detected"
+                                                         Visibility="{Binding HasMissingMedia, Converter={StaticResource BoolToVis}}" />
+                                            </Grid>
+                                        </Border>
+
+                                        <!-- Metadata Footer -->
+                                        <StackPanel Margin="12,10">
+                                            <TextBlock Text="{Binding Name}"
+                                                       Style="{DynamicResource Type.Body}"
+                                                       FontWeight="SemiBold"
+                                                       TextTrimming="CharacterEllipsis" />
+                                            <Grid Margin="0,4,0,0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0"
+                                                           Text="{Binding FolderPath}"
+                                                           Style="{DynamicResource Type.Caption}"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           ToolTip="{Binding FolderPath}" />
+                                                <TextBlock Grid.Column="1"
+                                                           Text="{Binding LastModifiedRelative}"
+                                                           ToolTip="{Binding LastModifiedAbsolute}"
+                                                           Style="{DynamicResource Type.Caption}"
+                                                           Margin="8,0,0,0" />
+                                            </Grid>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <!-- List View -->
+                    <ItemsControl ItemsSource="{Binding Hub.Projects}"
+                                  Visibility="{Binding Hub.IsListView, Converter={StaticResource BoolToVis}}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{DynamicResource Border.HubCard}"
+                                        Padding="12,10"
+                                        Margin="0,0,0,8"
+                                        Cursor="Hand"
+                                        MouseLeftButtonUp="OnProjectCardClick">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="220" />
+                                            <ColumnDefinition Width="120" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="120" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="{Binding Name}" Style="{DynamicResource Type.Body}" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                        <Border Grid.Column="1" Style="{DynamicResource Border.Badge}" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding CanvasBadge}" Style="{DynamicResource Type.MonoSmall}" />
+                                        </Border>
+                                        <TextBlock Grid.Column="2" Text="{Binding FolderPath}" Style="{DynamicResource Type.Caption}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding FolderPath}" Margin="8,0" />
+                                        <TextBlock Grid.Column="3" Text="{Binding LastModifiedRelative}" ToolTip="{Binding LastModifiedAbsolute}" Style="{DynamicResource Type.Caption}" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,12,0" />
+                                        <StackPanel Grid.Column="4" Orientation="Horizontal">
+                                            <Button Style="{DynamicResource Button.Ghost}" Content="Open" Command="{Binding DataContext.Hub.OpenProjectCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}" Margin="0,0,4,0" />
+                                            <Button Style="{DynamicResource Button.Ghost}" Content="Duplicate" Command="{Binding DataContext.Hub.DuplicateProjectCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}" Margin="0,0,4,0" />
+                                            <Button Style="{DynamicResource Button.Ghost}" Content="Delete" Command="{Binding DataContext.Hub.DeleteProjectCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Grid>
+            </ScrollViewer>
+
+            <!-- Templates Tab Content -->
+            <ScrollViewer VerticalScrollBarVisibility="Auto"
+                          Padding="20"
+                          Visibility="{Binding Hub.IsTemplatesTab, Converter={StaticResource BoolToVis}}">
+                <ItemsControl ItemsSource="{Binding Hub.Templates}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <WrapPanel Orientation="Horizontal" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Style="{DynamicResource Border.HubCard}"
+                                    Width="280"
+                                    Margin="0,0,16,16"
+                                    Padding="14">
+                                <StackPanel>
+                                    <Grid Margin="0,0,0,8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border Style="{DynamicResource Border.Badge}" HorizontalAlignment="Left">
+                                            <TextBlock Text="{Binding CanvasBadge}" Style="{DynamicResource Type.MonoSmall}" />
+                                        </Border>
+                                        <TextBlock Grid.Column="1" Text="{Binding SourceBadge}" Style="{DynamicResource Type.Caption}" VerticalAlignment="Center" />
+                                    </Grid>
+                                    <TextBlock Text="{Binding Name}" Style="{DynamicResource Type.Heading}" Margin="0,0,0,4" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding Description}" Style="{DynamicResource Type.Label}" TextWrapping="Wrap" MinHeight="34" Margin="0,0,0,12" />
+                                    <Button Style="{DynamicResource Button.Primary}"
+                                            Content="Use Template"
+                                            Command="{Binding DataContext.Hub.CreateFromTemplateCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                            CommandParameter="{Binding}" />
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+        </Grid>
+    </Grid>
+</UserControl>

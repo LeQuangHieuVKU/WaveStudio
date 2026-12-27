@@ -1,0 +1,185 @@
+using System.ComponentModel;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using WaveStudio.App.Services;
+using WaveStudio.Engine.Interop;
+using WaveStudio.ViewModels;
+
+namespace WaveStudio.App.Views;
+
+public partial class StudioWorkspaceView : UserControl
+{
+    private readonly WriteableBitmapPreviewSurface _previewSurface = new();
+    private StudioWorkspaceViewModel? _boundWorkspace;
+    private PreviewRenderLoop? _renderLoop;
+
+    public StudioWorkspaceView()
+    {
+        InitializeComponent();
+        PreviewSurfaceHost.Content = _previewSurface.VisualElement;
+        DataContextChanged += OnDataContextChanged;
+        Unloaded += OnUnloaded;
+    }
+
+    public void AttachEngineBridge(IEngineBridge? engineBridge)
+    {
+        StopAndDisposeRenderLoop();
+
+        if (engineBridge is not null)
+        {
+            _renderLoop = new PreviewRenderLoop(engineBridge, _previewSurface, Dispatcher);
+            _renderLoop.Start();
+            TriggerPreviewRender();
+        }
+    }
+
+    private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (_boundWorkspace is not null)
+        {
+            _boundWorkspace.Layout.PropertyChanged -= OnLayoutPropertyChanged;
+            _boundWorkspace.PreviewInvalidated -= OnPreviewInvalidated;
+        }
+
+        _boundWorkspace = DataContext as StudioWorkspaceViewModel;
+
+        if (_boundWorkspace is not null)
+        {
+            _boundWorkspace.Layout.PropertyChanged += OnLayoutPropertyChanged;
+            _boundWorkspace.PreviewInvalidated += OnPreviewInvalidated;
+            SyncLayoutGrid();
+            TriggerPreviewRender();
+        }
+    }
+
+    private void OnLayoutPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        Dispatcher.InvokeAsync(SyncLayoutGrid);
+    }
+
+    private void OnPreviewInvalidated(object? sender, EventArgs e)
+    {
+        TriggerPreviewRender();
+    }
+
+    private void TriggerPreviewRender()
+    {
+        if (_boundWorkspace is null || _renderLoop is null)
+        {
+            return;
+        }
+
+        (uint width, uint height) = _boundWorkspace.GetPreviewRenderDimensions();
+        _renderLoop.RequestRender(_boundWorkspace.PlayheadUs, width, height);
+    }
+
+    private void SyncLayoutGrid()
+    {
+        if (_boundWorkspace is null)
+        {
+            return;
+        }
+
+        WorkspaceLayoutViewModel layout = _boundWorkspace.Layout;
+
+        if (layout.IsLeftCollapsed)
+        {
+            LeftPanelCol.MinWidth = WorkspaceLayoutViewModel.CollapsedStripSize;
+            LeftPanelCol.MaxWidth = WorkspaceLayoutViewModel.CollapsedStripSize;
+            LeftPanelCol.Width = new GridLength(WorkspaceLayoutViewModel.CollapsedStripSize);
+            LeftSplitterCol.Width = new GridLength(0);
+        }
+        else
+        {
+            LeftPanelCol.MinWidth = WorkspaceLayoutViewModel.MinLeftWidth;
+            LeftPanelCol.MaxWidth = WorkspaceLayoutViewModel.MaxLeftWidth;
+            LeftPanelCol.Width = new GridLength(layout.EffectiveLeftWidth);
+            LeftSplitterCol.Width = new GridLength(WorkspaceLayoutViewModel.SplitterSize);
+        }
+
+        if (layout.IsRightCollapsed)
+        {
+            RightPanelCol.MinWidth = WorkspaceLayoutViewModel.CollapsedStripSize;
+            RightPanelCol.MaxWidth = WorkspaceLayoutViewModel.CollapsedStripSize;
+            RightPanelCol.Width = new GridLength(WorkspaceLayoutViewModel.CollapsedStripSize);
+            RightSplitterCol.Width = new GridLength(0);
+        }
+        else
+        {
+            RightPanelCol.MinWidth = WorkspaceLayoutViewModel.MinRightWidth;
+            RightPanelCol.MaxWidth = WorkspaceLayoutViewModel.MaxRightWidth;
+            RightPanelCol.Width = new GridLength(layout.EffectiveRightWidth);
+            RightSplitterCol.Width = new GridLength(WorkspaceLayoutViewModel.SplitterSize);
+        }
+
+        if (layout.IsTimelineCollapsed)
+        {
+            TimelineRow.MinHeight = 0;
+            TimelineRow.MaxHeight = 0;
+            TimelineRow.Height = new GridLength(0);
+            TimelineSplitterRow.Height = new GridLength(0);
+        }
+        else
+        {
+            TimelineRow.MinHeight = WorkspaceLayoutViewModel.MinTimelineHeight;
+            TimelineRow.MaxHeight = Math.Max(WorkspaceLayoutViewModel.MinTimelineHeight, layout.MaxTimelineHeight);
+            TimelineRow.Height = new GridLength(layout.TimelineHeight);
+            TimelineSplitterRow.Height = new GridLength(WorkspaceLayoutViewModel.SplitterSize);
+        }
+    }
+
+    private void OnLeftSplitterDragCompleted(object sender, DragCompletedEventArgs e)
+    {
+        if (_boundWorkspace is not null && _boundWorkspace.Layout.IsLeftExpanded)
+        {
+            _boundWorkspace.Layout.LeftPanelWidth = LeftPanelCol.ActualWidth;
+        }
+    }
+
+    private void OnRightSplitterDragCompleted(object sender, DragCompletedEventArgs e)
+    {
+        if (_boundWorkspace is not null && _boundWorkspace.Layout.IsRightExpanded)
+        {
+            _boundWorkspace.Layout.RightPanelWidth = RightPanelCol.ActualWidth;
+        }
+    }
+
+    private void OnTimelineSplitterDragCompleted(object sender, DragCompletedEventArgs e)
+    {
+        if (_boundWorkspace is not null && _boundWorkspace.Layout.IsTimelineExpanded)
+        {
+            _boundWorkspace.Layout.TimelineHeight = TimelineRow.ActualHeight;
+        }
+    }
+
+    private void OnFileMenuButtonClick(object sender, RoutedEventArgs e)
+    {
+        if (FileMenuButton.ContextMenu is not null)
+        {
+            FileMenuButton.ContextMenu.PlacementTarget = FileMenuButton;
+            FileMenuButton.ContextMenu.Placement = PlacementMode.Bottom;
+            FileMenuButton.ContextMenu.DataContext = DataContext;
+            FileMenuButton.ContextMenu.IsOpen = true;
+        }
+    }
+
+    private void OnInspectorProjectNameLostFocus(object sender, RoutedEventArgs e)
+    {
+        _boundWorkspace?.Inspector.CommitProjectName();
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        StopAndDisposeRenderLoop();
+    }
+
+    public void StopAndDisposeRenderLoop()
+    {
+        if (_renderLoop is not null)
+        {
+            _renderLoop.Dispose();
+            _renderLoop = null;
+        }
+    }
+}

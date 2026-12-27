@@ -1,0 +1,65 @@
+<Window x:Class="WaveStudio.App.Views.Dialogs.SaveAsTemplateDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="clr-namespace:WaveStudio.App.Views"
+        Title="Save as Template"
+        Width="460"
+        SizeToContent="Height"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        Background="{DynamicResource Surface.PanelElevated}"
+        Foreground="{DynamicResource Text.Primary}"
+        SnapsToDevicePixels="True">
+    <Window.Resources>
+        <views:NullOrEmptyToVisibilityConverter x:Key="NullToVis" />
+    </Window.Resources>
+
+    <Border Padding="20">
+        <StackPanel>
+            <TextBlock Text="Save as Template" Style="{DynamicResource Type.Heading}" Margin="0,0,0,4" />
+            <TextBlock Text="Copies project configuration and project-local Assets into a reusable template. External linked paths stay linked."
+                       Style="{DynamicResource Type.Caption}"
+                       TextWrapping="Wrap"
+                       Margin="0,0,0,14" />
+
+            <TextBlock Text="Template Name" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+            <TextBox x:Name="TemplateNameBox"
+                     Text="{Binding TemplateName, UpdateSourceTrigger=PropertyChanged}"
+                     Tag="16:9 Night Spectrum" />
+
+            <TextBlock Text="Description (Optional)" Style="{DynamicResource Type.Label}" Margin="0,12,0,4" />
+            <TextBox Text="{Binding Description, UpdateSourceTrigger=PropertyChanged}"
+                     AcceptsReturn="True"
+                     TextWrapping="Wrap"
+                     Height="68"
+                     VerticalContentAlignment="Top"
+                     Tag="Short summary of layout and style..." />
+
+            <Border Background="{DynamicResource Status.ErrorSubtle}"
+                    BorderBrush="{DynamicResource Status.Error}"
+                    BorderThickness="1"
+                    CornerRadius="{DynamicResource Radius.SM}"
+                    Padding="10,6"
+                    Margin="0,12,0,0"
+                    Visibility="{Binding ValidationError, Converter={StaticResource NullToVis}}">
+                <TextBlock Text="{Binding ValidationError}"
+                           Style="{DynamicResource Type.Label}"
+                           Foreground="{DynamicResource Status.Error}" />
+            </Border>
+
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
+                <Button Style="{DynamicResource Button.Secondary}"
+                        Content="Cancel"
+                        IsCancel="True"
+                        Command="{Binding CancelCommand}"
+                        MinWidth="84"
+                        Margin="0,0,8,0" />
+                <Button Style="{DynamicResource Button.Primary}"
+                        Content="Save Template"
+                        IsDefault="True"
+                        Command="{Binding ConfirmCommand}"
+                        MinWidth="116" />
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</Window>

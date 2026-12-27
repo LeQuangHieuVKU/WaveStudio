@@ -1,0 +1,18 @@
+using WaveStudio.ViewModels.Dialogs;
+
+namespace WaveStudio.ViewModels.Services;
+
+public interface IDialogService
+{
+    bool IsModalOpen { get; }
+    event EventHandler<bool>? ModalStateChanged;
+
+    Task<bool> ShowNewProjectDialogAsync(NewProjectDialogViewModel viewModel);
+    Task<bool> ShowConfirmDeleteProjectDialogAsync(ConfirmDeleteProjectViewModel viewModel);
+    Task<bool> ShowSaveAsTemplateDialogAsync(SaveAsTemplateDialogViewModel viewModel);
+    Task<CrashRecoveryChoice> ShowCrashRecoveryDialogAsync(CrashRecoveryDialogViewModel viewModel);
+    Task<UnsavedChangesChoice> ShowUnsavedChangesDialogAsync(UnsavedChangesDialogViewModel viewModel);
+    Task<bool> ShowSettingsDialogAsync(SettingsDialogViewModel viewModel);
+    Task<string?> ShowRenameProjectDialogAsync(string currentName);
+    Task ShowMessageAsync(string title, string message);
+}
