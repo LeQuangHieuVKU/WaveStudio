@@ -234,4 +234,51 @@ public sealed class TimelineRulesAndCommandsTests
         Assert.Equal(0, project.WorkArea.StartUs);
         Assert.Equal(30_000_000, project.WorkArea.EndUs);
     }
+
+    [Fact]
+    public void RelinkAssetCommand_ClampsBothSourceInAndSourceOutWhenReplacementIsShorterAndUndoes()
+    {
+        var project = Project.CreateDefault("Relink Clamp Test");
+        var videoAsset = new MediaAsset
+        {
+            Id = "a_vid",
+            Type = MediaAssetType.Video,
+            DisplayName = "long.mp4",
+            Path = @"D:\long.mp4",
+            PathMode = AssetPathMode.Absolute,
+            DurationUs = 30_000_000
+        };
+        project.Assets.Add(videoAsset);
+        var trimmedClip = new Clip
+        {
+            Id = "c_trimmed",
+            Name = "Tail Slice",
+            Type = TrackType.Video,
+            AssetId = "a_vid",
+            StartUs = 0,
+            DurationUs = 10_000_000,
+            SourceInUs = 15_000_000,
+            SourceOutUs = 25_000_000
+        };
+        project.Tracks.Add(new Track { Id = "t_v", Name = "V", Type = TrackType.Video, ZOrder = 5, Clips = [trimmedClip] });
+
+        var history = new CommandHistory();
+        history.Execute(new RelinkAssetCommand(
+            project,
+            videoAsset,
+            @"D:\short8s.mp4",
+            AssetPathMode.Absolute,
+            newDurationUs: 8_000_000,
+            newWidth: 1920,
+            newHeight: 1080,
+            newFileSizeBytes: 5000));
+
+        Assert.True(trimmedClip.SourceInUs < trimmedClip.SourceOutUs);
+        Assert.Equal(8_000_000, trimmedClip.SourceOutUs);
+        Assert.Equal(7_999_999, trimmedClip.SourceInUs);
+
+        Assert.True(history.Undo());
+        Assert.Equal(15_000_000, trimmedClip.SourceInUs);
+        Assert.Equal(25_000_000, trimmedClip.SourceOutUs);
+    }
 }

@@ -773,7 +773,7 @@ public sealed class RelinkAssetCommand : IUndoableCommand
     private readonly int? _newWidth;
     private readonly int? _newHeight;
     private readonly long? _newFileSizeBytes;
-    private readonly List<(Clip Clip, long OldSourceOutUs, long NewSourceOutUs)> _clampedClips = [];
+    private readonly List<(Clip Clip, long OldSourceInUs, long NewSourceInUs, long OldSourceOutUs, long NewSourceOutUs)> _clampedClips = [];
 
     public RelinkAssetCommand(
         Project project,
@@ -808,14 +808,28 @@ public sealed class RelinkAssetCommand : IUndoableCommand
 
         if (clampReferencingClipSourceOut && newDurationUs is > 0)
         {
+            long maxDur = newDurationUs.Value;
             foreach (Track track in project.Tracks)
             {
                 foreach (Clip clip in track.Clips)
                 {
-                    if (string.Equals(clip.AssetId, asset.Id, StringComparison.Ordinal) &&
-                        clip.SourceOutUs > newDurationUs.Value)
+                    if (!string.Equals(clip.AssetId, asset.Id, StringComparison.Ordinal))
                     {
-                        _clampedClips.Add((clip, clip.SourceOutUs, newDurationUs.Value));
+                        continue;
+                    }
+
+                    long newSourceOut = Math.Min(clip.SourceOutUs, maxDur);
+                    long newSourceIn = clip.SourceInUs >= maxDur
+                        ? Math.Max(0, maxDur - 1)
+                        : clip.SourceInUs;
+                    if (newSourceIn >= newSourceOut && newSourceOut > 0)
+                    {
+                        newSourceIn = Math.Max(0, newSourceOut - 1);
+                    }
+
+                    if (newSourceIn != clip.SourceInUs || newSourceOut != clip.SourceOutUs)
+                    {
+                        _clampedClips.Add((clip, clip.SourceInUs, newSourceIn, clip.SourceOutUs, newSourceOut));
                     }
                 }
             }
@@ -836,6 +850,7 @@ public sealed class RelinkAssetCommand : IUndoableCommand
 
         foreach (var item in _clampedClips)
         {
+            item.Clip.SourceInUs = item.NewSourceInUs;
             item.Clip.SourceOutUs = item.NewSourceOutUs;
         }
 
@@ -854,6 +869,7 @@ public sealed class RelinkAssetCommand : IUndoableCommand
 
         foreach (var item in _clampedClips)
         {
+            item.Clip.SourceInUs = item.OldSourceInUs;
             item.Clip.SourceOutUs = item.OldSourceOutUs;
         }
 

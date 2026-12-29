@@ -85,4 +85,43 @@ public interface IEngineBridge : IDisposable
         state = default;
         return WsStatus.Ok;
     }
+
+    // --- Additive Phase 3 & 4 C ABI v1 Operations (default implementations preserve earlier test fakes) ---
+
+    WsStatus ListAdapters(out string adaptersJson)
+    {
+        adaptersJson = "[]";
+        return WsStatus.GpuAdapter;
+    }
+
+    WsStatus ListAdapters(out IReadOnlyList<GpuAdapterDto> adapters)
+    {
+        WsStatus status = ListAdapters(out string json);
+        adapters = status == WsStatus.Ok && !string.IsNullOrWhiteSpace(json)
+            ? (JsonSerializer.Deserialize<List<GpuAdapterDto>>(json, InteropJson.Options) ?? [])
+            : [];
+        return status;
+    }
+
+    WsStatus SetAdapterPreference(WsAdapterMode adapterMode, string? adapterName = null) => WsStatus.Ok;
+
+    WsStatus StartExport(string exportConfigJson, out ExportJobSafeHandle job)
+    {
+        job = new ExportJobSafeHandle();
+        return WsStatus.FfmpegNotFound;
+    }
+
+    WsStatus PollExportProgress(ExportJobSafeHandle job, out WsExportProgress progress)
+    {
+        progress = default;
+        return WsStatus.InvalidHandle;
+    }
+
+    WsStatus CancelExport(ExportJobSafeHandle job) => WsStatus.InvalidHandle;
+
+    WsStatus GetExportError(ExportJobSafeHandle job, out string errorJson)
+    {
+        errorJson = string.Empty;
+        return WsStatus.InvalidHandle;
+    }
 }

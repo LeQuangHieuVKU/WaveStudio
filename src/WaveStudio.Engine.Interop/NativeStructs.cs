@@ -44,7 +44,31 @@ public enum WsFrameFlags : uint
 {
     None = 0,
     Placeholder = 1,
-    Bgra = 2
+    Bgra = 2,
+    MissingMedia = 4
+}
+
+public enum WsExportState : uint
+{
+    Prep = 0,
+    AudioMix = 1,
+    Rendering = 2,
+    Finalizing = 3,
+    Done = 4,
+    Cancelled = 5,
+    Failed = 6
+}
+
+public enum WsEncoderKind : uint
+{
+    Unknown = 0,
+    Nvenc = 1,
+    Qsv = 2,
+    Amf = 3,
+    Libx264 = 4,
+    H264MfHw = 5,
+    H264MfSw = 6,
+    Libopenh264 = 7
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -93,7 +117,7 @@ public struct WsFrameMetadata
 }
 
 /// <summary>
-/// Live playback & deterministic audio-reactivity telemetry (exact 48 bytes, zero implicit padding).
+/// Live playback &amp; deterministic audio-reactivity telemetry (exact 48 bytes, zero implicit padding).
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
 public struct WsPlaybackState
@@ -108,4 +132,22 @@ public struct WsPlaybackState
     public float ActiveBeatFlashAlpha;
     public uint Reserved;
     public ulong AudioUnderrunCount;
+}
+
+/// <summary>
+/// Async export progress snapshot (exact 64 bytes, zero implicit padding).
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct WsExportProgress
+{
+    public uint State;
+    public uint EncoderUsed;
+    public uint RenderBackend;
+    public int ErrorCode;
+    public ulong FramesRendered;
+    public ulong TotalFrames;
+    public long EncodedTimeUs;
+    public long TotalDurationUs;
+    public long EtaMs;
+    public ulong Reserved;
 }

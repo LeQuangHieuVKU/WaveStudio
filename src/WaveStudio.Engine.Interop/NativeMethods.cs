@@ -256,6 +256,87 @@ public static partial class NativeMethods
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial WsStatus PlaybackGetState(EngineSafeHandle engine, out WsPlaybackState outState);
 
+    [LibraryImport(LibraryName, EntryPoint = "ws_engine_list_adapters")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static unsafe partial WsStatus EngineListAdapters(out byte* outJson);
+
+    public static unsafe WsStatus ListAdapters(out string json)
+    {
+        byte* rawJson = null;
+        WsStatus status = EngineListAdapters(out rawJson);
+        json = ConsumeOwnedUtf8String(rawJson);
+        return status;
+    }
+
+    [LibraryImport(LibraryName, EntryPoint = "ws_engine_set_adapter_preference")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static unsafe partial WsStatus EngineSetAdapterPreference(
+        EngineSafeHandle engine,
+        uint adapterMode,
+        byte* adapterNameUtf8);
+
+    public static unsafe WsStatus SetAdapterPreference(
+        EngineSafeHandle engine,
+        WsAdapterMode adapterMode,
+        string? adapterName = null)
+    {
+        ArgumentNullException.ThrowIfNull(engine);
+        byte[]? nameBytes = ToNullTerminatedUtf8(adapterName);
+        fixed (byte* namePtr = nameBytes)
+        {
+            return EngineSetAdapterPreference(engine, (uint)adapterMode, namePtr);
+        }
+    }
+
+    [LibraryImport(LibraryName, EntryPoint = "ws_export_start")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static unsafe partial WsStatus EngineExportStart(
+        EngineSafeHandle engine,
+        byte* exportConfigJsonUtf8,
+        out nint outJob);
+
+    public static unsafe WsStatus StartExport(
+        EngineSafeHandle engine,
+        string exportConfigJson,
+        out ExportJobSafeHandle job)
+    {
+        ArgumentNullException.ThrowIfNull(engine);
+        ArgumentNullException.ThrowIfNull(exportConfigJson);
+
+        byte[] jsonBytes = ToNullTerminatedUtf8(exportConfigJson)!;
+        fixed (byte* jsonPtr = jsonBytes)
+        {
+            WsStatus status = EngineExportStart(engine, jsonPtr, out nint rawJob);
+            job = new ExportJobSafeHandle(rawJob);
+            return status;
+        }
+    }
+
+    [LibraryImport(LibraryName, EntryPoint = "ws_export_poll_progress")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial WsStatus ExportPollProgress(ExportJobSafeHandle job, out WsExportProgress outProgress);
+
+    [LibraryImport(LibraryName, EntryPoint = "ws_export_cancel")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial WsStatus ExportCancel(ExportJobSafeHandle job);
+
+    [LibraryImport(LibraryName, EntryPoint = "ws_export_get_error")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static unsafe partial WsStatus EngineExportGetError(ExportJobSafeHandle job, out byte* outJson);
+
+    public static unsafe WsStatus GetExportError(ExportJobSafeHandle job, out string json)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+        byte* rawJson = null;
+        WsStatus status = EngineExportGetError(job, out rawJson);
+        json = ConsumeOwnedUtf8String(rawJson);
+        return status;
+    }
+
+    [LibraryImport(LibraryName, EntryPoint = "ws_export_destroy")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void ExportDestroy(nint job);
+
     private static byte[]? ToNullTerminatedUtf8(string? value)
     {
         if (value is null)

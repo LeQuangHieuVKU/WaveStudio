@@ -37,6 +37,15 @@ public sealed record EncoderProbeReportDto(
     [property: JsonPropertyName("ffmpegVersion")] string? FfmpegVersion,
     [property: JsonPropertyName("encoders")] IReadOnlyList<EncoderProbeItemDto> Encoders);
 
+public sealed record GpuAdapterDto(
+    [property: JsonPropertyName("adapter_name")] string AdapterName,
+    [property: JsonPropertyName("vendor_id")] uint VendorId,
+    [property: JsonPropertyName("device_type")] string DeviceType,
+    [property: JsonPropertyName("is_software_fallback")] bool IsSoftwareFallback,
+    [property: JsonPropertyName("max_texture_dimension_2d")] uint MaxTextureDimension2D,
+    [property: JsonPropertyName("backend")] string Backend,
+    [property: JsonPropertyName("dedicated_video_memory_bytes")] ulong DedicatedVideoMemoryBytes = 0);
+
 internal static class InteropJson
 {
     public static readonly JsonSerializerOptions Options = new()

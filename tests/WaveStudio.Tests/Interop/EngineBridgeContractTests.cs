@@ -27,6 +27,18 @@ public sealed class EngineBridgeContractTests
         Assert.Equal(36, Marshal.OffsetOf<WsPlaybackState>(nameof(WsPlaybackState.Reserved)).ToInt32());
         Assert.Equal(40, Marshal.OffsetOf<WsPlaybackState>(nameof(WsPlaybackState.AudioUnderrunCount)).ToInt32());
 
+        Assert.Equal(64, Unsafe.SizeOf<WsExportProgress>());
+        Assert.Equal(0, Marshal.OffsetOf<WsExportProgress>(nameof(WsExportProgress.State)).ToInt32());
+        Assert.Equal(4, Marshal.OffsetOf<WsExportProgress>(nameof(WsExportProgress.EncoderUsed)).ToInt32());
+        Assert.Equal(8, Marshal.OffsetOf<WsExportProgress>(nameof(WsExportProgress.RenderBackend)).ToInt32());
+        Assert.Equal(12, Marshal.OffsetOf<WsExportProgress>(nameof(WsExportProgress.ErrorCode)).ToInt32());
+        Assert.Equal(16, Marshal.OffsetOf<WsExportProgress>(nameof(WsExportProgress.FramesRendered)).ToInt32());
+        Assert.Equal(24, Marshal.OffsetOf<WsExportProgress>(nameof(WsExportProgress.TotalFrames)).ToInt32());
+        Assert.Equal(32, Marshal.OffsetOf<WsExportProgress>(nameof(WsExportProgress.EncodedTimeUs)).ToInt32());
+        Assert.Equal(40, Marshal.OffsetOf<WsExportProgress>(nameof(WsExportProgress.TotalDurationUs)).ToInt32());
+        Assert.Equal(48, Marshal.OffsetOf<WsExportProgress>(nameof(WsExportProgress.EtaMs)).ToInt32());
+        Assert.Equal(56, Marshal.OffsetOf<WsExportProgress>(nameof(WsExportProgress.Reserved)).ToInt32());
+
         WsEngineConfig cfg = WsEngineConfig.CreateDefault();
         Assert.Equal(48u, cfg.StructSize);
         Assert.Equal(1u, cfg.AbiVersion);

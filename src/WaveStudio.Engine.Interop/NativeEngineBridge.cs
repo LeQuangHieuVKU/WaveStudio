@@ -152,6 +152,38 @@ public sealed unsafe class NativeEngineBridge : IEngineBridge
         return NativeMethods.PlaybackGetState(engine, out state);
     }
 
+    public WsStatus ListAdapters(out string adaptersJson) => NativeMethods.ListAdapters(out adaptersJson);
+
+    public WsStatus SetAdapterPreference(WsAdapterMode adapterMode, string? adapterName = null)
+    {
+        EngineSafeHandle engine = RequireInitializedEngine();
+        return NativeMethods.SetAdapterPreference(engine, adapterMode, adapterName);
+    }
+
+    public WsStatus StartExport(string exportConfigJson, out ExportJobSafeHandle job)
+    {
+        EngineSafeHandle engine = RequireInitializedEngine();
+        return NativeMethods.StartExport(engine, exportConfigJson, out job);
+    }
+
+    public WsStatus PollExportProgress(ExportJobSafeHandle job, out WsExportProgress progress)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+        return NativeMethods.ExportPollProgress(job, out progress);
+    }
+
+    public WsStatus CancelExport(ExportJobSafeHandle job)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+        return NativeMethods.ExportCancel(job);
+    }
+
+    public WsStatus GetExportError(ExportJobSafeHandle job, out string errorJson)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+        return NativeMethods.GetExportError(job, out errorJson);
+    }
+
     public string GetLastError() => NativeMethods.GetLastError();
 
     public void Dispose()
