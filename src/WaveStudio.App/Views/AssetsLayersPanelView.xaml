@@ -200,5 +200,71 @@
                 </ItemsControl>
             </ScrollViewer>
         </TabItem>
+
+        <!-- PRESETS TAB (Visualizer, Branding, Intro/Outro, Custom) -->
+        <TabItem Header="Presets">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <Button Grid.Row="0"
+                        Style="{DynamicResource Button.Secondary}"
+                        Height="28"
+                        Margin="8,8,8,6"
+                        Command="{Binding SaveSelectedClipAsPresetCommand}"
+                        ToolTip="Save the currently selected Visualizer, Effect, or Text clip as a reusable preset">
+                    <TextBlock Text="+ Save Selected Clip as Preset" VerticalAlignment="Center" />
+                </Button>
+
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="6,0,6,6">
+                    <ItemsControl ItemsSource="{Binding Presets}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Background="{DynamicResource Surface.Control}"
+                                        BorderBrush="{DynamicResource Border.Subtle}"
+                                        BorderThickness="1"
+                                        CornerRadius="{DynamicResource Radius.SM}"
+                                        Padding="8,7"
+                                        Margin="0,0,0,6">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Margin="0,0,6,0">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="{Binding Name}"
+                                                           Style="{DynamicResource Type.Label}"
+                                                           Foreground="{DynamicResource Text.Primary}"
+                                                           FontWeight="SemiBold"
+                                                           TextTrimming="CharacterEllipsis" />
+                                                <Border Style="{DynamicResource Border.Badge}" Margin="6,0,0,0">
+                                                    <TextBlock Text="{Binding Category}" Style="{DynamicResource Type.MonoSmall}" />
+                                                </Border>
+                                            </StackPanel>
+                                            <TextBlock Text="{Binding Description}"
+                                                       Style="{DynamicResource Type.Caption}"
+                                                       TextWrapping="Wrap"
+                                                       Margin="0,3,0,0" />
+                                        </StackPanel>
+                                        <Button Grid.Column="1"
+                                                Style="{DynamicResource Button.Secondary}"
+                                                Content="Apply"
+                                                Height="24"
+                                                MinHeight="24"
+                                                Padding="8,0"
+                                                VerticalAlignment="Center"
+                                                Command="{Binding DataContext.ApplyPresetCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                CommandParameter="{Binding}" />
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </Grid>
+        </TabItem>
     </TabControl>
 </UserControl>

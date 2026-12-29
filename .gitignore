@@ -3,6 +3,7 @@ target/
 bin/
 !src/bin/
 obj/
+dist/
 
 # Visual Studio / Rider / IDE
 .vs/

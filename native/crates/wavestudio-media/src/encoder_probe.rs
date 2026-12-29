@@ -87,6 +87,48 @@ pub fn default_probe_specs() -> Vec<EncoderProbeSpec> {
     ]
 }
 
+/// Runtime HEVC/H.265 probe specifications (Wave 3A: 4K/HEVC hardware + software probing).
+pub fn hevc_probe_specs() -> Vec<EncoderProbeSpec> {
+    vec![
+        EncoderProbeSpec {
+            codec_name: "hevc_nvenc".to_string(),
+            display_name: "hevc_nvenc (NVIDIA HEVC)".to_string(),
+            mode: EncoderMode::Hardware,
+            mode_args: vec![],
+        },
+        EncoderProbeSpec {
+            codec_name: "hevc_qsv".to_string(),
+            display_name: "hevc_qsv (Intel Quick Sync HEVC)".to_string(),
+            mode: EncoderMode::Hardware,
+            mode_args: vec![],
+        },
+        EncoderProbeSpec {
+            codec_name: "hevc_amf".to_string(),
+            display_name: "hevc_amf (AMD AMF HEVC)".to_string(),
+            mode: EncoderMode::Hardware,
+            mode_args: vec![],
+        },
+        EncoderProbeSpec {
+            codec_name: "hevc_mf".to_string(),
+            display_name: "hevc_mf (Windows MFT HEVC HW: -hw_encoding 1)".to_string(),
+            mode: EncoderMode::Hardware,
+            mode_args: vec!["-hw_encoding".to_string(), "1".to_string()],
+        },
+        EncoderProbeSpec {
+            codec_name: "libx265".to_string(),
+            display_name: "libx265 (CPU Software HEVC)".to_string(),
+            mode: EncoderMode::Software,
+            mode_args: vec![],
+        },
+    ]
+}
+
+pub fn all_probe_specs() -> Vec<EncoderProbeSpec> {
+    let mut specs = default_probe_specs();
+    specs.extend(hevc_probe_specs());
+    specs
+}
+
 pub fn build_probe_args(spec: &EncoderProbeSpec) -> Vec<String> {
     let mut args = vec![
         "-hide_banner".to_string(),
@@ -164,10 +206,10 @@ pub fn classify_probe_failure(stderr: &str, exit_code: Option<i32>) -> String {
     }
 }
 
-/// Runs runtime synthetic 64x64 1-frame null probes in parallel for all 7 Spec 12.2
-/// H.264 encoder specs inside Win32 Job Objects.
+/// Runs runtime synthetic 64x64 1-frame null probes in parallel for all 7 H.264 + 5 HEVC
+/// encoder specs inside Win32 Job Objects.
 pub fn probe_encoders(ffmpeg: &Path) -> Vec<EncoderProbeResult> {
-    let specs = default_probe_specs();
+    let specs = all_probe_specs();
 
     let listed = {
         let mut cmd = Command::new(ffmpeg);
@@ -321,5 +363,27 @@ pub fn recommend_encoder(results: &[EncoderProbeResult]) -> Option<&EncoderProbe
             return Some(hit);
         }
     }
-    results.iter().find(|r| r.available)
+    results.iter().find(|r| r.available && !r.codec_name.starts_with("hevc") && r.codec_name != "libx265")
+}
+
+/// Selects the highest-priority available HEVC/H.265 encoder:
+/// `hevc_nvenc -> hevc_qsv -> hevc_amf -> hevc_mf (HW) -> libx265`.
+pub fn recommend_hevc_encoder(results: &[EncoderProbeResult]) -> Option<&EncoderProbeResult> {
+    const PRIORITY: &[(&str, EncoderMode)] = &[
+        ("hevc_nvenc", EncoderMode::Hardware),
+        ("hevc_qsv", EncoderMode::Hardware),
+        ("hevc_amf", EncoderMode::Hardware),
+        ("hevc_mf", EncoderMode::Hardware),
+        ("libx265", EncoderMode::Software),
+    ];
+
+    for &(codec, mode) in PRIORITY {
+        if let Some(hit) = results
+            .iter()
+            .find(|r| r.available && r.codec_name == codec && r.mode == mode)
+        {
+            return Some(hit);
+        }
+    }
+    None
 }

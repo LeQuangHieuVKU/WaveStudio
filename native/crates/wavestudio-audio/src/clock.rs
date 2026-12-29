@@ -13,7 +13,10 @@ use ringbuf::traits::{Consumer, Observer, Producer, Split};
 use ringbuf::HeapRb;
 use serde::{Deserialize, Serialize};
 
-use crate::{AudioBands, AudioError, LongFormAudioEngine, CANONICAL_SAMPLE_RATE};
+use crate::{
+    AudioBands, AudioBusKind, AudioError, AudioMixClip, AudioSourceReader, DualBusMixer,
+    LongFormAudioEngine, CANONICAL_SAMPLE_RATE,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AudioClockDeviceInfo {
@@ -200,6 +203,102 @@ impl CpalMasterClock {
         };
 
         Self::start_internal(fill_fn, Some(engine), loop_audio, duration_us)
+    }
+
+    /// Live Dual-Bus Output preview clock (Wave 2A): mixes all active Audio + audio-enabled Video
+    /// clips via `DualBusMixer::mix_range_f32(AudioBusKind::Output, ...)` starting at `start_time_us`,
+    /// guaranteeing Preview output audio matches Export's `DualBusMixer` behavior.
+    pub fn start_with_mixer_at<R: AudioSourceReader + Send + 'static>(
+        clips: Vec<AudioMixClip>,
+        mut sources: R,
+        primary_engine: Option<Arc<Mutex<LongFormAudioEngine>>>,
+        start_time_us: i64,
+        audible_gain: f32,
+    ) -> Result<Self, AudioError> {
+        let duration_us = primary_engine
+            .as_ref()
+            .map(|e| e.lock().unwrap_or_else(|p| p.into_inner()).duration_us().max(1))
+            .unwrap_or(1);
+
+        let mut stereo_scratch = Vec::<f32>::new();
+        let mut out_frame_cursor: Option<u64> = None;
+        let start_sec = (start_time_us.max(0) as f64) * 1e-6;
+
+        let fill_fn = move |chunk: &mut [f32], channels: usize, device_sr: u32| -> f32 {
+            let cursor = out_frame_cursor
+                .get_or_insert_with(|| (start_sec * device_sr as f64).round() as u64);
+            let out_frames = chunk.len() / channels;
+            if out_frames == 0 || clips.is_empty() {
+                chunk.fill(0.0);
+                return 0.0;
+            }
+
+            if device_sr == CANONICAL_SAMPLE_RATE {
+                stereo_scratch.resize(out_frames * 2, 0.0);
+                let _ = DualBusMixer::mix_range_f32(
+                    AudioBusKind::Output,
+                    &clips,
+                    &mut sources,
+                    *cursor,
+                    &mut stereo_scratch,
+                );
+                let mut sum_sq = 0.0f32;
+                for (i, dst_frame) in chunk.chunks_exact_mut(channels).enumerate() {
+                    let l = stereo_scratch[i * 2];
+                    let r = stereo_scratch[i * 2 + 1];
+                    let mono = 0.5 * (l + r);
+                    sum_sq += mono * mono;
+                    for (ch_idx, dst) in dst_frame.iter_mut().enumerate() {
+                        let s = match ch_idx {
+                            0 => l,
+                            1 => r,
+                            _ => mono,
+                        };
+                        *dst = (s * audible_gain).clamp(-1.0, 1.0);
+                    }
+                }
+                *cursor += out_frames as u64;
+                sum_sq
+            } else {
+                let ratio = CANONICAL_SAMPLE_RATE as f64 / device_sr as f64;
+                let src_start = (*cursor as f64 * ratio).floor() as u64;
+                let src_end = (((*cursor + out_frames as u64) as f64) * ratio).ceil() as u64 + 2;
+                let src_len = (src_end.saturating_sub(src_start)).max(2) as usize;
+                stereo_scratch.resize(src_len * 2, 0.0);
+                let _ = DualBusMixer::mix_range_f32(
+                    AudioBusKind::Output,
+                    &clips,
+                    &mut sources,
+                    src_start,
+                    &mut stereo_scratch,
+                );
+                let mut sum_sq = 0.0f32;
+                for (i, dst_frame) in chunk.chunks_exact_mut(channels).enumerate() {
+                    let exact = ((*cursor + i as u64) as f64 * ratio) - src_start as f64;
+                    let idx0 = (exact.floor().max(0.0) as usize).min(src_len - 1);
+                    let idx1 = (idx0 + 1).min(src_len - 1);
+                    let frac = (exact - idx0 as f64).clamp(0.0, 1.0) as f32;
+                    let l = stereo_scratch[idx0 * 2]
+                        + (stereo_scratch[idx1 * 2] - stereo_scratch[idx0 * 2]) * frac;
+                    let r = stereo_scratch[idx0 * 2 + 1]
+                        + (stereo_scratch[idx1 * 2 + 1] - stereo_scratch[idx0 * 2 + 1]) * frac;
+                    let mono = 0.5 * (l + r);
+                    sum_sq += mono * mono;
+                    for (ch_idx, dst) in dst_frame.iter_mut().enumerate() {
+                        let s = match ch_idx {
+                            0 => l,
+                            1 => r,
+                            _ => mono,
+                        };
+                        *dst = (s * audible_gain).clamp(-1.0, 1.0);
+                    }
+                }
+                *cursor += out_frames as u64;
+                sum_sq
+            }
+        };
+
+        Self::start_internal(fill_fn, primary_engine, false, duration_us)
     }
 
     fn start_internal<F>(

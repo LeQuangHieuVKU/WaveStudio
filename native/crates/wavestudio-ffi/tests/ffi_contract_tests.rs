@@ -1357,7 +1357,7 @@ fn live_ffmpeg_7_1_1_two_pass_export_1080p30_auto_and_720p60_libx264_cancel_and_
     ws_free_string(probe_ptr);
     let probe_report: serde_json::Value = serde_json::from_str(&probe_str).unwrap();
     assert_eq!(probe_report["ffmpegVersion"], "7.1.1");
-    assert_eq!(probe_report["encoders"].as_array().unwrap().len(), 7);
+    assert_eq!(probe_report["encoders"].as_array().unwrap().len(), 12);
     println!("[live-ffi] ws_engine_probe_encoders => {probe_str}");
 
     let project_json = build_rich_scene_json(2_000_000);

@@ -123,7 +123,7 @@ public sealed partial class ExportDialogViewModel : ObservableObject, IDisposabl
         QualityMode = value.QualityMode;
         AudioBitrateKbps = value.AudioBitrateKbps;
         SelectedEncoder = value.VideoCodec == ExportVideoCodec.H265
-            ? ExportEncoderChoice.Libx265
+            ? SelectBestHevcEncoder()
             : ExportEncoderChoice.Auto;
     }
     [ObservableProperty] private int _fps = 60;
@@ -191,7 +191,16 @@ public sealed partial class ExportDialogViewModel : ObservableObject, IDisposabl
     public bool IsFailedPhase => Phase == ExportDialogPhase.Failed;
     public bool IsCustomCrf => QualityMode == ExportQualityMode.CustomCrf;
     public bool IsCustomBitrate => QualityMode == ExportQualityMode.CustomBitrate;
-    public string CodecSummaryDisplay => $"MP4 (H.264 + AAC {AudioBitrateKbps} kbps)";
+    public string CodecSummaryDisplay
+    {
+        get
+        {
+            string videoCodec = SelectedEncoder is ExportEncoderChoice.HevcNvenc or ExportEncoderChoice.HevcQsv or ExportEncoderChoice.HevcAmf or ExportEncoderChoice.Libx265
+                ? "H.265/HEVC"
+                : "H.264";
+            return $"MP4 ({videoCodec} + AAC {AudioBitrateKbps} kbps)";
+        }
+    }
 
     public event EventHandler<bool>? RequestClose;
 
@@ -202,7 +211,7 @@ public sealed partial class ExportDialogViewModel : ObservableObject, IDisposabl
     partial void OnCustomBitrateKbpsChanged(int value) => RefreshPreflight();
     partial void OnAudioBitrateKbpsChanged(int value) { OnPropertyChanged(nameof(CodecSummaryDisplay)); RefreshPreflight(); }
     partial void OnRangeModeChanged(ExportRangeMode value) => RefreshPreflight();
-    partial void OnSelectedEncoderChanged(ExportEncoderChoice value) => RefreshPreflight();
+    partial void OnSelectedEncoderChanged(ExportEncoderChoice value) { OnPropertyChanged(nameof(CodecSummaryDisplay)); RefreshPreflight(); }
     partial void OnOutputPathChanged(string value) => RefreshPreflight();
 
     public ExportSettings BuildSettings(ExportEncoderChoice? encoderOverride = null, string? reuseAudioPath = null) =>
@@ -496,6 +505,25 @@ public sealed partial class ExportDialogViewModel : ObservableObject, IDisposabl
             : ExportDialogPhase.Failed;
     }
 
+    private ExportEncoderChoice SelectBestHevcEncoder()
+    {
+        foreach (ExportEncoderChoice candidate in new[]
+                 {
+                     ExportEncoderChoice.HevcNvenc,
+                     ExportEncoderChoice.HevcQsv,
+                     ExportEncoderChoice.HevcAmf,
+                     ExportEncoderChoice.Libx265
+                 })
+        {
+            if (IsEncoderChoiceAvailable(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return ExportEncoderChoice.Libx265;
+    }
+
     private bool IsEncoderChoiceAvailable(ExportEncoderChoice choice)
     {
         if (ProbedEncoders.Count == 0)
@@ -505,12 +533,7 @@ public sealed partial class ExportDialogViewModel : ObservableObject, IDisposabl
 
         if (choice == ExportEncoderChoice.Auto)
         {
-            return ProbedEncoders.Any(e => e.Available);
-        }
-
-        if (choice is ExportEncoderChoice.HevcNvenc or ExportEncoderChoice.HevcQsv or ExportEncoderChoice.HevcAmf or ExportEncoderChoice.Libx265)
-        {
-            return IsFfmpegValid;
+            return ProbedEncoders.Any(e => e.Available && !e.Name.StartsWith("hevc", StringComparison.OrdinalIgnoreCase) && !e.Name.Equals("libx265", StringComparison.OrdinalIgnoreCase));
         }
 
         string? name = choice switch
@@ -522,6 +545,10 @@ public sealed partial class ExportDialogViewModel : ObservableObject, IDisposabl
             ExportEncoderChoice.H264MfHw => "h264_mf",
             ExportEncoderChoice.H264MfSw => "h264_mf",
             ExportEncoderChoice.Libopenh264 => "libopenh264",
+            ExportEncoderChoice.HevcNvenc => "hevc_nvenc",
+            ExportEncoderChoice.HevcQsv => "hevc_qsv",
+            ExportEncoderChoice.HevcAmf => "hevc_amf",
+            ExportEncoderChoice.Libx265 => "libx265",
             _ => null
         };
 
@@ -536,7 +563,10 @@ public sealed partial class ExportDialogViewModel : ObservableObject, IDisposabl
             return ProbedEncoders.Any(e => e.Available && e.Name.Equals(name, StringComparison.OrdinalIgnoreCase) && !e.IsHardware);
         }
 
-        return ProbedEncoders.Any(e => e.Available && e.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        bool hasEntry = ProbedEncoders.Any(e => e.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        return hasEntry
+            ? ProbedEncoders.Any(e => e.Available && e.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+            : IsFfmpegValid;
     }
 
     private static string ParseErrorAndPreservedAudio(string errJson, out string? preservedM4a)

@@ -2,11 +2,13 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using WaveStudio.Core.Abstractions;
+using WaveStudio.Core.Ai;
 using WaveStudio.Core.Commands;
 using WaveStudio.Core.Common;
 using WaveStudio.Core.Lyrics;
 using WaveStudio.Core.Media;
 using WaveStudio.Core.Models;
+using WaveStudio.Core.Presets;
 using WaveStudio.Core.Serialization;
 using WaveStudio.Engine.Interop;
 using WaveStudio.ViewModels.Dialogs;
@@ -207,6 +209,7 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
             assetId => Timeline.RefreshAudioAnalysisAsync(assetId));
 
         _durationUs = Math.Max(project.ComputeEntireProjectDurationUs(), 30_000_000);
+        ReloadPresets();
         SyncTracksFromProject();
         UpdateDerivedProperties();
         RefreshCapabilitiesLabel();
@@ -228,6 +231,7 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
     public TimelineViewModel Timeline { get; }
 
     public ObservableCollection<TrackRowViewModel> Tracks { get; } = [];
+    public ObservableCollection<CreatorPreset> Presets { get; } = [];
 
     public IReadOnlyList<PreviewQualityPreset> PreviewQualityOptions { get; } =
     [
@@ -667,6 +671,69 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
         CommandHistory.Execute(cmd);
         OnProjectMutated();
         _toastService.ShowSuccess("Lyrics Imported", $"Added {cues.Count} synced lyric cues.");
+    }
+
+    private void ReloadPresets()
+    {
+        Presets.Clear();
+        foreach (CreatorPreset p in CreatorPresetLibrary.LoadAll())
+        {
+            Presets.Add(p);
+        }
+    }
+
+    [RelayCommand]
+    public void ApplyPreset(CreatorPreset? preset)
+    {
+        if (preset is null)
+        {
+            return;
+        }
+
+        IUndoableCommand cmd = CreatorPresetLibrary.BuildApplyCommand(Project, preset, PlayheadUs);
+        CommandHistory.Execute(cmd);
+        OnProjectMutated();
+        _toastService.ShowSuccess("Preset Applied", preset.Name);
+    }
+
+    [RelayCommand]
+    public void SaveSelectedClipAsPreset()
+    {
+        Clip? clip = Inspector.SelectedClip;
+        if (clip is null || clip.Type is not (TrackType.Visualizer or TrackType.Effect or TrackType.Text))
+        {
+            _toastService.ShowInfo("Select a Clip", "Select a Visualizer, Effect, or Text clip to save as a reusable preset.");
+            return;
+        }
+
+        CreatorPreset saved = CreatorPresetLibrary.SaveClipAsPreset(clip, $"{clip.Name} Preset");
+        Presets.Add(saved);
+        _toastService.ShowSuccess("Preset Saved", $"Saved '{saved.Name}' to your Presets library.");
+    }
+
+    [RelayCommand]
+    public async Task OpenAiAssistantAsync()
+    {
+        AiAudioProfile profile = LocalAiAssistant.BuildLocalProfile(
+            Project,
+            Timeline.BeatTimestampsUs);
+        AiAssistantDialogViewModel vm = new(Project, profile);
+        bool approved = await _dialogService.ShowAiAssistantDialogAsync(vm);
+        if (!approved || !vm.IsApproved || vm.SelectedProposal is null)
+        {
+            return;
+        }
+
+        IUndoableCommand? cmd = LocalAiAssistant.BuildApprovedCommand(Project, vm.SelectedProposal, PlayheadUs);
+        if (cmd is null)
+        {
+            _toastService.ShowError("AI Proposal Rejected", "Schema validation failed; project was not modified.");
+            return;
+        }
+
+        CommandHistory.Execute(cmd);
+        OnProjectMutated();
+        _toastService.ShowSuccess("AI Proposal Applied", $"{vm.SelectedProposal.Title} (Ctrl+Z to undo).");
     }
 
     [RelayCommand]

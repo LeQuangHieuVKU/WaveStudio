@@ -435,8 +435,8 @@ fn live_ffmpeg_7_1_1_discovery_capabilities_and_7_spec_encoder_probe() {
     assert!(!paths.capabilities.h264_encoders.is_empty());
 
     let results = probe_encoders(&paths.ffmpeg_exe);
-    assert_eq!(results.len(), 7);
-    println!("[live-ffmpeg] 7-spec encoder probe results:");
+    assert_eq!(results.len(), 12);
+    println!("[live-ffmpeg] 12-spec (7 H.264 + 5 HEVC) encoder probe results:");
     for r in &results {
         println!(
             "  - {:<12} {:<8?} listed={:<5} available={:<5} {:>4}ms reason={:?}",
@@ -446,9 +446,12 @@ fn live_ffmpeg_7_1_1_discovery_capabilities_and_7_spec_encoder_probe() {
 
     let rec = recommend_encoder(&results)
         .expect("at least one H.264 encoder must be available on live FFmpeg 7.1.1");
+    let rec_hevc = wavestudio_media::encoder_probe::recommend_hevc_encoder(&results)
+        .expect("at least one HEVC encoder must be available on live FFmpeg 7.1.1");
     println!(
-        "[live-ffmpeg] recommended_encoder={} ({:?})",
-        rec.codec_name, rec.mode
+        "[live-ffmpeg] recommended_h264={} ({:?}), recommended_hevc={} ({:?})",
+        rec.codec_name, rec.mode, rec_hevc.codec_name, rec_hevc.mode
     );
     assert!(rec.available);
+    assert!(rec_hevc.available);
 }

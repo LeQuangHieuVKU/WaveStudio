@@ -16,6 +16,7 @@ public interface IDialogService
     Task<bool> ShowRelinkMediaDialogAsync(RelinkMediaDialogViewModel viewModel);
     Task<bool> ShowReplaceAudioDialogAsync(ReplaceAudioDialogViewModel viewModel);
     Task<bool> ShowExportDialogAsync(ExportDialogViewModel viewModel);
+    Task<bool> ShowAiAssistantDialogAsync(AiAssistantDialogViewModel viewModel);
     Task<string?> ShowRenameProjectDialogAsync(string currentName);
     Task ShowMessageAsync(string title, string message);
 }

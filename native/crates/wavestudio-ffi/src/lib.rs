@@ -13,7 +13,8 @@ use std::time::Instant;
 
 use serde::Serialize;
 use wavestudio_audio::{
-    AudioCacheConfig, CpalMasterClock, LongFormAudioEngine, CANONICAL_SAMPLE_RATE,
+    AudioBusKind, AudioCacheConfig, AudioMixClip, CpalMasterClock, LongFormAudioEngine,
+    CANONICAL_SAMPLE_RATE,
 };
 use wavestudio_core::{
     compute_aspect_fitted_rect, AssetType, EffectConfig, EngineProjectState, TimeUs, TrackType,
@@ -1353,14 +1354,40 @@ pub extern "C" fn ws_engine_get_audio_analysis_summary(
 // 4. Transport & Live Telemetry (48B WsPlaybackState)
 // ============================================================================
 
-fn open_primary_audio_arc(handle: &WsEngineHandle) -> Option<Arc<Mutex<LongFormAudioEngine>>> {
-    let guard = handle.snapshot.read().unwrap_or_else(|e| e.into_inner());
-    guard.as_ref().and_then(|snap| {
-        let id = snap.state.primary_audio_asset_id.as_deref()?;
-        let asset = snap.state.assets.iter().find(|a| a.id == id)?;
-        let resolved = resolve_asset_path(asset, &snap.project_dir);
-        get_or_open_audio_engine(handle, id, &resolved, &snap.project_dir).ok()
-    })
+fn start_live_cpal_clock(handle: &WsEngineHandle, start_us: TimeUs) -> Option<CpalMasterClock> {
+    let snap_clone = {
+        let guard = handle.snapshot.read().unwrap_or_else(|e| e.into_inner());
+        guard
+            .as_ref()
+            .map(|s| (s.state.clone(), s.project_dir.clone()))
+    };
+
+    if let Some((state, project_dir)) = snap_clone {
+        let clips = AudioMixClip::from_project_state(&state);
+        let has_active_output = clips.iter().any(|c| c.is_active_on_bus(AudioBusKind::Output));
+        if has_active_output {
+            let (sources, primary_audio) =
+                export_ffi::open_project_audio_sources(handle, &state, &project_dir);
+            if let Ok(clock) =
+                CpalMasterClock::start_with_mixer_at(clips, sources, primary_audio, start_us, 1.0)
+            {
+                return Some(clock);
+            }
+        }
+        // Fallback when primary_audio_asset_id is loaded without timeline clips yet.
+        if let Some(id) = state.primary_audio_asset_id.as_deref() {
+            if let Some(asset) = state.assets.iter().find(|a| a.id == id) {
+                let resolved = resolve_asset_path(asset, &project_dir);
+                if let Ok(audio_arc) = get_or_open_audio_engine(handle, id, &resolved, &project_dir)
+                {
+                    return CpalMasterClock::start_with_engine_at(audio_arc, start_us, 1.0, false)
+                        .ok();
+                }
+            }
+        }
+    }
+
+    None
 }
 
 #[no_mangle]
@@ -1378,9 +1405,17 @@ pub extern "C" fn ws_playback_play(engine: *mut WsEngineHandle) -> WsStatus {
 
         let handle = unsafe { &*engine };
 
-        // Optional primary audio asset for live CPAL playback (falls back cleanly to monotonic
-        // wall-clock playback when no audio file is loaded or no WASAPI device is present).
-        let primary_audio_arc = open_primary_audio_arc(handle);
+        let start_us = {
+            let pb = handle.playback.lock().unwrap_or_else(|e| e.into_inner());
+            if pb.is_playing {
+                return WsStatus::Ok;
+            }
+            pb.position_us
+        };
+
+        // Mix all active Audio + audio-enabled Video clips through DualBusMixer (Output bus)
+        // so live Preview matches Export audio mixing; falls back to wall-clock if silent/headless.
+        let clock = start_live_cpal_clock(handle, start_us);
 
         let mut pb = handle.playback.lock().unwrap_or_else(|e| e.into_inner());
         if pb.is_playing {
@@ -1391,14 +1426,7 @@ pub extern "C" fn ws_playback_play(engine: *mut WsEngineHandle) -> WsStatus {
         pb.anchor_position_us = pb.position_us;
         pb.started_at = Some(Instant::now());
         pb.cpal_start_offset_us = pb.position_us;
-
-        if let Some(audio_arc) = primary_audio_arc {
-            if let Ok(clock) =
-                CpalMasterClock::start_with_engine_at(audio_arc, pb.position_us, 1.0, false)
-            {
-                pb.cpal_clock = Some(abi::SendCpalClock(clock));
-            }
-        }
+        pb.cpal_clock = clock.map(abi::SendCpalClock);
 
         let _ = CANONICAL_SAMPLE_RATE;
         WsStatus::Ok
@@ -1453,20 +1481,22 @@ pub extern "C" fn ws_playback_seek(engine: *mut WsEngineHandle, time_us: i64) ->
             );
         }
         let handle = unsafe { &*engine };
-        let primary_audio_arc = open_primary_audio_arc(handle);
-        let mut pb = handle.playback.lock().unwrap_or_else(|e| e.into_inner());
-        pb.seek(time_us);
-        if pb.is_playing {
-            pb.cpal_clock = None;
-            pb.cpal_start_offset_us = pb.position_us;
-            pb.anchor_position_us = pb.position_us;
-            pb.started_at = Some(Instant::now());
-            if let Some(audio_arc) = primary_audio_arc {
-                if let Ok(clock) =
-                    CpalMasterClock::start_with_engine_at(audio_arc, pb.position_us, 1.0, false)
-                {
-                    pb.cpal_clock = Some(abi::SendCpalClock(clock));
-                }
+        let (was_playing, target_pos) = {
+            let mut pb = handle.playback.lock().unwrap_or_else(|e| e.into_inner());
+            pb.seek(time_us);
+            if pb.is_playing {
+                pb.cpal_clock = None;
+                pb.cpal_start_offset_us = pb.position_us;
+                pb.anchor_position_us = pb.position_us;
+                pb.started_at = Some(Instant::now());
+            }
+            (pb.is_playing, pb.position_us)
+        };
+        if was_playing {
+            let clock = start_live_cpal_clock(handle, target_pos);
+            let mut pb = handle.playback.lock().unwrap_or_else(|e| e.into_inner());
+            if pb.is_playing && pb.position_us == target_pos {
+                pb.cpal_clock = clock.map(abi::SendCpalClock);
             }
         }
         WsStatus::Ok

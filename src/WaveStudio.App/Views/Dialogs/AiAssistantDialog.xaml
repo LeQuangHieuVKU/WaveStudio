@@ -1,0 +1,162 @@
+<Window x:Class="WaveStudio.App.Views.Dialogs.AiAssistantDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="WaveStudio - Local AI Assistant"
+        Width="720"
+        Height="520"
+        MinWidth="640"
+        MinHeight="460"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="CanResizeWithGrip"
+        Background="{DynamicResource Surface.Window}"
+        Foreground="{DynamicResource Text.Primary}"
+        SnapsToDevicePixels="True">
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Header & Privacy Banner -->
+        <Grid Grid.Row="0" Margin="0,0,0,10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0">
+                <TextBlock Text="Local AI Composition Assistant" Style="{DynamicResource Type.H2}" />
+                <TextBlock Text="{Binding AudioSummaryText}" Style="{DynamicResource Type.Caption}" Margin="0,4,0,0" />
+            </StackPanel>
+            <Border Grid.Column="1"
+                    Style="{DynamicResource Border.Badge}"
+                    VerticalAlignment="Top"
+                    Background="{DynamicResource Status.SuccessSubtle}"
+                    BorderBrush="{DynamicResource Status.Success}">
+                <TextBlock Text="100% Local - Zero Cloud Upload"
+                           Style="{DynamicResource Type.Caption}"
+                           Foreground="{DynamicResource Status.Success}" />
+            </Border>
+        </Grid>
+
+        <TextBlock Grid.Row="1"
+                   Text="Select a proposal below, inspect the exact actions, and approve to apply (1-step Undo via Ctrl+Z)."
+                   Style="{DynamicResource Type.Caption}"
+                   Margin="0,0,0,10" />
+
+        <!-- Two-Column Proposal Selector & Action Inspector -->
+        <Grid Grid.Row="2" Margin="0,0,0,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1.05*" />
+                <ColumnDefinition Width="12" />
+                <ColumnDefinition Width="1*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Proposal List -->
+            <Border Grid.Column="0"
+                    Background="{DynamicResource Surface.Panel}"
+                    BorderBrush="{DynamicResource Border.Subtle}"
+                    BorderThickness="1"
+                    CornerRadius="{DynamicResource Radius.SM}"
+                    Padding="6">
+                <ListBox ItemsSource="{Binding Proposals}"
+                         SelectedItem="{Binding SelectedProposal}"
+                         BorderThickness="0"
+                         Background="Transparent">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Margin="4,6">
+                                <TextBlock Text="{Binding Title}"
+                                           Style="{DynamicResource Type.Label}"
+                                           Foreground="{DynamicResource Text.Primary}"
+                                           FontWeight="SemiBold"
+                                           TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding Rationale}"
+                                           Style="{DynamicResource Type.Caption}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,3,0,0" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </Border>
+
+            <!-- Exact Actions Diff Preview -->
+            <Border Grid.Column="2"
+                    Background="{DynamicResource Surface.Panel}"
+                    BorderBrush="{DynamicResource Border.Subtle}"
+                    BorderThickness="1"
+                    CornerRadius="{DynamicResource Radius.SM}"
+                    Padding="12">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <TextBlock Grid.Row="0"
+                               Text="PROPOSED TIMELINE ACTIONS"
+                               Style="{DynamicResource Type.SectionHeader}"
+                               Margin="0,0,0,8" />
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                        <ItemsControl ItemsSource="{Binding SelectedActions}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="{DynamicResource Surface.Control}"
+                                            BorderBrush="{DynamicResource Border.Subtle}"
+                                            BorderThickness="1"
+                                            CornerRadius="{DynamicResource Radius.SM}"
+                                            Padding="8,6"
+                                            Margin="0,0,0,6">
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding Kind}"
+                                                       Style="{DynamicResource Type.MonoSmall}"
+                                                       Foreground="{DynamicResource Accent.Primary}" />
+                                            <TextBlock Text="{Binding Summary}"
+                                                       Style="{DynamicResource Type.Label}"
+                                                       Foreground="{DynamicResource Text.Primary}"
+                                                       TextWrapping="Wrap"
+                                                       Margin="0,2,0,0" />
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- Schema Validation Gate Bar -->
+        <Border Grid.Row="3"
+                Background="{DynamicResource Surface.PanelElevated}"
+                BorderBrush="{DynamicResource Border.Subtle}"
+                BorderThickness="1"
+                CornerRadius="{DynamicResource Radius.SM}"
+                Padding="10,7"
+                Margin="0,0,0,12">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Text="Gate: " Style="{DynamicResource Type.Caption}" FontWeight="SemiBold" />
+                <TextBlock Text="{Binding ValidationStatusText}"
+                           Style="{DynamicResource Type.Caption}"
+                           Foreground="{DynamicResource Status.Success}" />
+            </StackPanel>
+        </Border>
+
+        <!-- Action Buttons -->
+        <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button Style="{DynamicResource Button.Secondary}"
+                    Content="Cancel"
+                    Width="92"
+                    Command="{Binding CancelCommand}"
+                    IsCancel="True"
+                    Margin="0,0,8,0" />
+            <Button Style="{DynamicResource Button.Primary}"
+                    Content="Approve &amp; Apply"
+                    Padding="14,0"
+                    Command="{Binding ApproveCommand}"
+                    IsDefault="True" />
+        </StackPanel>
+    </Grid>
+</Window>

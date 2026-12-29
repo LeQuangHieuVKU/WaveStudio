@@ -171,13 +171,17 @@ pub struct ExportSceneProviders {
     pub audio_evaluator: ProjectExportAudioEvaluator,
 }
 
-/// Builds the real audio reader(s), deterministic audio evaluator, and `EngineMediaCache`-backed
-/// media provider for a project snapshot on `handle`.
-pub fn build_export_providers(
+/// Opens cached `LongFormAudioEngine` instances for all enabled Audio and audio-enabled Video
+/// clips in `project_state`. Shared by both live preview mixing (`ws_playback_play`/`seek`)
+/// and offline export (`build_export_providers`).
+pub(crate) fn open_project_audio_sources(
     handle: &WsEngineHandle,
     project_state: &EngineProjectState,
     project_dir: &str,
-) -> ExportSceneProviders {
+) -> (
+    ProjectExportAudioSources,
+    Option<Arc<Mutex<LongFormAudioEngine>>>,
+) {
     let mut referenced_audio_ids: HashSet<String> = HashSet::new();
 
     if let Some(primary_id) = project_state.primary_audio_asset_id.as_deref() {
@@ -228,6 +232,19 @@ pub fn build_export_providers(
         .as_deref()
         .and_then(|id| engines.get(id).cloned());
 
+    (ProjectExportAudioSources { engines }, primary_audio)
+}
+
+/// Builds the real audio reader(s), deterministic audio evaluator, and `EngineMediaCache`-backed
+/// media provider for a project snapshot on `handle`.
+pub fn build_export_providers(
+    handle: &WsEngineHandle,
+    project_state: &EngineProjectState,
+    project_dir: &str,
+) -> ExportSceneProviders {
+    let (audio_sources, primary_audio) =
+        open_project_audio_sources(handle, project_state, project_dir);
+
     let has_visible_video = project_state.tracks.iter().any(|t| {
         t.is_visible
             && t.clips
@@ -251,7 +268,7 @@ pub fn build_export_providers(
     };
 
     ExportSceneProviders {
-        audio_sources: ProjectExportAudioSources { engines },
+        audio_sources,
         media_provider,
         audio_evaluator: ProjectExportAudioEvaluator { primary_audio },
     }

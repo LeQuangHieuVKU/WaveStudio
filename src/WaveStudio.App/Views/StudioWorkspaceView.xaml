@@ -80,6 +80,7 @@
                                 <MenuItem Header="Save as Template..." Command="{Binding SaveAsTemplateCommand}" />
                                 <MenuItem Header="Replace Project Audio..." Command="{Binding Assets.ReplaceProjectAudioCommand}" />
                                 <MenuItem Header="Import Lyrics (.lrc / .srt)..." Command="{Binding ImportLyricsCommand}" />
+                                <MenuItem Header="AI Assistant (Local)..." Command="{Binding OpenAiAssistantCommand}" />
                                 <MenuItem Header="Collect Media into Project" Command="{Binding Assets.CollectMediaIntoProjectCommand}" />
                                 <MenuItem Header="Batch Relink Missing Media..." Command="{Binding Assets.BatchRelinkFromFolderCommand}" />
                                 <MenuItem Header="Project Settings" Command="{Binding OpenProjectSettingsCommand}" />
@@ -205,6 +206,16 @@
                                 </Style>
                             </Path.Style>
                         </Path>
+                    </Button>
+
+                    <!-- Local AI Assistant CTA -->
+                    <Button Style="{DynamicResource Button.Secondary}"
+                            Height="28"
+                            Padding="10,0"
+                            Margin="0,0,6,0"
+                            Command="{Binding OpenAiAssistantCommand}"
+                            ToolTip="Local AI Composition Assistant (100% On-Device, Schema-Validated, Undoable)">
+                        <TextBlock Text="AI Assist" VerticalAlignment="Center" />
                     </Button>
 
                     <!-- Export Primary CTA -->
