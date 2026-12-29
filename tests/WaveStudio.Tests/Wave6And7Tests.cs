@@ -61,8 +61,9 @@ public sealed class Wave6And7Tests
                             {
                               "elements": [
                                 { "objType": "Image", "tag": { "v": "nền" }, "visible": { "v": 1 }, "position": { "v": "0.500000 0.500000" }, "scale": { "v": "1.000000 1.000000" }, "customImage": { "v": "local:1000067833" } },
-                                { "objType": "Image", "tag": { "v": "eff_gif" }, "visible": { "v": 1 }, "position": { "v": "0.500000 0.450000" }, "scale": { "v": "0.000000 0.850000" }, "customImage": { "v": "local:415" } },
-                                { "objType": "Bars", "visible": { "v": 1 }, "position": { "v": "0.500000 0.820000" }, "scale": { "v": "0.900000 0.900000" }, "audioProviderIndex": { "v": 1 }, "ShapePath": { "v": "HorizontalLine" }, "Segment1": { "v": "RoundBars", "colorFrom": { "v": -16711681 }, "colorTo": { "v": -65281 }, "barWidth": { "v": 0.7 } } }
+                                { "objType": "Image", "tag": { "v": "eff_gif" }, "visible": { "v": 1 }, "blendMode": { "v": "Screen" }, "position": { "v": "0.500000 0.450000" }, "scale": { "v": "0.000000 0.850000" }, "customImage": { "v": "local:415" } },
+                                { "objType": "Bars", "visible": { "v": 1 }, "position": { "v": "0.500000 1.000000" }, "scale": { "v": "0.900000 0.900000" }, "audioProviderIndex": { "v": 1 }, "ShapePath": { "v": "HorizontalLine" }, "Segment1": { "v": "RoundBars", "colorFrom": { "v": -16711681 }, "colorTo": { "v": -65281 }, "barWidth": { "v": 0.7 } } },
+                                { "objType": "Bars", "visible": { "v": 1 }, "position": { "v": "0.500000 1.000000" }, "scale": { "v": "0.900000 0.900000" }, "audioProviderIndex": { "v": 1 }, "ShapePath": { "v": "HorizontalLine" }, "Segment1": { "v": "RoundBars", "colorFrom": { "v": -16777216 }, "colorTo": { "v": -16777216 }, "barWidth": { "v": 0.7 } } }
                               ]
                             }
                           ]
@@ -79,12 +80,17 @@ public sealed class Wave6And7Tests
             Assert.Equal(2, zipRes.ConvertedProject!.Assets.Count);
             Assert.Contains(zipRes.ConvertedProject.Assets, a => a.Type == MediaAssetType.Image && a.Path.EndsWith(".png", StringComparison.OrdinalIgnoreCase) && File.Exists(a.Path));
             Assert.Contains(zipRes.ConvertedProject.Assets, a => a.Type == MediaAssetType.Gif && a.Path.EndsWith(".gif", StringComparison.OrdinalIgnoreCase) && File.Exists(a.Path));
-            Assert.Equal(3, zipRes.ConvertedProject.Tracks.Count); // Image(nền) + Gif(eff_gif) + Spectrum(84 bars)
-            Clip barsClip = zipRes.ConvertedProject.Tracks.Single(t => t.Type == TrackType.Visualizer).Clips[0];
+            Assert.Equal(3, zipRes.ConvertedProject.Tracks.Count); // Black-mask duplicate Bars skipped!
+            Track gifTrack = zipRes.ConvertedProject.Tracks.Single(t => t.Type == TrackType.Gif);
+            Assert.True(gifTrack.Clips[0].ImageFilter!.BlackKeyAlpha);
+            Track vizTrack = zipRes.ConvertedProject.Tracks.Single(t => t.Type == TrackType.Visualizer);
+            Track bgTrack = zipRes.ConvertedProject.Tracks.Single(t => t.Type == TrackType.Image);
+            Assert.True(vizTrack.ZOrder > bgTrack.ZOrder);
+            Clip barsClip = vizTrack.Clips[0];
             Assert.Equal(84, barsClip.Visualizer!.BarCount);
             Assert.True(barsClip.Visualizer.Mirrored);
             Assert.Equal("#00FFFF", barsClip.Visualizer.PrimaryColor);
-            Assert.Equal(0.82, barsClip.Transform!.Y.Value, 2);
+            Assert.Equal(0.86, barsClip.Transform!.Y.Value, 2); // Clamped inside visible canvas from 1.0!
 
             // 3. Binary After Effects .aep (RIFX with real cdta 1080x1920@60 + tdmn ADBE AudSpect + btdk text)
             string aepPath = Path.Combine(dir, "ae_shorts.aep");

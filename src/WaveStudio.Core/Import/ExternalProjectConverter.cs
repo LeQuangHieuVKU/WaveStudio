@@ -271,6 +271,7 @@ public static class ExternalProjectConverter
             warnings.Add("No visual elements found; added default Spectrum visualizer.");
         }
 
+        NormalizeVizTrackZOrder(project);
         return new ExternalConversionResult(true, "Avee Player (.viz)", project, converted, warnings);
     }
 
@@ -505,6 +506,25 @@ public static class ExternalProjectConverter
                 bool isFullScreenBg = Math.Abs(px - 0.5) < 0.05 && Math.Abs(py - 0.5) < 0.05 && normScale >= 0.95;
                 FitMode fit = (cropToFit || isFullScreenBg) ? FitMode.Cover : FitMode.Contain;
 
+                string blendMode = ReadAveeString(el, "blendMode") ?? string.Empty;
+                bool isAdditiveOverlay = blendMode.Equals("Add", StringComparison.OrdinalIgnoreCase)
+                    || blendMode.Equals("Screen", StringComparison.OrdinalIgnoreCase)
+                    || blendMode.Equals("AddAlpha", StringComparison.OrdinalIgnoreCase);
+
+                ImageFilterSettings? imgFilter = inheritedFilter;
+                if (isAdditiveOverlay)
+                {
+                    imgFilter = new ImageFilterSettings
+                    {
+                        Brightness = inheritedFilter?.Brightness ?? 0.0,
+                        Contrast = inheritedFilter?.Contrast ?? 1.0,
+                        Saturation = inheritedFilter?.Saturation ?? 1.0,
+                        BlurRadiusPx = inheritedFilter?.BlurRadiusPx ?? 0.0,
+                        CircularMask = inheritedFilter?.CircularMask ?? false,
+                        BlackKeyAlpha = true
+                    };
+                }
+
                 Transform2D tr = BuildTransform(px, py, normScale, hasBeatScale);
                 AddTrackWithClip(project, ref z, trackType, trackLabel, new Clip
                 {
@@ -518,7 +538,7 @@ public static class ExternalProjectConverter
                     EndBehavior = trackType == TrackType.Gif ? EndBehavior.Loop : EndBehavior.HoldLastFrame,
                     FitMode = fit,
                     Transform = tr,
-                    ImageFilter = inheritedFilter
+                    ImageFilter = imgFilter
                 });
                 converted.Add($"{trackType} '{trackLabel}' ({Path.GetFileName(found.ExtractedPath)})");
             }
@@ -561,11 +581,24 @@ public static class ExternalProjectConverter
                 ?? ReadAveeColor(el, "colorTo", "secondaryColor")
                 ?? primary;
 
+            // Skip Avee's pure-black hollow-cutout duplicate Bars (#000000 stacked over white Bars)
+            if (primary.Equals("#000000", StringComparison.OrdinalIgnoreCase) &&
+                secondary.Equals("#000000", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
             int barCount = ReadAveeInt(el, "barCount", ap?.SampleOutCount ?? 64);
             double barWidthNorm = ReadAveeNestedDouble(el, "Segment1", "barWidth", 0.65);
-            double barThickness = Math.Clamp(barWidthNorm * 6.0, 2.0, 14.0);
+            double barThickness = Math.Clamp(barWidthNorm * 7.0, 3.5, 14.0);
             double heightScale = Math.Abs(ReadAveeDouble(el, "heightScale", 1.2));
-            double intensity = Math.Clamp(heightScale * 0.55, 0.35, 2.4);
+            double intensity = Math.Clamp(heightScale * 0.65, 0.75, 2.4);
+
+            // Clamp bottom/top-anchored Avee Bars (e.g. pos.Y=1.0) inside visible canvas center coordinates
+            double clampedY = Math.Clamp(py, 0.14, 0.86);
+            double vizSize = style == VisualizerStyle.Circle
+                ? Math.Clamp(normScale * 0.75, 0.36, 0.72)
+                : Math.Clamp(normScale * 0.85, 0.55, 0.95);
 
             string label = !string.IsNullOrWhiteSpace(elemName) && !elemName.Equals("Bars/Segments", StringComparison.OrdinalIgnoreCase)
                 ? elemName
@@ -584,13 +617,13 @@ public static class ExternalProjectConverter
                 DurationUs = durationUs,
                 SourceOutUs = durationUs,
                 TimingBehavior = TimingBehavior.FullTrack,
-                Transform = BuildTransform(px, py, Math.Clamp(normScale, 0.2, 2.0), hasBeatScale),
+                Transform = BuildTransform(px, clampedY, 1.0, hasBeatScale),
                 Visualizer = new VisualizerPayload
                 {
                     Style = style,
                     PrimaryColor = primary,
                     SecondaryColor = secondary,
-                    Size = Math.Clamp(normScale * 0.55, 0.18, 1.2),
+                    Size = vizSize,
                     BarCount = Math.Clamp(barCount, 8, 256),
                     BarThickness = barThickness,
                     CornerRadius = seg1Type.Contains("Round", StringComparison.OrdinalIgnoreCase) ? 4.0 : 2.0,
@@ -599,7 +632,7 @@ public static class ExternalProjectConverter
                     FrequencyMaxHz = ap?.HigherHz ?? 12000,
                     Smoothing = ap?.Smooth ?? 0.4,
                     Intensity = ModulatedFloat.From(intensity),
-                    Sensitivity = ModulatedFloat.From(1.15)
+                    Sensitivity = ModulatedFloat.From(1.35)
                 }
             };
 
@@ -1580,6 +1613,39 @@ public static class ExternalProjectConverter
             Scale = scaleProp,
             Opacity = ModulatedFloat.From(1.0)
         };
+    }
+
+    private static void NormalizeVizTrackZOrder(Project project)
+    {
+        // Keep opaque JPG/GIF backgrounds below Visualizers so music bars are never buried underneath opaque photos,
+        // while keeping transparent PNG branding/text overlays, Text, and Effects cleanly on top.
+        static int Bucket(Track t)
+        {
+            if (t.Type == TrackType.Effect) return 4;
+            if (t.Type == TrackType.Text) return 3;
+            if (t.Type == TrackType.Visualizer) return 2;
+            if (t.Type is TrackType.Image or TrackType.Gif)
+            {
+                Clip? c = t.Clips.FirstOrDefault();
+                if (c?.ImageFilter?.BlackKeyAlpha == true) return 1; // Screen/Add overlays above backgrounds, below Bars
+                if (c is not null && c.FitMode == FitMode.Contain && (c.Transform?.Scale.Value ?? 1.0) < 0.7) return 3; // Small logo/title PNG stickers on top
+            }
+            return 0; // Full-screen backgrounds & album art at the bottom
+        }
+
+        List<Track> ordered = project.Tracks
+            .Select((t, idx) => (Track: t, Bucket: Bucket(t), OriginalIndex: idx))
+            .OrderBy(x => x.Bucket)
+            .ThenBy(x => x.OriginalIndex)
+            .Select(x => x.Track)
+            .ToList();
+
+        project.Tracks.Clear();
+        for (int i = 0; i < ordered.Count; i++)
+        {
+            ordered[i].ZOrder = i;
+            project.Tracks.Add(ordered[i]);
+        }
     }
 
     private static void AddTrackWithClip(Project project, ref int z, TrackType type, string name, Clip clip)

@@ -636,6 +636,8 @@ pub struct ImageFilterConfig {
     pub blur_radius_px: f64,
     #[serde(default)]
     pub circular_mask: bool,
+    #[serde(default)]
+    pub black_key_alpha: bool,
 }
 
 impl Default for ImageFilterConfig {
@@ -646,6 +648,7 @@ impl Default for ImageFilterConfig {
             saturation: 1.0,
             blur_radius_px: 0.0,
             circular_mask: false,
+            black_key_alpha: false,
         }
     }
 }

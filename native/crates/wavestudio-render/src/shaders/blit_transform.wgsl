@@ -89,6 +89,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     }
 
     var alpha = sampled.a * opacity;
+    if (u.filter_b.w > 0.5) {
+        let max_c = max(rgb.r, max(rgb.g, rgb.b));
+        alpha = alpha * smoothstep(0.04, 0.24, max_c);
+    }
     if (u.filter_a.w > 0.5) {
         let dist = length(in.local_uv - vec2<f32>(0.5, 0.5));
         let mask = 1.0 - smoothstep(0.485, 0.5, dist);

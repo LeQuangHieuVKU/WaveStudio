@@ -1783,7 +1783,17 @@ pub extern "C" fn ws_preview_render_frame(
         }
 
         // Live UnifiedCompositor DX12/WARP render!
-        let audio = evaluate_frame_audio_state(handle, &project, &project_dir, time_us);
+        let has_any_audio = project.primary_audio_asset_id.is_some()
+            || project.tracks.iter().any(|t| {
+                t.track_type == TrackType::Audio && t.clips.iter().any(|c| c.enabled)
+            });
+        let audio = if has_any_audio {
+            evaluate_frame_audio_state(handle, &project, &project_dir, time_us)
+        } else {
+            // Live demo preview wave when no MP3/WAV has been added yet, so imported .viz/.aep
+            // visualizers are immediately visible and editable instead of flat 0px invisible bars.
+            FrameAudioState::deterministic_synthetic(time_us)
+        };
         let has_active_video = project.tracks.iter().any(|t| {
             t.is_visible
                 && t.clips

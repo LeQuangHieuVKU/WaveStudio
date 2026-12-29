@@ -959,6 +959,7 @@ fn image_designer_filter_blur_grade_and_circular_mask_preview_equals_export() {
         saturation: 0.0, // grayscale
         blur_radius_px: 4.0,
         circular_mask: true,
+        black_key_alpha: false,
     });
 
     let project = empty_project(

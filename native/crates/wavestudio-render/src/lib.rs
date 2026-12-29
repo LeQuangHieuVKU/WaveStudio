@@ -1389,7 +1389,7 @@ impl UnifiedCompositor {
                     f.blur_radius_px.clamp(0.0, 24.0) as f32,
                     1.0 / (tex_w.max(1) as f32),
                     1.0 / (tex_h.max(1) as f32),
-                    0.0,
+                    if f.black_key_alpha { 1.0 } else { 0.0 },
                 ],
             ),
             None => ([0.0, 1.0, 1.0, 0.0], [0.0, 0.0, 0.0, 0.0]),
