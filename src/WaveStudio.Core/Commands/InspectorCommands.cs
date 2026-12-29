@@ -162,8 +162,13 @@ public sealed class UpdateClipPropertiesCommand : IUndoableCommand
 
         _clip.Name = snapshot.Name;
         _clip.Enabled = snapshot.Enabled;
+        _clip.StartUs = snapshot.StartUs;
+        _clip.DurationUs = snapshot.DurationUs;
+        _clip.SourceInUs = snapshot.SourceInUs;
+        _clip.SourceOutUs = snapshot.SourceOutUs;
         _clip.FitMode = snapshot.FitMode;
         _clip.Crop = snapshot.Crop;
+        _clip.ImageFilter = snapshot.ImageFilter;
         _clip.PlaybackSpeed = snapshot.PlaybackSpeed;
         _clip.Volume = snapshot.Volume;
         _clip.EndBehavior = snapshot.EndBehavior;

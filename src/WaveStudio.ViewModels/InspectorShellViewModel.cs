@@ -135,6 +135,13 @@ public sealed partial class InspectorShellViewModel : ObservableObject
     [ObservableProperty] private double _cropBottom;
     [ObservableProperty] private double _cropLeft;
 
+    // --- Image Designer Filters (Image, GIF, Video) ---
+    [ObservableProperty] private double _imageBlurRadiusPx;
+    [ObservableProperty] private double _imageBrightnessPercent;
+    [ObservableProperty] private double _imageContrastPercent = 100.0;
+    [ObservableProperty] private double _imageSaturationPercent = 100.0;
+    [ObservableProperty] private bool _imageCircularMask;
+
     // --- Clip Timing & Playback ---
     [ObservableProperty] private TimingBehavior _clipTimingBehavior = TimingBehavior.FixedDuration;
     [ObservableProperty] private EndBehavior _clipEndBehavior = EndBehavior.Loop;
@@ -447,6 +454,12 @@ public sealed partial class InspectorShellViewModel : ObservableObject
         CropBottom = Math.Round((clip.Crop?.Bottom ?? 0.0) * 100.0, 1);
         CropLeft = Math.Round((clip.Crop?.Left ?? 0.0) * 100.0, 1);
 
+        ImageBlurRadiusPx = Math.Round(clip.ImageFilter?.BlurRadiusPx ?? 0.0, 1);
+        ImageBrightnessPercent = Math.Round((clip.ImageFilter?.Brightness ?? 0.0) * 100.0, 0);
+        ImageContrastPercent = Math.Round((clip.ImageFilter?.Contrast ?? 1.0) * 100.0, 0);
+        ImageSaturationPercent = Math.Round((clip.ImageFilter?.Saturation ?? 1.0) * 100.0, 0);
+        ImageCircularMask = clip.ImageFilter?.CircularMask ?? false;
+
         ClipTimingBehavior = clip.TimingBehavior;
         ClipEndBehavior = clip.EndBehavior;
         PlaybackSpeed = clip.PlaybackSpeed ?? 1.0;
@@ -576,6 +589,7 @@ public sealed partial class InspectorShellViewModel : ObservableObject
 
     // --- Discrete Combo/Checkbox Property Commits ---
     partial void OnClipFitModeChanged(FitMode value) { if (!_syncingFromModel) CommitTransform(); }
+    partial void OnImageCircularMaskChanged(bool value) { if (!_syncingFromModel) CommitImageFilter(); }
     partial void OnAudioModulationTargetChanged(string value)
     {
         if (!_syncingFromModel && SelectedClip is not null)
@@ -724,6 +738,44 @@ public sealed partial class InspectorShellViewModel : ObservableObject
         if (_project is null || _commandHistory is null || SelectedClip is null) return;
         ClipTransformPatch reset = new(0.5, 0.5, 1.0, 1.0, FitMode.Cover, HasCropSection ? new CropRect() : null);
         _commandHistory.Execute(new UpdateClipTransformCommand(_project, SelectedClip, reset, $"Reset Transform '{SelectedClip.Name}'"));
+        RefreshFromProject();
+        _onProjectMutated?.Invoke();
+    }
+
+    [RelayCommand]
+    public void CommitImageFilter()
+    {
+        if (_project is null || _commandHistory is null || SelectedClip is null || !HasCropSection) return;
+        double blur = Math.Clamp(ImageBlurRadiusPx, 0.0, 24.0);
+        double brightness = Math.Clamp(ImageBrightnessPercent / 100.0, -1.0, 1.0);
+        double contrast = Math.Clamp(ImageContrastPercent / 100.0, 0.0, 3.0);
+        double saturation = Math.Clamp(ImageSaturationPercent / 100.0, 0.0, 3.0);
+        bool circular = ImageCircularMask;
+
+        _commandHistory.Execute(new UpdateClipPropertiesCommand(_project, SelectedClip, $"Image Filter '{SelectedClip.Name}'", c =>
+        {
+            c.ImageFilter = new ImageFilterSettings
+            {
+                BlurRadiusPx = blur,
+                Brightness = brightness,
+                Contrast = contrast,
+                Saturation = saturation,
+                CircularMask = circular
+            };
+        }));
+
+        RefreshFromProject();
+        _onProjectMutated?.Invoke();
+    }
+
+    [RelayCommand]
+    public void ResetImageFilter()
+    {
+        if (_project is null || _commandHistory is null || SelectedClip is null || !HasCropSection) return;
+        _commandHistory.Execute(new UpdateClipPropertiesCommand(_project, SelectedClip, $"Reset Image Filter '{SelectedClip.Name}'", c =>
+        {
+            c.ImageFilter = null;
+        }));
         RefreshFromProject();
         _onProjectMutated?.Invoke();
     }

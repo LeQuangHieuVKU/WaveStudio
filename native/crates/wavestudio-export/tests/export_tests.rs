@@ -129,6 +129,7 @@ fn sample_project(w: u32, h: u32) -> EngineProjectState {
                     }),
                     effect: None,
                     text: None,
+                    image_filter: None,
                 }],
             },
             Track {
@@ -171,6 +172,7 @@ fn sample_project(w: u32, h: u32) -> EngineProjectState {
                         smoothing: 0.35,
                     }),
                     text: None,
+                    image_filter: None,
                 }],
             },
             Track {
@@ -212,6 +214,7 @@ fn sample_project(w: u32, h: u32) -> EngineProjectState {
                         blend_mode: EffectBlendMode::Add,
                     }),
                     text: None,
+                    image_filter: None,
                 }],
             },
             Track {
@@ -255,6 +258,7 @@ fn sample_project(w: u32, h: u32) -> EngineProjectState {
                         alignment: TextAlignment::Center,
                         color: "#FFFFFF".to_owned(),
                     }),
+                    image_filter: None,
                 }],
             },
         ],

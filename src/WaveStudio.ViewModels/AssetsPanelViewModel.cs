@@ -314,7 +314,27 @@ public sealed partial class AssetsPanelViewModel : ObservableObject
             List<IUndoableCommand> cmds = [new ImportAssetCommand(_project, asset, setAsPrimaryAudio)];
             if (setAsPrimaryAudio && durationUs is > 0)
             {
-                cmds.Add(new SetWorkAreaCommand(_project, 0, durationUs.Value));
+                long newDurationUs = durationUs.Value;
+                cmds.Add(new SetWorkAreaCommand(_project, 0, newDurationUs));
+                // Auto-extend existing FullTrack visualizers/effects/watermarks to match the imported song length!
+                foreach (Track track in _project.Tracks)
+                {
+                    foreach (Clip existing in track.Clips)
+                    {
+                        if (existing.TimingBehavior == TimingBehavior.FullTrack && existing.DurationUs != newDurationUs)
+                        {
+                            cmds.Add(new UpdateClipPropertiesCommand(_project, existing, $"Match Full-Track '{existing.Name}'", c =>
+                            {
+                                c.StartUs = 0;
+                                c.DurationUs = newDurationUs;
+                                if (c.Type is TrackType.Visualizer or TrackType.Effect or TrackType.Text or TrackType.Image)
+                                {
+                                    c.SourceOutUs = newDurationUs;
+                                }
+                            }));
+                        }
+                    }
+                }
             }
 
             IUndoableCommand command = cmds.Count == 1

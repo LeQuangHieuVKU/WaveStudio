@@ -77,6 +77,10 @@ public sealed class PreviewOverlayCanvas : Canvas
         nameof(EffectTargetBadgeText), typeof(string), typeof(PreviewOverlayCanvas),
         new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
 
+    public static readonly DependencyProperty ShowGuidesProperty = DependencyProperty.Register(
+        nameof(ShowGuides), typeof(bool), typeof(PreviewOverlayCanvas),
+        new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender));
+
     private enum DragHandle
     {
         None,
@@ -221,6 +225,12 @@ public sealed class PreviewOverlayCanvas : Canvas
         set => SetValue(EffectTargetBadgeTextProperty, value);
     }
 
+    public bool ShowGuides
+    {
+        get => (bool)GetValue(ShowGuidesProperty);
+        set => SetValue(ShowGuidesProperty, value);
+    }
+
     public event EventHandler<Point>? CanvasClickRequested;
     public event EventHandler<PreviewTransformEventArgs>? TransformPreviewChanged;
     public event EventHandler<PreviewTransformEventArgs>? TransformCommitted;
@@ -263,6 +273,35 @@ public sealed class PreviewOverlayCanvas : Canvas
         FontFamily monoFont = TryFindResource("Font.Mono") as FontFamily ?? new FontFamily("Cascadia Mono, Consolas");
         Typeface monoFace = new(monoFont, FontStyles.Normal, FontWeights.Medium, FontStretches.Normal);
         double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+
+        // 0. Optional Rule-of-Thirds + Center Crosshair + 90% Title-Safe Guides
+        if (ShowGuides)
+        {
+            Pen thirdsPen = new(new SolidColorBrush(Color.FromArgb(72, 255, 255, 255)), 1.0);
+            thirdsPen.Freeze();
+            Pen safePen = new(new SolidColorBrush(Color.FromArgb(90, 59, 130, 246)), 1.0) { DashStyle = DashStyles.Dash };
+            safePen.Freeze();
+
+            double x1 = Math.Floor(width / 3.0) + 0.5;
+            double x2 = Math.Floor(width * 2.0 / 3.0) + 0.5;
+            double y1 = Math.Floor(height / 3.0) + 0.5;
+            double y2 = Math.Floor(height * 2.0 / 3.0) + 0.5;
+            dc.DrawLine(thirdsPen, new Point(x1, 0), new Point(x1, height));
+            dc.DrawLine(thirdsPen, new Point(x2, 0), new Point(x2, height));
+            dc.DrawLine(thirdsPen, new Point(0, y1), new Point(width, y1));
+            dc.DrawLine(thirdsPen, new Point(0, y2), new Point(width, y2));
+
+            // 90% Title-Safe Margin
+            double mx = Math.Floor(width * 0.05) + 0.5;
+            double my = Math.Floor(height * 0.05) + 0.5;
+            dc.DrawRectangle(null, safePen, new Rect(mx, my, Math.Max(0, width - 2 * mx), Math.Max(0, height - 2 * my)));
+
+            // Center crosshair ticks
+            double cx = Math.Floor(width * 0.5) + 0.5;
+            double cy = Math.Floor(height * 0.5) + 0.5;
+            dc.DrawLine(thirdsPen, new Point(cx - 10, cy), new Point(cx + 10, cy));
+            dc.DrawLine(thirdsPen, new Point(cx, cy - 10), new Point(cx, cy + 10));
+        }
 
         // 1. Center snap crosshairs (visible ONLY while actively dragging)
         if (_activeDrag == DragHandle.Body)

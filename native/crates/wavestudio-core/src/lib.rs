@@ -7,9 +7,9 @@ pub use project_ir::{
     AspectPreset, AssetType, AudioSignalSnapshot, CanvasConfig, Clip, Crop, EffectBlendMode,
     EffectConfig,
     EffectTargeting, EffectTargetingMode, EngineProjectState, FadeOutCurve, FrequencyBand,
-    KeyframeEntry, MediaAsset, ModulatedFloat, ModulationEntry, PathMode, TextAlignment,
-    TextConfig, TextWeight, TimingBehavior, Track, TrackType, Transform, VideoAudioConfig,
-    VisualizerConfig, VisualizerStyle, WorkArea, CURRENT_SCHEMA_VERSION,
+    ImageFilterConfig, KeyframeEntry, MediaAsset, ModulatedFloat, ModulationEntry, PathMode,
+    TextAlignment, TextConfig, TextWeight, TimingBehavior, Track, TrackType, Transform,
+    VideoAudioConfig, VisualizerConfig, VisualizerStyle, WorkArea, CURRENT_SCHEMA_VERSION,
 };
 pub use time::{
     compute_aspect_fitted_rect, compute_source_time_local_us, compute_source_time_us,

@@ -120,11 +120,9 @@ public sealed partial class WorkspaceLayoutViewModel : ObservableObject, IDispos
                 return 0;
             }
 
-            double target = ViewportWidth is >= RestoreWideBreakpointWidth and < DesktopBreakpointWidth
-                ? Math.Min(LeftPanelWidth, 240)
-                : LeftPanelWidth;
-
-            return Math.Clamp(target, MinLeftWidth, MaxLeftWidth);
+            double rightFootprint = IsRightCollapsed ? CollapsedStripSize : Math.Clamp(RightPanelWidth, MinRightWidth, MaxRightWidth) + SplitterSize;
+            double maxAllowed = Math.Max(MinLeftWidth, ViewportWidth - MinPreviewWidth - rightFootprint - SplitterSize);
+            return Math.Clamp(LeftPanelWidth, MinLeftWidth, Math.Min(MaxLeftWidth, maxAllowed));
         }
     }
 
@@ -137,15 +135,9 @@ public sealed partial class WorkspaceLayoutViewModel : ObservableObject, IDispos
                 return 0;
             }
 
-            double target = ViewportWidth is >= RestoreWideBreakpointWidth and < DesktopBreakpointWidth
-                ? Math.Min(RightPanelWidth, 280)
-                : RightPanelWidth;
-
-            double maxAllowed = Math.Max(
-                MinRightWidth,
-                ViewportWidth - MinPreviewWidth - (IsLeftCollapsed ? CollapsedStripSize : EffectiveLeftWidth + SplitterSize) - SplitterSize);
-
-            return Math.Clamp(target, MinRightWidth, Math.Min(MaxRightWidth, maxAllowed));
+            double leftFootprint = IsLeftCollapsed ? CollapsedStripSize : EffectiveLeftWidth + SplitterSize;
+            double maxAllowed = Math.Max(MinRightWidth, ViewportWidth - MinPreviewWidth - leftFootprint - SplitterSize);
+            return Math.Clamp(RightPanelWidth, MinRightWidth, Math.Min(MaxRightWidth, maxAllowed));
         }
     }
 

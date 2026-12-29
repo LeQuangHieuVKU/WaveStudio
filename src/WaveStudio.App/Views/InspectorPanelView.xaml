@@ -138,6 +138,27 @@
                     </StackPanel>
                 </controls:InspectorSectionControl>
 
+                <!-- IMAGE DESIGNER SECTION (Image, GIF, Video) -->
+                <controls:InspectorSectionControl Title="IMAGE DESIGNER"
+                                                  IsExpanded="False"
+                                                  ResetCommand="{Binding Inspector.ResetImageFilterCommand}"
+                                                  Visibility="{Binding Inspector.HasCropSection, Converter={StaticResource BoolToVis}}">
+                    <StackPanel>
+                        <controls:LabeledScrubSlider Label="Blur" Minimum="0" Maximum="24" Step="0.5" DecimalPlaces="1" UnitSuffix="px"
+                                                     Value="{Binding Inspector.ImageBlurRadiusPx, Mode=TwoWay}" ValueCommitted="OnImageFilterCommitted" />
+                        <controls:LabeledScrubSlider Label="Brightness" Minimum="-100" Maximum="100" Step="1" DecimalPlaces="0" UnitSuffix="%"
+                                                     Value="{Binding Inspector.ImageBrightnessPercent, Mode=TwoWay}" ValueCommitted="OnImageFilterCommitted" />
+                        <controls:LabeledScrubSlider Label="Contrast" Minimum="0" Maximum="300" Step="1" DecimalPlaces="0" UnitSuffix="%"
+                                                     Value="{Binding Inspector.ImageContrastPercent, Mode=TwoWay}" ValueCommitted="OnImageFilterCommitted" />
+                        <controls:LabeledScrubSlider Label="Saturation" Minimum="0" Maximum="300" Step="1" DecimalPlaces="0" UnitSuffix="%"
+                                                     Value="{Binding Inspector.ImageSaturationPercent, Mode=TwoWay}" ValueCommitted="OnImageFilterCommitted" />
+                        <CheckBox Style="{DynamicResource CheckBox.ToggleSwitch}"
+                                  IsChecked="{Binding Inspector.ImageCircularMask}"
+                                  Content="Circular Album Art Mask"
+                                  Margin="0,8,0,0" />
+                    </StackPanel>
+                </controls:InspectorSectionControl>
+
                 <!-- CROP SECTION (Image, GIF, Video) -->
                 <controls:InspectorSectionControl Title="CROP" IsExpanded="False"
                                                   Visibility="{Binding Inspector.HasCropSection, Converter={StaticResource BoolToVis}}">

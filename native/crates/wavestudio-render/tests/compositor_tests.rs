@@ -4,8 +4,9 @@ use std::collections::HashMap;
 use wavestudio_core::{
     AspectPreset, CanvasConfig, Clip, EffectBlendMode, EffectConfig, EffectTargeting,
     EffectTargetingMode, EndBehavior, EngineProjectState, FadeOutCurve, FitMode, FrequencyBand,
-    ModulatedFloat, TextAlignment, TextConfig, TextWeight, TimeUs, TimingBehavior, Track,
-    TrackType, Transform, VisualizerConfig, VisualizerStyle, WorkArea, CURRENT_SCHEMA_VERSION,
+    ImageFilterConfig, ModulatedFloat, TextAlignment, TextConfig, TextWeight, TimeUs,
+    TimingBehavior, Track, TrackType, Transform, VisualizerConfig, VisualizerStyle, WorkArea,
+    CURRENT_SCHEMA_VERSION,
 };
 use wavestudio_render::{
     list_dx12_adapters, AdapterMode, EmptyMediaProvider, FrameAudioState, FrameMediaProvider,
@@ -98,6 +99,7 @@ fn make_visualizer_clip(id: &str, style: VisualizerStyle) -> Clip {
         }),
         effect: None,
         text: None,
+        image_filter: None,
     }
 }
 
@@ -135,6 +137,7 @@ fn make_text_clip(id: &str, content: &str, y_norm: f64, font_size: f64) -> Clip 
             alignment: TextAlignment::Center,
             color: "#FFFFFF".to_owned(),
         }),
+        image_filter: None,
     }
 }
 
@@ -160,6 +163,7 @@ fn make_image_clip(id: &str, fit_mode: FitMode) -> Clip {
         visualizer: None,
         effect: None,
         text: None,
+        image_filter: None,
     }
 }
 
@@ -307,6 +311,7 @@ fn all_below_bass_pulse_leaves_text_above_unaffected() {
                             smoothing: 0.2,
                         }),
                         text: None,
+                        image_filter: None,
                     }],
                 },
                 Track {
@@ -464,6 +469,7 @@ fn specific_track_beat_flash_is_alpha_masked_and_isolates_target() {
                             blend_mode: EffectBlendMode::Add,
                         }),
                         text: None,
+                        image_filter: None,
                     }],
                 },
             ],
@@ -605,6 +611,7 @@ fn preview_and_export_produce_identical_pixel_hash_at_same_resolution() {
                         blend_mode: EffectBlendMode::Screen,
                     }),
                     text: None,
+                    image_filter: None,
                 }],
             },
             Track {
@@ -738,6 +745,7 @@ fn effect_respects_timeline_start_end_boundaries() {
             blend_mode: EffectBlendMode::Add,
         }),
         text: None,
+        image_filter: None,
     };
 
     let project = empty_project(
@@ -886,6 +894,7 @@ fn particles_glow_and_vignette_render_deterministically_preview_equals_export() 
                         threshold: 0.2,
                     }),
                     text: None,
+                    image_filter: None,
                 }],
             },
             Track {
@@ -921,6 +930,7 @@ fn particles_glow_and_vignette_render_deterministically_preview_equals_export() 
                         softness: 0.5,
                     }),
                     text: None,
+                    image_filter: None,
                 }],
             },
         ],
@@ -934,5 +944,61 @@ fn particles_glow_and_vignette_render_deterministically_preview_equals_export() 
         .unwrap();
 
     assert!(preview.chunks_exact(4).any(|p| p[0] > 15 || p[1] > 15 || p[2] > 15));
+    assert_eq!(fnv1a_hash(&preview), fnv1a_hash(&export));
+}
+
+#[test]
+fn image_designer_filter_blur_grade_and_circular_mask_preview_equals_export() {
+    let mut comp = UnifiedCompositor::new(AdapterMode::WarpSoftware).unwrap();
+    let w = 128u32;
+    let h = 128u32;
+    let mut clip = make_image_clip("img_album", FitMode::Stretch);
+    clip.image_filter = Some(ImageFilterConfig {
+        brightness: 0.15,
+        contrast: 1.25,
+        saturation: 0.0, // grayscale
+        blur_radius_px: 4.0,
+        circular_mask: true,
+    });
+
+    let project = empty_project(
+        w,
+        h,
+        vec![Track {
+            id: "t_img".to_owned(),
+            name: "Album Art".to_owned(),
+            track_type: TrackType::Image,
+            z_order: 10,
+            is_visible: true,
+            is_muted: false,
+            is_locked: false,
+            clips: vec![clip],
+        }],
+    );
+
+    let mut frames = HashMap::new();
+    frames.insert(
+        "img_album".to_owned(),
+        (32, 32, make_solid_rgba(32, 32, [220, 40, 40, 255])),
+    );
+    let media = InMemoryMediaProvider { frames };
+    let audio = FrameAudioState::default();
+
+    let mut preview = vec![0u8; (w * h * 4) as usize];
+    let mut export = vec![0u8; (w * h * 4) as usize];
+    comp.render_frame(&project, 0, &audio, &media, w, h, false, &mut preview).unwrap();
+    comp.render_export_frame(&project, 0, &audio, &media, w, h, &mut export).unwrap();
+
+    // Corner pixel (2,2) must be masked out to black by circular_mask
+    let corner_off = ((2 * w + 2) * 4) as usize;
+    assert_eq!(&preview[corner_off..corner_off + 3], &[0, 0, 0]);
+
+    // Center pixel (64,64) must be lit and grayscale (R == G == B because saturation == 0)
+    let center_off = ((64 * w + 64) * 4) as usize;
+    let c = &preview[center_off..center_off + 4];
+    assert!(c[0] > 40, "expected lit center pixel, got {c:?}");
+    assert!((c[0] as i32 - c[1] as i32).abs() <= 2 && (c[1] as i32 - c[2] as i32).abs() <= 2,
+        "expected desaturated grayscale center pixel, got {c:?}");
+
     assert_eq!(fnv1a_hash(&preview), fnv1a_hash(&export));
 }

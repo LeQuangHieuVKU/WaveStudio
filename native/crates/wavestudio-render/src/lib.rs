@@ -11,7 +11,8 @@ use thiserror::Error;
 use wavestudio_core::{
     fit_dimensions, scale_by_short_edge, AudioSignalSnapshot, Clip, Crop, EffectBlendMode,
     EffectConfig, EffectTargetingMode, EngineError, EngineProjectState, FadeOutCurve, FitMode,
-    FrequencyBand, TimeUs, TrackType, Transform, VisualizerConfig, VisualizerStyle,
+    FrequencyBand, ImageFilterConfig, TimeUs, TrackType, Transform, VisualizerConfig,
+    VisualizerStyle,
 };
 
 use crate::adapters::{create_dx12_instance, lock_dx12_init, select_adapter};
@@ -165,6 +166,8 @@ struct BlitTransformUniforms {
     dst_rect: [f32; 4],
     uv_rect: [f32; 4],
     params: [f32; 4],
+    filter_a: [f32; 4],
+    filter_b: [f32; 4],
 }
 
 #[repr(C)]
@@ -1237,6 +1240,7 @@ impl UnifiedCompositor {
                     [0.0, 0.0, 1.0, 1.0],
                     1.0,
                     true,
+                    None,
                 );
             }
         }
@@ -1371,11 +1375,31 @@ impl UnifiedCompositor {
         uv_rect: [f32; 4],
         opacity: f32,
         premultiplied: bool,
+        image_filter: Option<(&ImageFilterConfig, u32, u32)>,
     ) {
+        let (filter_a, filter_b) = match image_filter {
+            Some((f, tex_w, tex_h)) => (
+                [
+                    f.brightness.clamp(-1.0, 1.0) as f32,
+                    f.contrast.clamp(0.0, 3.0) as f32,
+                    f.saturation.clamp(0.0, 3.0) as f32,
+                    if f.circular_mask { 1.0 } else { 0.0 },
+                ],
+                [
+                    f.blur_radius_px.clamp(0.0, 24.0) as f32,
+                    1.0 / (tex_w.max(1) as f32),
+                    1.0 / (tex_h.max(1) as f32),
+                    0.0,
+                ],
+            ),
+            None => ([0.0, 1.0, 1.0, 0.0], [0.0, 0.0, 0.0, 0.0]),
+        };
         let uniforms = BlitTransformUniforms {
             dst_rect,
             uv_rect,
             params: [opacity, if premultiplied { 1.0 } else { 0.0 }, 0.0, 0.0],
+            filter_a,
+            filter_b,
         };
         let ubuf = create_uniform_buffer(&self.device, "blit_u", &uniforms);
         let bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1464,6 +1488,7 @@ impl UnifiedCompositor {
                         uv_rect,
                         opacity,
                         false,
+                        clip.image_filter.as_ref().map(|f| (f, entry.width, entry.height)),
                     );
                 }
             }
@@ -1491,6 +1516,7 @@ impl UnifiedCompositor {
                             [0.0, 0.0, 1.0, 1.0],
                             opacity,
                             false,
+                            None,
                         );
                     }
                 }

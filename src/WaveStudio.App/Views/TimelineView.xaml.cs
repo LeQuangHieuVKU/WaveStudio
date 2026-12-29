@@ -265,6 +265,10 @@ public partial class TimelineView : UserControl
         ContextMenu menu = new();
         menu.Items.Add(new MenuItem { Header = "Split at Playhead", Command = _workspace.Timeline.SplitAtPlayheadCommand });
         menu.Items.Add(new MenuItem { Header = "Duplicate Clip", InputGestureText = "Ctrl+D", Command = _workspace.Timeline.DuplicateSelectedClipCommand });
+        menu.Items.Add(new Separator());
+        menu.Items.Add(new MenuItem { Header = "Copy Style", InputGestureText = "Ctrl+Shift+C", Command = _workspace.CopySelectedClipStyleCommand });
+        menu.Items.Add(new MenuItem { Header = "Paste Style", InputGestureText = "Ctrl+Shift+V", Command = _workspace.PasteClipStyleCommand, IsEnabled = _workspace.HasCopiedStyle });
+        menu.Items.Add(new Separator());
         menu.Items.Add(new MenuItem { Header = "Toggle Enable / Disable", Command = _workspace.Timeline.ToggleSelectedClipEnabledCommand });
         menu.Items.Add(new MenuItem { Header = "Toggle Timing (Fixed / Full-Track)", Command = _workspace.Timeline.ToggleSelectedClipTimingCommand });
         menu.Items.Add(new MenuItem { Header = "Cycle End Behavior (Loop / Hold / Stop)", Command = _workspace.Timeline.CycleSelectedClipEndBehaviorCommand });

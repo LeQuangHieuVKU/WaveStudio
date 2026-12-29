@@ -623,6 +623,33 @@ pub struct TextConfig {
     pub color: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageFilterConfig {
+    #[serde(default)]
+    pub brightness: f64,
+    #[serde(default = "default_one_f64", deserialize_with = "null_to_one_f64")]
+    pub contrast: f64,
+    #[serde(default = "default_one_f64", deserialize_with = "null_to_one_f64")]
+    pub saturation: f64,
+    #[serde(default)]
+    pub blur_radius_px: f64,
+    #[serde(default)]
+    pub circular_mask: bool,
+}
+
+impl Default for ImageFilterConfig {
+    fn default() -> Self {
+        Self {
+            brightness: 0.0,
+            contrast: 1.0,
+            saturation: 1.0,
+            blur_radius_px: 0.0,
+            circular_mask: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Clip {
@@ -663,6 +690,8 @@ pub struct Clip {
     pub effect: Option<EffectConfig>,
     #[serde(default)]
     pub text: Option<TextConfig>,
+    #[serde(default)]
+    pub image_filter: Option<ImageFilterConfig>,
 }
 
 impl Clip {

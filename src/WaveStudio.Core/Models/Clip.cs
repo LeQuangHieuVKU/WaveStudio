@@ -46,6 +46,15 @@ public sealed class VideoAudioSettings
     public bool IncludeInAnalysisMix { get; set; } = false;
 }
 
+public sealed class ImageFilterSettings
+{
+    public double Brightness { get; set; } = 0.0;
+    public double Contrast { get; set; } = 1.0;
+    public double Saturation { get; set; } = 1.0;
+    public double BlurRadiusPx { get; set; } = 0.0;
+    public bool CircularMask { get; set; } = false;
+}
+
 public sealed class Clip
 {
     public string Id { get; set; } = string.Empty;
@@ -68,6 +77,7 @@ public sealed class Clip
     public VisualizerPayload? Visualizer { get; set; }
     public EffectPayload? Effect { get; set; }
     public TextPayload? Text { get; set; }
+    public ImageFilterSettings? ImageFilter { get; set; }
 
     [JsonIgnore]
     public long EndUs => StartUs + DurationUs;

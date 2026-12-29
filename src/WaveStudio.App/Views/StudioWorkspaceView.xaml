@@ -298,6 +298,7 @@
             <!-- Vertical GridSplitter Left -->
             <GridSplitter x:Name="LeftSplitter"
                           Grid.Column="1"
+                          Focusable="False"
                           ResizeDirection="Columns"
                           ResizeBehavior="PreviousAndNext"
                           DragCompleted="OnLeftSplitterDragCompleted"
@@ -350,6 +351,7 @@
                                                            MissingMediaMessage="{Binding Assets.MissingMediaBannerText}"
                                                            RelinkCommand="{Binding Assets.RelinkFirstMissingCommand}"
                                                            EffectTargetBadgeText="{Binding Timeline.SelectedEffectTargetSummary}"
+                                                           ShowGuides="{Binding ShowPreviewGuides}"
                                                            CanvasClickRequested="OnPreviewCanvasClickRequested"
                                                            TransformPreviewChanged="OnPreviewOverlayTransformPreviewChanged"
                                                            TransformCommitted="OnPreviewOverlayTransformCommitted" />
@@ -440,8 +442,14 @@
                                    TextTrimming="CharacterEllipsis"
                                    Margin="12,0" />
 
-                        <!-- Zoom & Fit Controls -->
+                        <!-- Zoom, Guides & Fit Controls -->
                         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                            <ToggleButton Style="{DynamicResource Button.Toggle}"
+                                          IsChecked="{Binding ShowPreviewGuides}"
+                                          ToolTip="Toggle Rule-of-Thirds &amp; Safe-Margin Guides"
+                                          Margin="0,0,4,0">
+                                <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.GridView}" />
+                            </ToggleButton>
                             <ComboBox Width="72"
                                       Height="24"
                                       MinHeight="24"
@@ -461,6 +469,7 @@
             <!-- Vertical GridSplitter Right -->
             <GridSplitter x:Name="RightSplitter"
                           Grid.Column="3"
+                          Focusable="False"
                           ResizeDirection="Columns"
                           ResizeBehavior="PreviousAndNext"
                           DragCompleted="OnRightSplitterDragCompleted"
@@ -505,6 +514,7 @@
         <!-- Horizontal GridSplitter -->
         <GridSplitter x:Name="TimelineSplitter"
                       Grid.Row="2"
+                      Focusable="False"
                       ResizeDirection="Rows"
                       ResizeBehavior="PreviousAndNext"
                       DragCompleted="OnTimelineSplitterDragCompleted"

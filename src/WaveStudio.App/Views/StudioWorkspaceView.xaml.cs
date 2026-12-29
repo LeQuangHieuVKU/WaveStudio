@@ -3,6 +3,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Threading;
 using WaveStudio.App.Services;
 using WaveStudio.Engine.Interop;
@@ -25,6 +26,7 @@ public partial class StudioWorkspaceView : UserControl
         DataContextChanged += OnDataContextChanged;
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
+        PreviewKeyDown += OnStudioPreviewKeyDown;
         PreviewScrollViewer.SizeChanged += (_, _) => ApplyPreviewZoom();
 
         _playbackPollTimer = new DispatcherTimer(DispatcherPriority.Render)
@@ -331,6 +333,54 @@ public partial class StudioWorkspaceView : UserControl
 
         string thumbPath = Path.Combine(_boundWorkspace.ProjectDirectory, "Thumbnails", "project.png");
         Dispatcher.InvokeAsync(() => _previewSurface.SaveSnapshotPng(thumbPath));
+    }
+
+    private void OnStudioPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (_boundWorkspace is null || KeyboardShortcutService.IsTextInputControl(Keyboard.FocusedElement as DependencyObject))
+        {
+            return;
+        }
+
+        ModifierKeys mods = Keyboard.Modifiers;
+        if (mods == (ModifierKeys.Control | ModifierKeys.Shift))
+        {
+            if (e.Key == Key.C)
+            {
+                _boundWorkspace.CopySelectedClipStyle();
+                e.Handled = true;
+                return;
+            }
+            if (e.Key == Key.V && _boundWorkspace.HasCopiedStyle)
+            {
+                _boundWorkspace.PasteClipStyle();
+                e.Handled = true;
+                return;
+            }
+        }
+
+        if ((mods & ~ModifierKeys.Shift) == ModifierKeys.None)
+        {
+            if (Keyboard.FocusedElement is Slider or ComboBox or ComboBoxItem or ListBoxItem)
+            {
+                return;
+            }
+
+            double step = mods.HasFlag(ModifierKeys.Shift) ? 0.025 : 0.005;
+            (double dx, double dy) = e.Key switch
+            {
+                Key.Left => (-step, 0.0),
+                Key.Right => (step, 0.0),
+                Key.Up => (0.0, -step),
+                Key.Down => (0.0, step),
+                _ => (0.0, 0.0)
+            };
+
+            if ((dx != 0.0 || dy != 0.0) && _boundWorkspace.NudgeSelectedClip(dx, dy))
+            {
+                e.Handled = true;
+            }
+        }
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)

@@ -260,6 +260,12 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
     private string _previewZoom = "Fit";
 
     [ObservableProperty]
+    private bool _showPreviewGuides;
+
+    [ObservableProperty]
+    private bool _hasCopiedStyle;
+
+    [ObservableProperty]
     private string _renderBackendLabel = "DX12 Ready";
 
     [ObservableProperty]
@@ -895,6 +901,110 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
 
     private Transform2D? _liveDragOriginTransform;
     private Clip? _liveDragOriginClip;
+    private string? _copiedStyleJson;
+
+    /// <summary>
+    /// Precision arrow-key nudge for the currently selected visual clip (Shift = 5x step).
+    /// </summary>
+    public bool NudgeSelectedClip(double dx, double dy)
+    {
+        Clip? clip = Inspector.SelectedClip;
+        Track? track = Inspector.SelectedTrack;
+        if (clip is null || !Inspector.HasTransformSection || (track?.IsLocked ?? false))
+        {
+            return false;
+        }
+
+        long localUs = Math.Max(0, PlayheadUs - clip.StartUs);
+        double curX = clip.Transform?.X.EvaluateAt(localUs) ?? 0.5;
+        double curY = clip.Transform?.Y.EvaluateAt(localUs) ?? 0.5;
+        double curScale = clip.Transform?.Scale.EvaluateAt(localUs) ?? 1.0;
+
+        Inspector.CommitPreviewOverlayTransform(
+            Math.Clamp(curX + dx, 0.0, 1.0),
+            Math.Clamp(curY + dy, 0.0, 1.0),
+            curScale);
+        SyncPreviewOverlayFromSelection();
+        return true;
+    }
+
+    [RelayCommand]
+    public void CopySelectedClipStyle()
+    {
+        Clip? clip = Inspector.SelectedClip;
+        if (clip is null)
+        {
+            return;
+        }
+
+        _copiedStyleJson = System.Text.Json.JsonSerializer.Serialize(clip, ProjectSerializer.Options);
+        HasCopiedStyle = true;
+        _toastService.ShowInfo("Style Copied", $"Copied style from '{clip.Name}'.");
+    }
+
+    [RelayCommand]
+    public void PasteClipStyle()
+    {
+        Clip? target = Inspector.SelectedClip;
+        Track? track = Inspector.SelectedTrack;
+        if (target is null || string.IsNullOrWhiteSpace(_copiedStyleJson) || (track?.IsLocked ?? false))
+        {
+            return;
+        }
+
+        Clip? source = System.Text.Json.JsonSerializer.Deserialize<Clip>(_copiedStyleJson, ProjectSerializer.Options);
+        if (source is null)
+        {
+            return;
+        }
+
+        CommandHistory.Execute(new UpdateClipPropertiesCommand(
+            Project,
+            target,
+            $"Paste Style to '{target.Name}'",
+            c =>
+            {
+                if (source.Transform is not null && Inspector.HasTransformSection)
+                {
+                    c.Transform = source.Transform;
+                }
+
+                if (source.FitMode is not null && Inspector.HasCropSection)
+                {
+                    c.FitMode = source.FitMode;
+                }
+
+                if (source.Crop is not null && Inspector.HasCropSection)
+                {
+                    c.Crop = source.Crop;
+                }
+
+                if (source.ImageFilter is not null && Inspector.HasCropSection)
+                {
+                    c.ImageFilter = source.ImageFilter;
+                }
+
+                if (c.Type == TrackType.Visualizer && source.Visualizer is not null)
+                {
+                    c.Visualizer = source.Visualizer;
+                }
+
+                if (c.Type == TrackType.Effect && source.Effect is not null && c.Effect?.Kind == source.Effect.Kind)
+                {
+                    c.Effect = source.Effect;
+                }
+
+                if (c.Type == TrackType.Text && source.Text is not null)
+                {
+                    string keepContent = c.Text?.Content ?? source.Text.Content;
+                    source.Text.Content = keepContent;
+                    c.Text = source.Text;
+                }
+            }));
+
+        OnProjectMutated();
+        _toastService.ShowSuccess("Style Pasted", $"Applied style to '{target.Name}'.");
+    }
 
     /// <summary>
     /// Live 60 FPS GPU preview while dragging/resizing a layer on PreviewOverlayCanvas,
