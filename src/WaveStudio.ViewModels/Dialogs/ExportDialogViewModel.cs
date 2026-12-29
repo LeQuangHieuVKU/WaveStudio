@@ -71,6 +71,7 @@ public sealed partial class ExportDialogViewModel : ObservableObject, IDisposabl
     }
 
     public IReadOnlyList<ExportResolutionTier> ResolutionTiers { get; } = [ExportResolutionTier.Hd720p, ExportResolutionTier.FullHd1080p, ExportResolutionTier.Uhd4k2160p];
+    public IReadOnlyList<string> AvailableContainers { get; } = ["MP4", "MOV", "WebM"];
     public IReadOnlyList<PlatformExportPreset> PlatformPresets => PlatformExportPresets.All;
     public IReadOnlyList<int> AvailableFps { get; } = [30, 60];
     public IReadOnlyList<ExportQualityMode> QualityModes { get; } =
@@ -138,6 +139,7 @@ public sealed partial class ExportDialogViewModel : ObservableObject, IDisposabl
     [ObservableProperty] private int _audioBitrateKbps = 192;
     [ObservableProperty] private ExportRangeMode _rangeMode = ExportRangeMode.EntireProject;
     [ObservableProperty] private ExportEncoderChoice _selectedEncoder = ExportEncoderChoice.Auto;
+    [ObservableProperty] private string _selectedContainer = "MP4";
     [ObservableProperty] private string _outputPath = string.Empty;
     [ObservableProperty] private bool _isFfmpegValid;
 
@@ -193,8 +195,12 @@ public sealed partial class ExportDialogViewModel : ObservableObject, IDisposabl
     public bool IsCustomBitrate => QualityMode == ExportQualityMode.CustomBitrate;
     private bool IsHevcSelected => SelectedEncoder is ExportEncoderChoice.HevcNvenc or ExportEncoderChoice.HevcQsv or ExportEncoderChoice.HevcAmf or ExportEncoderChoice.Libx265;
 
-    public string CodecSummaryDisplay =>
-        $"MP4 ({(IsHevcSelected ? "H.265/HEVC" : "H.264")} + AAC {AudioBitrateKbps} kbps)";
+    public string CodecSummaryDisplay => SelectedContainer switch
+    {
+        "WebM" => $"WebM (VP9 + Opus {AudioBitrateKbps} kbps)",
+        "MOV" => $"MOV ({(IsHevcSelected ? "H.265/HEVC" : "H.264")} + AAC {AudioBitrateKbps} kbps)",
+        _ => $"MP4 ({(IsHevcSelected ? "H.265/HEVC" : "H.264")} + AAC {AudioBitrateKbps} kbps)"
+    };
 
     public string EncodingStageBarLabel => $"Encoding {CodecSummaryDisplay}";
 
@@ -221,6 +227,22 @@ public sealed partial class ExportDialogViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(CodecSummaryDisplay));
         OnPropertyChanged(nameof(EncodingStageBarLabel));
         OnPropertyChanged(nameof(CpuFallbackPromptText));
+        RefreshPreflight();
+    }
+    partial void OnSelectedContainerChanged(string value)
+    {
+        string ext = value switch
+        {
+            "MOV" => ".mov",
+            "WebM" => ".webm",
+            _ => ".mp4"
+        };
+        if (!string.IsNullOrWhiteSpace(OutputPath))
+        {
+            OutputPath = Path.ChangeExtension(OutputPath, ext);
+        }
+        OnPropertyChanged(nameof(CodecSummaryDisplay));
+        OnPropertyChanged(nameof(EncodingStageBarLabel));
         RefreshPreflight();
     }
     partial void OnOutputPathChanged(string value) => RefreshPreflight();
@@ -291,9 +313,15 @@ public sealed partial class ExportDialogViewModel : ObservableObject, IDisposabl
     private void BrowseOutputPath()
     {
         if (_filePicker is null) return;
+        string filter = SelectedContainer switch
+        {
+            "MOV" => "QuickTime Movie (*.mov)|*.mov|MP4 Video (*.mp4)|*.mp4|WebM Video (*.webm)|*.webm",
+            "WebM" => "WebM Video (*.webm)|*.webm|MP4 Video (*.mp4)|*.mp4|QuickTime Movie (*.mov)|*.mov",
+            _ => "MP4 Video (*.mp4)|*.mp4|QuickTime Movie (*.mov)|*.mov|WebM Video (*.webm)|*.webm"
+        };
         string? picked = _filePicker.PickSaveFile(
-            "Export MP4 Video",
-            "MP4 Video (*.mp4)|*.mp4",
+            $"Export {SelectedContainer} Video",
+            filter,
             Path.GetFileName(OutputPath),
             Path.GetDirectoryName(OutputPath));
 

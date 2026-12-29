@@ -75,7 +75,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             toastService,
             themeController,
             OpenIntoWorkspaceAsync,
-            engineBridge);
+            engineBridge,
+            shortcutRegistry);
     }
 
     public ProjectHubViewModel Hub { get; }
@@ -112,6 +113,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     {
         await Layout.LoadAsync(ct);
         await Hub.LoadAsync(ct);
+        AppPreferences prefs = await Hub.LoadPreferencesAsync(ct);
+        if (!string.IsNullOrWhiteSpace(prefs.ShortcutOverridesJson))
+        {
+            _shortcutRegistry.LoadOverridesJson(prefs.ShortcutOverridesJson);
+        }
     }
 
     [RelayCommand]

@@ -1,9 +1,31 @@
+using System.Collections.ObjectModel;
+using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using WaveStudio.Core.Abstractions;
+using WaveStudio.Core.Common;
+using WaveStudio.Core.Shortcuts;
 using WaveStudio.ViewModels.Services;
 
 namespace WaveStudio.ViewModels.Dialogs;
+
+public sealed partial class ShortcutRowViewModel : ObservableObject
+{
+    public ShortcutRowViewModel(string actionId, string displayName, string gestureText, string defaultGestureText)
+    {
+        ActionId = actionId;
+        DisplayName = displayName;
+        _gestureText = gestureText;
+        DefaultGestureText = defaultGestureText;
+    }
+
+    public string ActionId { get; }
+    public string DisplayName { get; }
+    public string DefaultGestureText { get; }
+
+    [ObservableProperty]
+    private string _gestureText;
+}
 
 public sealed partial class SettingsDialogViewModel : ObservableObject
 {
@@ -29,6 +51,80 @@ public sealed partial class SettingsDialogViewModel : ObservableObject
         _previewQualityDefault = current.PreviewQualityDefault;
         _diskCacheCapGb = Math.Clamp((int)Math.Round(current.DiskCacheCapBytes / (double)(1024UL * 1024 * 1024)), 1, 64);
         _defaultProjectsRoot = current.DefaultProjectsRoot ?? string.Empty;
+
+        LoadShortcutRows(current.ShortcutOverridesJson);
+    }
+
+    public ObservableCollection<ShortcutRowViewModel> Shortcuts { get; } = [];
+
+    [ObservableProperty]
+    private string? _shortcutValidationError;
+
+    private void LoadShortcutRows(string? overridesJson)
+    {
+        Shortcuts.Clear();
+        DefaultShortcutRegistry defaults = new();
+        DefaultShortcutRegistry active = new();
+        if (!string.IsNullOrWhiteSpace(overridesJson))
+        {
+            active.LoadOverridesJson(overridesJson);
+        }
+
+        foreach (ShortcutBinding def in defaults.GetAllBindings())
+        {
+            if (def.Gesture.Key.Equals("MouseWheel", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            ShortcutBinding cur = active.GetBinding(def.ActionId) ?? def;
+            Shortcuts.Add(new ShortcutRowViewModel(
+                def.ActionId,
+                def.DisplayName ?? def.ActionId,
+                cur.Gesture.ToString(),
+                def.Gesture.ToString()));
+        }
+    }
+
+    [RelayCommand]
+    private void ResetShortcuts()
+    {
+        foreach (ShortcutRowViewModel row in Shortcuts)
+        {
+            row.GestureText = row.DefaultGestureText;
+        }
+        ShortcutValidationError = null;
+    }
+
+    private Result<string?> TryBuildShortcutOverridesJson()
+    {
+        Dictionary<string, string> overrides = new(StringComparer.Ordinal);
+        foreach (ShortcutRowViewModel row in Shortcuts)
+        {
+            string trimmed = row.GestureText.Trim();
+            if (string.IsNullOrWhiteSpace(trimmed))
+            {
+                return Result<string?>.Fail(ErrorCategory.UserRecoverable, "SHORTCUT_EMPTY", $"Shortcut for '{row.DisplayName}' cannot be empty.");
+            }
+            if (!string.Equals(trimmed, row.DefaultGestureText, StringComparison.OrdinalIgnoreCase))
+            {
+                overrides[row.ActionId] = trimmed;
+            }
+        }
+
+        if (overrides.Count == 0)
+        {
+            return Result<string?>.Ok(null);
+        }
+
+        string json = JsonSerializer.Serialize(overrides);
+        DefaultShortcutRegistry validator = new();
+        Result<int> check = validator.LoadOverridesJson(json);
+        if (check.IsFailure)
+        {
+            return Result<string?>.Fail(check.Error!);
+        }
+
+        return Result<string?>.Ok(json);
     }
 
     public IReadOnlyList<AppTheme> AvailableThemes { get; } = [AppTheme.Dark, AppTheme.Light];
@@ -93,6 +189,7 @@ public sealed partial class SettingsDialogViewModel : ObservableObject
         AutosaveIntervalSeconds = Math.Clamp(AutosaveIntervalSeconds, 10, 600),
         PreviewQualityDefault = PreviewQualityDefault,
         DiskCacheCapBytes = (ulong)Math.Clamp(DiskCacheCapGb, 1, 64) * 1024UL * 1024 * 1024,
+        ShortcutOverridesJson = TryBuildShortcutOverridesJson() is { IsSuccess: true } r ? r.Value : _initial.ShortcutOverridesJson,
         DefaultProjectsRoot = string.IsNullOrWhiteSpace(DefaultProjectsRoot) ? null : DefaultProjectsRoot.Trim()
     };
 
@@ -165,6 +262,14 @@ public sealed partial class SettingsDialogViewModel : ObservableObject
     [RelayCommand]
     private void Confirm()
     {
+        Result<string?> shortcutsResult = TryBuildShortcutOverridesJson();
+        if (shortcutsResult.IsFailure)
+        {
+            ShortcutValidationError = shortcutsResult.Error?.Message ?? "Invalid keyboard shortcut.";
+            return;
+        }
+
+        ShortcutValidationError = null;
         IsConfirmed = true;
         RequestClose?.Invoke(this, true);
     }

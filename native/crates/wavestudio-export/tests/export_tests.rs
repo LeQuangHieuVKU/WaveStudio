@@ -333,6 +333,13 @@ fn command_builder_generates_spec_flags_for_all_encoders_and_quality_modes() {
     assert!(nvenc_std.windows(2).any(|w| w == ["-preset", "p4"]));
     assert!(nvenc_std.windows(2).any(|w| w == ["-cq", "24"]));
 
+    // WebM container switches cleanly to libvpx-vp9 + libopus
+    let mut webm_cfg = sample_export_config(&dir, EncoderChoice::Libx264, ExportQuality::High);
+    webm_cfg.output_mp4_path = dir.join("out.webm");
+    let webm_args = build_video_encode_args(&webm_cfg, EncoderChoice::Libx264, &m4a);
+    assert!(webm_args.windows(2).any(|w| w == ["-c:v", "libvpx-vp9"]));
+    assert!(webm_args.windows(2).any(|w| w == ["-c:a", "libopus"]));
+
     let _ = fs::remove_dir_all(&dir);
 }
 

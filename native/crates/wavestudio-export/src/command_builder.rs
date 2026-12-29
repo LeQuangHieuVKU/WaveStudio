@@ -47,6 +47,12 @@ pub fn build_video_encode_args(
         resolved_encoder
     };
 
+    let is_webm = cfg
+        .output_mp4_path
+        .extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|s| s.eq_ignore_ascii_case("webm"));
+
     let mut args = vec![
         "-y".to_owned(),
         "-hide_banner".to_owned(),
@@ -68,9 +74,36 @@ pub fn build_video_encode_args(
         "0:v:0".to_owned(),
         "-map".to_owned(),
         "1:a:0".to_owned(),
-        "-c:v".to_owned(),
-        encoder.codec_name().to_owned(),
     ];
+
+    if is_webm {
+        let crf = match cfg.quality {
+            ExportQuality::Standard => 30,
+            ExportQuality::High => 22,
+            ExportQuality::CustomCrf(q) => q.clamp(10, 45),
+            ExportQuality::CustomBitrateKbps(_) => 28,
+        };
+        args.extend([
+            "-c:v".to_owned(),
+            "libvpx-vp9".to_owned(),
+            "-crf".to_owned(),
+            crf.to_string(),
+            "-b:v".to_owned(),
+            "0".to_owned(),
+            "-pix_fmt".to_owned(),
+            "yuv420p".to_owned(),
+            "-c:a".to_owned(),
+            "libopus".to_owned(),
+            "-b:a".to_owned(),
+            cfg.audio_bitrate.as_ffmpeg_arg().to_owned(),
+            "-progress".to_owned(),
+            "pipe:1".to_owned(),
+            cfg.output_mp4_path.to_string_lossy().into_owned(),
+        ]);
+        return args;
+    }
+
+    args.extend(["-c:v".to_owned(), encoder.codec_name().to_owned()]);
 
     append_encoder_quality_args(&mut args, encoder, cfg);
 

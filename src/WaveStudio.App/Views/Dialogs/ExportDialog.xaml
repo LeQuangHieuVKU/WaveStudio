@@ -72,16 +72,19 @@
                     </Grid>
                 </Border>
 
-                <!-- Output Path -->
-                <TextBlock Text="Output File (.mp4)" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                <!-- Output Path & Container -->
+                <TextBlock Text="Output File &amp; Format" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
                 <Grid Margin="0,0,0,12">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="8" />
+                        <ColumnDefinition Width="78" />
+                        <ColumnDefinition Width="8" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <TextBox Grid.Column="0" Text="{Binding OutputPath, UpdateSourceTrigger=PropertyChanged}" />
-                    <Button Grid.Column="2" Style="{DynamicResource Button.Secondary}" Content="Browse..." Command="{Binding BrowseOutputPathCommand}" />
+                    <ComboBox Grid.Column="2" ItemsSource="{Binding AvailableContainers}" SelectedItem="{Binding SelectedContainer}" />
+                    <Button Grid.Column="4" Style="{DynamicResource Button.Secondary}" Content="Browse..." Command="{Binding BrowseOutputPathCommand}" />
                 </Grid>
 
                 <!-- Resolution / FPS / Range -->
