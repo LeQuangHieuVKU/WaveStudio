@@ -302,17 +302,25 @@ public sealed class LiveEnginePhase2To4InteropTests : IDisposable
             Assert.False(mismatchProbe.CategoryMatch);
         }
 
-        // 2. FFmpeg path validation & encoder probe (never fabricates live FFmpeg if absent on host).
+        // 2. FFmpeg path validation & encoder probe.
         Assert.Equal(WsStatus.Ok, bridge.SetFfmpegPaths(null, null));
         Assert.Equal(
             WsStatus.FfmpegNotFound,
             bridge.SetFfmpegPaths(@"Z:\nonexistent_wavestudio_dir\ffmpeg.exe", @"Z:\nonexistent_wavestudio_dir\ffprobe.exe"));
+        Assert.Equal(WsStatus.Ok, bridge.SetFfmpegPaths(null, null));
 
+        bool hasBundledFfmpeg = File.Exists(Path.Combine(AppContext.BaseDirectory, "tools", "ffmpeg", "ffmpeg.exe"));
         WsStatus encStatus = iface.ProbeEncoders(out EncoderProbeReportDto? report);
-        if (encStatus == WsStatus.Ok)
+        if (hasBundledFfmpeg || encStatus == WsStatus.Ok)
         {
+            Assert.Equal(WsStatus.Ok, encStatus);
             Assert.NotNull(report);
             Assert.NotEmpty(report!.Encoders);
+            Assert.Contains(report.Encoders, e => e.Available);
+            if (hasBundledFfmpeg)
+            {
+                Assert.Contains("7.1.1", report.FfmpegVersion ?? string.Empty);
+            }
         }
         else
         {
@@ -331,6 +339,274 @@ public sealed class LiveEnginePhase2To4InteropTests : IDisposable
 
         // Null-safe destroy & handle guards.
         NativeMethods.ExportDestroy(nint.Zero);
+    }
+
+    [Fact]
+    public void LiveEngine_WithBundledFfmpeg711_ExportsRealMp4H264AacAndPassesFfprobeValidation()
+    {
+        string bundledFfmpeg = Path.Combine(AppContext.BaseDirectory, "tools", "ffmpeg", "ffmpeg.exe");
+        string bundledFfprobe = Path.Combine(AppContext.BaseDirectory, "tools", "ffmpeg", "ffprobe.exe");
+        if (!File.Exists(bundledFfmpeg) || !File.Exists(bundledFfprobe))
+        {
+            // Host lacks local bundled FFmpeg 7.1.1 (R-1); do not fabricate live encode results.
+            return;
+        }
+
+        Directory.CreateDirectory(Path.Combine(_tempDir, "Assets"));
+        Directory.CreateDirectory(Path.Combine(_tempDir, "Cache"));
+
+        string wavPath = Path.Combine(_tempDir, "Assets", "song.wav");
+        string pngPath = Path.Combine(_tempDir, "Assets", "bg.png");
+        string outputMp4 = Path.Combine(_tempDir, "exported-live-720p30.mp4");
+
+        WriteSyntheticPcm16StereoWav(wavPath, durationSeconds: 2, sampleRate: 48_000);
+        WriteMinimal1x1Png(pngPath);
+
+        using var bridge = new NativeEngineBridge();
+        IEngineBridge iface = bridge;
+        bridge.Initialize(WsEngineConfig.CreateDefault(WsAdapterMode.WarpSoftware));
+
+        // 1. Auto-discovered bundled tools\ffmpeg\ffmpeg.exe (7.1.1) passes ProbeEncoders.
+        WsStatus probeEncStatus = iface.ProbeEncoders(out EncoderProbeReportDto? encReport);
+        Assert.Equal(WsStatus.Ok, probeEncStatus);
+        Assert.NotNull(encReport);
+        Assert.Contains("7.1.1", encReport!.FfmpegVersion ?? string.Empty);
+        Assert.Contains(encReport.Encoders, e => e.Available);
+
+        // 2. Apply full multi-layer project (WAV + PNG + Circle Visualizer + BassPulse + BeatFlash + Text).
+        var project = new Project
+        {
+            SchemaVersion = 1,
+            ProjectId = "live-ffmpeg-711-export",
+            Name = "Live FFmpeg 7.1.1 Export",
+            Canvas = CanvasSettings.Create(CanvasPreset.Landscape16x9, 30),
+            WorkArea = new WorkArea { StartUs = 0, EndUs = 2_000_000 },
+            PrimaryAudioAssetId = "asset_song",
+            Assets =
+            [
+                new MediaAsset
+                {
+                    Id = "asset_song",
+                    Type = MediaAssetType.Audio,
+                    DisplayName = "song.wav",
+                    Path = @"Assets\song.wav",
+                    PathMode = AssetPathMode.Relative,
+                    DurationUs = 2_000_000
+                },
+                new MediaAsset
+                {
+                    Id = "asset_bg",
+                    Type = MediaAssetType.Image,
+                    DisplayName = "bg.png",
+                    Path = @"Assets\bg.png",
+                    PathMode = AssetPathMode.Relative,
+                    Width = 1,
+                    Height = 1
+                }
+            ],
+            Tracks =
+            [
+                new Track
+                {
+                    Id = "t_text",
+                    Name = "Title",
+                    Type = TrackType.Text,
+                    ZOrder = 50,
+                    Clips =
+                    [
+                        new Clip
+                        {
+                            Id = "c_text",
+                            Name = "Title",
+                            Type = TrackType.Text,
+                            StartUs = 0,
+                            DurationUs = 2_000_000,
+                            SourceInUs = 0,
+                            SourceOutUs = 2_000_000,
+                            Transform = new Transform2D { X = ModulatedFloat.From(0.5), Y = ModulatedFloat.From(0.84) },
+                            Text = new TextPayload { Content = "WAVESTUDIO 7.1.1", FontSize = 44, Color = "#FFFFFF" }
+                        }
+                    ]
+                },
+                new Track
+                {
+                    Id = "t_fx_flash",
+                    Name = "Beat Flash",
+                    Type = TrackType.Effect,
+                    ZOrder = 40,
+                    Clips =
+                    [
+                        new Clip
+                        {
+                            Id = "c_fx_flash",
+                            Name = "Beat Flash",
+                            Type = TrackType.Effect,
+                            StartUs = 0,
+                            DurationUs = 2_000_000,
+                            SourceInUs = 0,
+                            SourceOutUs = 2_000_000,
+                            Effect = EffectPayload.CreateBeatFlash(new EffectTargeting
+                            {
+                                Mode = EffectTargetMode.SpecificTrack,
+                                TargetTrackIds = ["t_viz"]
+                            })
+                        }
+                    ]
+                },
+                new Track
+                {
+                    Id = "t_fx_bass",
+                    Name = "Bass Pulse",
+                    Type = TrackType.Effect,
+                    ZOrder = 30,
+                    Clips =
+                    [
+                        new Clip
+                        {
+                            Id = "c_fx_bass",
+                            Name = "Bass Pulse",
+                            Type = TrackType.Effect,
+                            StartUs = 0,
+                            DurationUs = 2_000_000,
+                            SourceInUs = 0,
+                            SourceOutUs = 2_000_000,
+                            Effect = EffectPayload.CreateBassPulse()
+                        }
+                    ]
+                },
+                new Track
+                {
+                    Id = "t_viz",
+                    Name = "Circle Visualizer",
+                    Type = TrackType.Visualizer,
+                    ZOrder = 20,
+                    Clips =
+                    [
+                        new Clip
+                        {
+                            Id = "c_viz",
+                            Name = "Circle",
+                            Type = TrackType.Visualizer,
+                            StartUs = 0,
+                            DurationUs = 2_000_000,
+                            SourceInUs = 0,
+                            SourceOutUs = 2_000_000,
+                            Transform = new Transform2D(),
+                            Visualizer = new VisualizerPayload { Style = VisualizerStyle.Circle, Size = 0.44, BarCount = 64 }
+                        }
+                    ]
+                },
+                new Track
+                {
+                    Id = "t_bg",
+                    Name = "Background",
+                    Type = TrackType.Image,
+                    ZOrder = 10,
+                    Clips =
+                    [
+                        new Clip
+                        {
+                            Id = "c_bg",
+                            Name = "bg.png",
+                            Type = TrackType.Image,
+                            AssetId = "asset_bg",
+                            StartUs = 0,
+                            DurationUs = 2_000_000,
+                            SourceInUs = 0,
+                            SourceOutUs = 2_000_000,
+                            FitMode = FitMode.Cover,
+                            Transform = new Transform2D()
+                        }
+                    ]
+                },
+                new Track
+                {
+                    Id = "t_audio",
+                    Name = "Audio",
+                    Type = TrackType.Audio,
+                    ZOrder = 0,
+                    Clips =
+                    [
+                        new Clip
+                        {
+                            Id = "c_audio",
+                            Name = "song.wav",
+                            Type = TrackType.Audio,
+                            AssetId = "asset_song",
+                            StartUs = 0,
+                            DurationUs = 2_000_000,
+                            SourceInUs = 0,
+                            SourceOutUs = 2_000_000,
+                            TimingBehavior = TimingBehavior.FullTrack,
+                            EndBehavior = EndBehavior.StopHide,
+                            Volume = 1.0
+                        }
+                    ]
+                }
+            ]
+        };
+
+        Assert.Equal(WsStatus.Ok, bridge.ApplyProjectSnapshot(1, ProjectSerializer.Serialize(project), _tempDir));
+
+        string exportPayload = JsonSerializer.Serialize(new
+        {
+            width = 1280,
+            height = 720,
+            fps = 30,
+            qualityMode = "Standard",
+            audioBitrateKbps = 192,
+            rangeMode = "EntireProject",
+            encoder = "Auto",
+            outputPath = outputMp4
+        });
+
+        WsStatus startStatus = bridge.StartExport(exportPayload, out ExportJobSafeHandle job);
+        Assert.Equal(WsStatus.Ok, startStatus);
+        Assert.False(job.IsInvalid);
+
+        WsExportProgress finalProgress = default;
+        using (job)
+        {
+            DateTime deadline = DateTime.UtcNow.AddSeconds(60);
+            while (DateTime.UtcNow < deadline)
+            {
+                Assert.Equal(WsStatus.Ok, bridge.PollExportProgress(job, out finalProgress));
+                if (finalProgress.State is (uint)WsExportState.Done
+                    or (uint)WsExportState.Failed
+                    or (uint)WsExportState.Cancelled)
+                {
+                    break;
+                }
+
+                Thread.Sleep(50);
+            }
+
+            if (finalProgress.State == (uint)WsExportState.Failed)
+            {
+                bridge.GetExportError(job, out string errJson);
+                Assert.Fail($"Live FFmpeg export failed (errorCode={finalProgress.ErrorCode}): {errJson}");
+            }
+        }
+
+        Assert.Equal((uint)WsExportState.Done, finalProgress.State);
+        Assert.Equal(0, finalProgress.ErrorCode);
+        Assert.True(finalProgress.TotalFrames > 0);
+        Assert.Equal(finalProgress.TotalFrames, finalProgress.FramesRendered);
+
+        // 3. Verify output MP4 exists (> 10 KB), temp .m4a cleaned up, and ffprobe via ProbeMedia validates Video!
+        Assert.True(File.Exists(outputMp4));
+        Assert.True(new FileInfo(outputMp4).Length > 10 * 1024, "Exported MP4 should exceed 10 KB.");
+        Assert.Empty(Directory.GetFiles(Path.Combine(_tempDir, "Cache"), "export_*.m4a"));
+
+        WsStatus mp4ProbeStatus = iface.ProbeMedia(outputMp4, "Video", out MediaProbeDto? mp4Probe);
+        Assert.Equal(WsStatus.Ok, mp4ProbeStatus);
+        Assert.NotNull(mp4Probe);
+        Assert.True(mp4Probe!.CategoryMatch);
+        Assert.Equal("Video", mp4Probe.MediaType);
+        Assert.Equal(1280, mp4Probe.Width);
+        Assert.Equal(720, mp4Probe.Height);
+        Assert.NotNull(mp4Probe.DurationUs);
+        Assert.InRange(mp4Probe.DurationUs!.Value, 1_500_000L, 2_500_000L);
     }
 
     private static byte[] RenderAndHash(

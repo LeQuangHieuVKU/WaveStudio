@@ -18,3 +18,10 @@ obj/
 *.m4a
 *.mp4
 *.log
+
+# Local FFmpeg binaries (installed via tools/install-ffmpeg.ps1; exceeds GitHub 100 MB limit)
+tools/ffmpeg/*.exe
+tools/ffmpeg/*.dll
+tools/ffmpeg/*.zip
+tools/ffmpeg/*.7z
+tools/ffmpeg/LICENSE.txt
