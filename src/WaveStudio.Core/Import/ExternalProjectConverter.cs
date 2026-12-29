@@ -136,6 +136,24 @@ public static class ExternalProjectConverter
         bool Mirrored,
         double Smooth);
 
+    private readonly record struct AveeParentTransform(double CenterX, double CenterY, double BoxW, double BoxH)
+    {
+        public static AveeParentTransform Identity => new(0.5, 0.5, 1.0, 1.0);
+
+        public AveeParentTransform Compose(double localX, double localY, double localSx, double localSy)
+        {
+            // Avee uses 0.0 on one axis to mean "aspect-locked square box" on a 16:9 canvas (9/16 = 0.5625)
+            double childW = localSx <= 0.001 && localSy > 0.001 ? localSy * 0.5625 : (localSx <= 0.001 ? 1.0 : Math.Abs(localSx));
+            double childH = localSy <= 0.001 && localSx > 0.001 ? localSx : (localSy <= 0.001 ? 1.0 : Math.Abs(localSy));
+
+            double wx = CenterX + (localX - 0.5) * BoxW;
+            double wy = CenterY + (localY - 0.5) * BoxH;
+            return new AveeParentTransform(wx, wy, BoxW * childW, BoxH * childH);
+        }
+
+        public double EffectiveUniformScale => Math.Clamp(Math.Min(BoxW, BoxH), 0.05, 3.0);
+    }
+
     public static ExternalConversionResult ConvertVizJson(string jsonContent, string projectName) =>
         ConvertVizJson(jsonContent, projectName, null);
 
@@ -195,6 +213,7 @@ public static class ExternalProjectConverter
                 warnings,
                 ref addedGlow,
                 ref addedBassPulse,
+                parentTransform: AveeParentTransform.Identity,
                 parentFilter: null);
 
             // 3. Also recover any unreferenced compositions that hold Bars / Particles / Text / local Images
@@ -217,6 +236,7 @@ public static class ExternalProjectConverter
                     warnings,
                     ref addedGlow,
                     ref addedBassPulse,
+                    parentTransform: AveeParentTransform.Identity,
                     parentFilter: null);
             }
         }
@@ -239,28 +259,15 @@ public static class ExternalProjectConverter
                 ref addedBassPulse);
         }
 
-        // Attach any remaining extracted zip images that weren't referenced by an explicit Image element
+        // Keep any unreferenced/hidden ZIP images in the project's Assets bin (do NOT dump them full-screen in the center!)
         if (extractedAssets is not null)
         {
             foreach (ExtractedVizAsset ea in extractedAssets.Values)
             {
-                if (createdAssetsByEntry.ContainsKey(ea.ZipEntryName)) continue;
-                MediaAsset asset = GetOrCreateVizAsset(project, createdAssetsByEntry, ea);
-                TrackType trackType = ea.MediaType == MediaAssetType.Gif ? TrackType.Gif : TrackType.Image;
-                AddTrackWithClip(project, ref z, trackType, $"VIZ {asset.DisplayName}", new Clip
+                if (!createdAssetsByEntry.ContainsKey(ea.ZipEntryName))
                 {
-                    Id = $"clp_{Guid.NewGuid():N}",
-                    Name = asset.DisplayName,
-                    Type = trackType,
-                    AssetId = asset.Id,
-                    DurationUs = durationUs,
-                    SourceOutUs = durationUs,
-                    TimingBehavior = TimingBehavior.FullTrack,
-                    EndBehavior = trackType == TrackType.Gif ? EndBehavior.Loop : EndBehavior.HoldLastFrame,
-                    FitMode = FitMode.Contain,
-                    Transform = new Transform2D()
-                });
-                converted.Add($"Embedded {trackType} -> '{asset.DisplayName}'");
+                    GetOrCreateVizAsset(project, createdAssetsByEntry, ea);
+                }
             }
         }
 
@@ -315,6 +322,7 @@ public static class ExternalProjectConverter
         List<string> warnings,
         ref bool addedGlow,
         ref bool addedBassPulse,
+        AveeParentTransform parentTransform,
         ImageFilterSettings? parentFilter)
     {
         // Expand each Avee pre-composition AT MOST ONCE in painter's order (avoids duplicating Bars/Images referenced by multiple Blur/MotionBlur passes)
@@ -341,8 +349,17 @@ public static class ExternalProjectConverter
                 }
 
                 bool visible = ReadAveeInt(el, "visible", 1) != 0;
+                if (!visible)
+                {
+                    continue;
+                }
+
                 string tag = CleanLabel(ReadAveeString(el, "tag"));
                 string elemName = !string.IsNullOrWhiteSpace(tag) ? tag : CleanLabel(ReadAveeString(el, "_name"));
+
+                (double lx, double ly) = ReadAveeVec2(el, "position", 0.5, 0.5);
+                (double lsx, double lsy) = ReadAveeVec2(el, "scale", 1.0, 1.0);
+                AveeParentTransform composed = parentTransform.Compose(lx, ly, lsx, lsy);
 
                 // Check if this element references a child pre-composition (`composition:N` or `sourceCompositionIndex`)
                 string? customImage = ReadAveeString(el, "customImage");
@@ -379,12 +396,8 @@ public static class ExternalProjectConverter
                         warnings,
                         ref addedGlow,
                         ref addedBassPulse,
-                        nextFilter);
-                }
-
-                if (!visible)
-                {
-                    continue;
+                        parentTransform: composed,
+                        parentFilter: nextFilter);
                 }
 
                 EmitAveeElement(
@@ -403,6 +416,7 @@ public static class ExternalProjectConverter
                     warnings,
                     ref addedGlow,
                     ref addedBassPulse,
+                    parentTransform,
                     parentFilter);
             }
         }
@@ -443,7 +457,7 @@ public static class ExternalProjectConverter
             string tag = CleanLabel(ReadAveeString(node, "tag"));
             string name = !string.IsNullOrWhiteSpace(tag) ? tag : CleanLabel(ReadAveeString(node, "_name"));
             string? customImage = ReadAveeString(node, "customImage");
-            EmitAveeElement(node, ot, name, customImage, audioProviders, extractedAssets, createdAssetsByEntry, project, ref z, durationUs, projectName, converted, warnings, ref addedGlow, ref addedBassPulse, null);
+            EmitAveeElement(node, ot, name, customImage, audioProviders, extractedAssets, createdAssetsByEntry, project, ref z, durationUs, projectName, converted, warnings, ref addedGlow, ref addedBassPulse, AveeParentTransform.Identity, null);
         }
 
         foreach (JsonProperty prop in node.EnumerateObject())
@@ -474,11 +488,15 @@ public static class ExternalProjectConverter
         List<string> warnings,
         ref bool addedGlow,
         ref bool addedBassPulse,
+        AveeParentTransform parentTransform,
         ImageFilterSettings? inheritedFilter)
     {
-        (double px, double py) = ReadAveeVec2(el, "position", 0.5, 0.5);
-        (double sx, double sy) = ReadAveeVec2(el, "scale", 1.0, 1.0);
-        double normScale = ComputeUniformScale(sx, sy);
+        (double localPx, double localPy) = ReadAveeVec2(el, "position", 0.5, 0.5);
+        (double localSx, double localSy) = ReadAveeVec2(el, "scale", 1.0, 1.0);
+        AveeParentTransform world = parentTransform.Compose(localPx, localPy, localSx, localSy);
+        double px = Math.Clamp(world.CenterX, 0.02, 0.98);
+        double py = Math.Clamp(world.CenterY, 0.02, 0.98);
+        double normScale = world.EffectiveUniformScale;
         bool hasBeatScale = HasAveeBeatMeasure(el, "measureScale");
         bool hasBeatShake = HasAveeBeatMeasure(el, "MeasurePos");
 
@@ -503,7 +521,7 @@ public static class ExternalProjectConverter
                 string trackLabel = !string.IsNullOrWhiteSpace(elemName) ? elemName : asset.DisplayName;
 
                 bool cropToFit = ReadAveeInt(el, "keepAspectRatioAndCropToFit", 0) != 0;
-                bool isFullScreenBg = Math.Abs(px - 0.5) < 0.05 && Math.Abs(py - 0.5) < 0.05 && normScale >= 0.95;
+                bool isFullScreenBg = Math.Abs(px - 0.5) < 0.04 && Math.Abs(py - 0.5) < 0.04 && world.BoxW >= 0.95 && world.BoxH >= 0.95;
                 FitMode fit = (cropToFit || isFullScreenBg) ? FitMode.Cover : FitMode.Contain;
 
                 string blendMode = ReadAveeString(el, "blendMode") ?? string.Empty;
@@ -597,8 +615,8 @@ public static class ExternalProjectConverter
             // Clamp bottom/top-anchored Avee Bars (e.g. pos.Y=1.0) inside visible canvas center coordinates
             double clampedY = Math.Clamp(py, 0.14, 0.86);
             double vizSize = style == VisualizerStyle.Circle
-                ? Math.Clamp(normScale * 0.75, 0.36, 0.72)
-                : Math.Clamp(normScale * 0.85, 0.55, 0.95);
+                ? Math.Clamp(normScale * 0.72, 0.26, 0.72)
+                : Math.Clamp(normScale * 0.85, 0.28, 0.95);
 
             string label = !string.IsNullOrWhiteSpace(elemName) && !elemName.Equals("Bars/Segments", StringComparison.OrdinalIgnoreCase)
                 ? elemName
@@ -1627,10 +1645,13 @@ public static class ExternalProjectConverter
             if (t.Type is TrackType.Image or TrackType.Gif)
             {
                 Clip? c = t.Clips.FirstOrDefault();
-                if (c?.ImageFilter?.BlackKeyAlpha == true) return 1; // Screen/Add overlays above backgrounds, below Bars
-                if (c is not null && c.FitMode == FitMode.Contain && (c.Transform?.Scale.Value ?? 1.0) < 0.7) return 3; // Small logo/title PNG stickers on top
+                double s = c?.Transform?.Scale.Value ?? 1.0;
+                if (c?.FitMode == FitMode.Cover && s >= 0.90) return 0; // Full-screen backgrounds at very bottom
+                if (c?.ImageFilter?.BlackKeyAlpha == true) return 1;     // Screen/Add overlays above backgrounds, below Visualizers
+                if (s <= 0.36) return 3;                                 // Tiny corner logos/stickers above Visualizers
+                return 1;                                                // Medium album-art/frame layers below Visualizers
             }
-            return 0; // Full-screen backgrounds & album art at the bottom
+            return 0;
         }
 
         List<Track> ordered = project.Tracks
@@ -1753,15 +1774,6 @@ public static class ExternalProjectConverter
             return (x, y);
         }
         return (defX, defY);
-    }
-
-    private static double ComputeUniformScale(double sx, double sy)
-    {
-        // Avee uses 0.0 on one axis to mean "preserve aspect ratio from the other axis"
-        if (sx <= 0.001 && sy > 0.001) return Math.Clamp(sy, 0.05, 4.0);
-        if (sy <= 0.001 && sx > 0.001) return Math.Clamp(sx, 0.05, 4.0);
-        if (sx <= 0.001 && sy <= 0.001) return 1.0;
-        return Math.Clamp(Math.Max(sx, sy), 0.05, 4.0);
     }
 
     private static bool HasAveeBeatMeasure(JsonElement obj, string propName)

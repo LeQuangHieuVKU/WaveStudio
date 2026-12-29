@@ -55,13 +55,13 @@ public sealed class Wave6And7Tests
                             {
                               "elements": [
                                 { "objType": "AudioProvider", "sampleProvider": { "v": "Spectrum2" }, "sampleOutCount": { "v": 84 }, "lowerHz": { "v": 25 }, "higherHz": { "v": 600 }, "mirrorSamples": { "v": 1 } },
-                                { "objType": "Image", "visible": { "v": 1 }, "customImage": { "v": "composition:1" } }
+                                { "objType": "Image", "visible": { "v": 1 }, "position": { "v": "0.280000 0.500000" }, "scale": { "v": "1.000000 0.600000" }, "customImage": { "v": "composition:1" } }
                               ]
                             },
                             {
                               "elements": [
                                 { "objType": "Image", "tag": { "v": "nền" }, "visible": { "v": 1 }, "position": { "v": "0.500000 0.500000" }, "scale": { "v": "1.000000 1.000000" }, "customImage": { "v": "local:1000067833" } },
-                                { "objType": "Image", "tag": { "v": "eff_gif" }, "visible": { "v": 1 }, "blendMode": { "v": "Screen" }, "position": { "v": "0.500000 0.450000" }, "scale": { "v": "0.000000 0.850000" }, "customImage": { "v": "local:415" } },
+                                { "objType": "Image", "tag": { "v": "eff_gif" }, "visible": { "v": 1 }, "blendMode": { "v": "Screen" }, "position": { "v": "0.500000 0.450000" }, "scale": { "v": "1.000000 0.500000" }, "customImage": { "v": "local:415" } },
                                 { "objType": "Bars", "visible": { "v": 1 }, "position": { "v": "0.500000 1.000000" }, "scale": { "v": "0.900000 0.900000" }, "audioProviderIndex": { "v": 1 }, "ShapePath": { "v": "HorizontalLine" }, "Segment1": { "v": "RoundBars", "colorFrom": { "v": -16711681 }, "colorTo": { "v": -65281 }, "barWidth": { "v": 0.7 } } },
                                 { "objType": "Bars", "visible": { "v": 1 }, "position": { "v": "0.500000 1.000000" }, "scale": { "v": "0.900000 0.900000" }, "audioProviderIndex": { "v": 1 }, "ShapePath": { "v": "HorizontalLine" }, "Segment1": { "v": "RoundBars", "colorFrom": { "v": -16777216 }, "colorTo": { "v": -16777216 }, "barWidth": { "v": 0.7 } } }
                               ]
@@ -83,14 +83,18 @@ public sealed class Wave6And7Tests
             Assert.Equal(3, zipRes.ConvertedProject.Tracks.Count); // Black-mask duplicate Bars skipped!
             Track gifTrack = zipRes.ConvertedProject.Tracks.Single(t => t.Type == TrackType.Gif);
             Assert.True(gifTrack.Clips[0].ImageFilter!.BlackKeyAlpha);
+            Assert.Equal(0.30, gifTrack.Clips[0].Transform!.Scale.Value, 2); // Inherited parent 0.6 * local 0.5 = 0.30!
             Track vizTrack = zipRes.ConvertedProject.Tracks.Single(t => t.Type == TrackType.Visualizer);
             Track bgTrack = zipRes.ConvertedProject.Tracks.Single(t => t.Type == TrackType.Image);
             Assert.True(vizTrack.ZOrder > bgTrack.ZOrder);
+            Assert.Equal(0.28, bgTrack.Clips[0].Transform!.X.Value, 2); // Inherited parent X=0.28!
+            Assert.Equal(0.60, bgTrack.Clips[0].Transform!.Scale.Value, 2); // Inherited parent Scale=0.60!
             Clip barsClip = vizTrack.Clips[0];
             Assert.Equal(84, barsClip.Visualizer!.BarCount);
             Assert.True(barsClip.Visualizer.Mirrored);
             Assert.Equal("#00FFFF", barsClip.Visualizer.PrimaryColor);
-            Assert.Equal(0.86, barsClip.Transform!.Y.Value, 2); // Clamped inside visible canvas from 1.0!
+            Assert.Equal(0.28, barsClip.Transform!.X.Value, 2);
+            Assert.Equal(0.80, barsClip.Transform!.Y.Value, 2); // 0.5 + (1.0 - 0.5) * 0.6 = 0.80!
 
             // 3. Binary After Effects .aep (RIFX with real cdta 1080x1920@60 + tdmn ADBE AudSpect + btdk text)
             string aepPath = Path.Combine(dir, "ae_shorts.aep");
