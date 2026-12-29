@@ -41,6 +41,29 @@ public sealed class FilePickerService : IFilePickerService
         return dialog.ShowDialog() == true ? dialog.FileName : null;
     }
 
+    public string? PickSaveFile(string title, string filter, string? defaultFileName = null, string? initialDirectory = null)
+    {
+        SaveFileDialog dialog = new()
+        {
+            Title = title,
+            Filter = filter,
+            AddExtension = true,
+            OverwritePrompt = true
+        };
+
+        if (!string.IsNullOrWhiteSpace(defaultFileName))
+        {
+            dialog.FileName = defaultFileName;
+        }
+
+        if (!string.IsNullOrWhiteSpace(initialDirectory) && Directory.Exists(initialDirectory))
+        {
+            dialog.InitialDirectory = initialDirectory;
+        }
+
+        return dialog.ShowDialog() == true ? dialog.FileName : null;
+    }
+
     public void RevealInExplorer(string path)
     {
         if (string.IsNullOrWhiteSpace(path))

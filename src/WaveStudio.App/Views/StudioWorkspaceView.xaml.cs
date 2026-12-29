@@ -184,6 +184,19 @@ public partial class StudioWorkspaceView : UserControl
         _boundWorkspace?.Inspector.CommitProjectName();
     }
 
+    private void OnPreviewOverlayTransformCommitted(object? sender, WaveStudio.App.Controls.PreviewTransformEventArgs e)
+    {
+        _boundWorkspace?.CommitPreviewOverlayTransform(e.NormalizedX, e.NormalizedY, e.NormalizedScale);
+    }
+
+    private void OnHardwareInfoToggleClick(object sender, RoutedEventArgs e)
+    {
+        if (HardwareInfoToggle.IsChecked == true)
+        {
+            _boundWorkspace?.RefreshHardwareInfo();
+        }
+    }
+
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         _playbackPollTimer.Stop();

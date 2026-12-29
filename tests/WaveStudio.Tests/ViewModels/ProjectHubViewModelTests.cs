@@ -692,6 +692,9 @@ internal sealed class FakeDialogService : IDialogService
     public Task<bool> ShowReplaceAudioDialogAsync(ReplaceAudioDialogViewModel viewModel) =>
         Task.FromResult(ReplaceAudioHandler?.Invoke(viewModel) ?? true);
 
+    public Task<bool> ShowExportDialogAsync(ExportDialogViewModel viewModel) =>
+        Task.FromResult(false);
+
     public Task<string?> ShowRenameProjectDialogAsync(string currentName) =>
         Task.FromResult<string?>($"{currentName} Renamed");
 
@@ -702,6 +705,7 @@ internal sealed class FakeFilePickerService : IFilePickerService
 {
     public string? PickFolder(string title, string? initialDirectory = null) => null;
     public string? PickFile(string title, string filter, string? initialDirectory = null) => null;
+    public string? PickSaveFile(string title, string filter, string? defaultFileName = null, string? initialDirectory = null) => null;
     public void RevealInExplorer(string path) { }
 }
 

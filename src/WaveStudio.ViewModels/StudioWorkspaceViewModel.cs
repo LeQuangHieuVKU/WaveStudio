@@ -270,6 +270,22 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
     [ObservableProperty]
     private bool _isBeatActive;
 
+    // --- Phase 3 Preview Overlay Selection & Hardware Info ---
+    [ObservableProperty] private bool _hasOverlaySelection;
+    [ObservableProperty] private string _overlaySelectionLabel = string.Empty;
+    [ObservableProperty] private double _overlayX = 0.5;
+    [ObservableProperty] private double _overlayY = 0.5;
+    [ObservableProperty] private double _overlayScale = 1.0;
+    [ObservableProperty] private bool _isOverlayLocked;
+
+    [ObservableProperty] private string _activeAdapterName = "Auto-Detect Adapter";
+    [ObservableProperty] private string _activeAdapterDetails = "DX12 / WARP";
+    [ObservableProperty] private string _selectedAdapterPreference = "Auto";
+    [ObservableProperty] private string _ffmpegVersionLabel = "Not Configured";
+    [ObservableProperty] private bool _isFfmpegAvailable;
+    [ObservableProperty] private string _ffmpegPathLabel = "Configure FFmpeg path in Settings or WAVESTUDIO_FFMPEG_DIR.";
+    [ObservableProperty] private IReadOnlyList<EncoderProbeItemDto> _probedEncoders = [];
+
     [ObservableProperty]
     private TrackRowViewModel? _selectedTrack;
 
@@ -488,6 +504,7 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
         MidLevel = Math.Clamp(state.MidLevel, 0f, 1f);
         TrebleLevel = Math.Clamp(state.TrebleLevel, 0f, 1f);
         IsBeatActive = state.BeatActive != 0;
+        Inspector.UpdateLiveMeters(state.ActiveBassPulseScale, IsBeatActive);
 
         if (updatePlayheadFromEngine && IsPlaying)
         {
@@ -614,10 +631,65 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
     [RelayCommand]
     public async Task OpenExportStatusAsync()
     {
-        await _dialogService.ShowMessageAsync(
-            "MP4 Export (Phase 4)",
-            $"Canvas configuration ({CanvasBadgeText}) is saved and ready.\n\n" +
-            "Full offline MP4 (H.264 + AAC) export with hardware encoder probing (NVENC / QSV / AMF / CPU libx264) ships in Phase 4.");
+        using ExportDialogViewModel exportVm = new(
+            Project,
+            ProjectDirectory,
+            _engineBridge,
+            _filePicker,
+            relinkMissingAction: () => Assets.RelinkFirstMissingCommand.ExecuteAsync(null),
+            isFfmpegValid: IsFfmpegAvailable,
+            probedEncoders: ProbedEncoders);
+
+        await _dialogService.ShowExportDialogAsync(exportVm);
+    }
+
+    public void CommitPreviewOverlayTransform(double normalizedX, double normalizedY, double normalizedScale)
+    {
+        Inspector.CommitPreviewOverlayTransform(normalizedX, normalizedY, normalizedScale);
+        SyncPreviewOverlayFromSelection();
+    }
+
+    partial void OnSelectedAdapterPreferenceChanged(string value)
+    {
+        if (_engineBridge is null || !_engineBridge.IsInitialized) return;
+        WsAdapterMode mode = value switch
+        {
+            "DiscreteGpu" => WsAdapterMode.DiscreteGpu,
+            "IntegratedGpu" => WsAdapterMode.IntegratedGpu,
+            "SoftwareWarp" => WsAdapterMode.WarpSoftware,
+            _ => WsAdapterMode.Auto
+        };
+
+        TryEngineCall(() => _engineBridge.SetAdapterPreference(mode));
+        RefreshHardwareInfo();
+        PreviewInvalidated?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void RefreshHardwareInfo()
+    {
+        if (_engineBridge is null || !_engineBridge.IsInitialized)
+        {
+            return;
+        }
+
+        TryEngineCall(() =>
+        {
+            if (_engineBridge.ListAdapters(out IReadOnlyList<GpuAdapterDto> adapters) == WsStatus.Ok && adapters.Count > 0)
+            {
+                GpuAdapterDto primary = adapters[0];
+                ActiveAdapterName = primary.AdapterName;
+                ActiveAdapterDetails = $"{primary.DeviceType} - {primary.Backend}";
+                IsGpuBackend = !primary.IsSoftwareFallback;
+                RenderBackendLabel = IsGpuBackend ? $"DX12: {primary.AdapterName}" : "CPU Fallback: WARP";
+            }
+
+            if (_engineBridge.ProbeEncoders(out EncoderProbeReportDto? report) == WsStatus.Ok && report is not null)
+            {
+                ProbedEncoders = report.Encoders;
+                IsFfmpegAvailable = !string.IsNullOrWhiteSpace(report.FfmpegVersion);
+                FfmpegVersionLabel = IsFfmpegAvailable ? $"FFmpeg {report.FfmpegVersion}" : "Not Found";
+            }
+        });
     }
 
     public (uint Width, uint Height) GetPreviewRenderDimensions()
@@ -650,13 +722,36 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
     private void OnTimelineSelectionChanged(Track? track, Clip? clip)
     {
         Layers.UpdateEffectTargetHighlights(track, clip?.Effect);
-        if (track is not null)
+        if (track is not null && clip is not null)
+        {
+            Inspector.SelectClip(track, clip);
+        }
+        else if (track is not null)
         {
             Inspector.SelectTrack(track);
         }
         else
         {
             Inspector.ShowProjectSettings();
+        }
+
+        SyncPreviewOverlayFromSelection();
+    }
+
+    private void SyncPreviewOverlayFromSelection()
+    {
+        Clip? clip = Inspector.SelectedClip;
+        Track? track = Inspector.SelectedTrack;
+        bool hasSpatialOverlay = clip is not null &&
+                                 clip.Type is TrackType.Image or TrackType.Gif or TrackType.Video or TrackType.Visualizer or TrackType.Text;
+        HasOverlaySelection = hasSpatialOverlay;
+        if (hasSpatialOverlay && clip is not null)
+        {
+            OverlaySelectionLabel = clip.Name;
+            OverlayX = clip.Transform?.X.Value ?? 0.5;
+            OverlayY = clip.Transform?.Y.Value ?? 0.5;
+            OverlayScale = clip.Transform?.Scale.Value ?? 1.0;
+            IsOverlayLocked = track?.IsLocked ?? false;
         }
     }
 

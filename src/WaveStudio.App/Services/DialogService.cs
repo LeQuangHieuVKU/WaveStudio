@@ -119,6 +119,19 @@ public sealed class DialogService : IDialogService
         return Task.FromResult(result);
     }
 
+    public Task<bool> ShowExportDialogAsync(ExportDialogViewModel viewModel)
+    {
+        ExportDialog dialog = new() { DataContext = viewModel };
+        viewModel.RequestClose += (_, confirmed) =>
+        {
+            dialog.DialogResult = confirmed;
+            dialog.Close();
+        };
+
+        bool result = ShowOwnedModal(dialog) == true;
+        return Task.FromResult(result);
+    }
+
     public Task<string?> ShowRenameProjectDialogAsync(string currentName)
     {
         TextBox input = new()

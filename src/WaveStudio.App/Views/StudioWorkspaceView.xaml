@@ -114,9 +114,13 @@
                               ToolTip="Preview Resolution Scale"
                               Margin="0,0,8,0" />
 
-                    <Border Style="{DynamicResource Border.Badge}"
-                            Margin="0,0,8,0"
-                            ToolTip="{Binding RenderBackendLabel}">
+                    <ToggleButton x:Name="HardwareInfoToggle"
+                                  Style="{DynamicResource Button.Toggle}"
+                                  Height="26"
+                                  Padding="8,0"
+                                  Margin="0,0,8,0"
+                                  Click="OnHardwareInfoToggleClick"
+                                  ToolTip="{Binding RenderBackendLabel}">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Ellipse Width="7"
                                      Height="7"
@@ -126,12 +130,28 @@
                                        Style="{DynamicResource Type.Caption}"
                                        Foreground="{DynamicResource Text.Primary}"
                                        Visibility="{Binding Layout.IsCompactTopBar, Converter={StaticResource InvBoolToVis}}" />
-                            <TextBlock Text="Engine"
+                            <TextBlock Text="GPU"
                                        Style="{DynamicResource Type.Caption}"
                                        Foreground="{DynamicResource Text.Primary}"
                                        Visibility="{Binding Layout.IsCompactTopBar, Converter={StaticResource BoolToVis}}" />
                         </StackPanel>
-                    </Border>
+                    </ToggleButton>
+
+                    <Popup IsOpen="{Binding IsChecked, ElementName=HardwareInfoToggle, Mode=TwoWay}"
+                           PlacementTarget="{Binding ElementName=HardwareInfoToggle}"
+                           Placement="Bottom"
+                           VerticalOffset="4"
+                           StaysOpen="False"
+                           AllowsTransparency="True">
+                        <controls:HardwareInfoPopupContent ActiveBackendLabel="{Binding RenderBackendLabel}"
+                                                           IsGpuBackend="{Binding IsGpuBackend}"
+                                                           AdapterName="{Binding ActiveAdapterName}"
+                                                           AdapterDetails="{Binding ActiveAdapterDetails}"
+                                                           SelectedAdapterPreference="{Binding SelectedAdapterPreference, Mode=TwoWay}"
+                                                           FfmpegVersionLabel="{Binding FfmpegVersionLabel}"
+                                                           IsFfmpegAvailable="{Binding IsFfmpegAvailable}"
+                                                           FfmpegPathLabel="{Binding FfmpegPathLabel}" />
+                    </Popup>
 
                     <!-- Panel Toggles -->
                     <ToggleButton Style="{DynamicResource Button.Toggle}"
@@ -259,10 +279,17 @@
 
                             <!-- Zero-Airspace Interactive WPF Overlay Canvas -->
                             <controls:PreviewOverlayCanvas x:Name="PreviewOverlay"
+                                                           HasSelection="{Binding HasOverlaySelection}"
+                                                           SelectionLabel="{Binding OverlaySelectionLabel}"
+                                                           NormalizedX="{Binding OverlayX, Mode=TwoWay}"
+                                                           NormalizedY="{Binding OverlayY, Mode=TwoWay}"
+                                                           NormalizedScale="{Binding OverlayScale, Mode=TwoWay}"
+                                                           IsSelectionLocked="{Binding IsOverlayLocked}"
                                                            HasMissingMedia="{Binding Assets.HasMissingMedia}"
                                                            MissingMediaMessage="{Binding Assets.MissingMediaBannerText}"
                                                            RelinkCommand="{Binding Assets.RelinkFirstMissingCommand}"
-                                                           EffectTargetBadgeText="{Binding Timeline.SelectedEffectTargetSummary}" />
+                                                           EffectTargetBadgeText="{Binding Timeline.SelectedEffectTargetSummary}"
+                                                           TransformCommitted="OnPreviewOverlayTransformCommitted" />
                         </Grid>
                     </Border>
                 </Grid>
@@ -371,106 +398,7 @@
                                                      CollapseCommand="{Binding Layout.ToggleRightPanelCommand}"
                                                      CollapseIconData="{DynamicResource Icon.ChevronRight}" />
 
-                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="14">
-                            <StackPanel>
-                                <!-- Project Settings Context -->
-                                <StackPanel Visibility="{Binding Inspector.IsProjectSettings, Converter={StaticResource BoolToVis}}">
-                                    <TextBlock Text="PROJECT" Style="{DynamicResource Type.Section}" Margin="0,0,0,8" />
-
-                                    <TextBlock Text="Project Name" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
-                                    <TextBox Text="{Binding Inspector.ProjectName, UpdateSourceTrigger=PropertyChanged}"
-                                             LostKeyboardFocus="OnInspectorProjectNameLostFocus"
-                                             Margin="0,0,0,12" />
-
-                                    <TextBlock Text="CANVAS" Style="{DynamicResource Type.Section}" Margin="0,4,0,8" />
-                                    <TextBlock Text="Aspect Ratio Preset" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
-                                    <ComboBox ItemsSource="{Binding Inspector.AvailableCanvasPresets}"
-                                              SelectedItem="{Binding Inspector.SelectedCanvasPreset}"
-                                              Margin="0,0,0,10">
-                                        <ComboBox.ItemTemplate>
-                                            <DataTemplate>
-                                                <TextBlock Text="{Binding Converter={StaticResource CanvasPresetLabel}}" />
-                                            </DataTemplate>
-                                        </ComboBox.ItemTemplate>
-                                    </ComboBox>
-
-                                    <Grid Margin="0,0,0,10">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="12" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel Grid.Column="0">
-                                            <TextBlock Text="Frame Rate" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
-                                            <ComboBox ItemsSource="{Binding Inspector.AvailableFps}"
-                                                      SelectedItem="{Binding Inspector.SelectedFps}"
-                                                      ItemStringFormat="{}{0} FPS" />
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="2">
-                                            <TextBlock Text="Resolution" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
-                                            <Border Background="{DynamicResource Surface.Input}"
-                                                    BorderBrush="{DynamicResource Border.Subtle}"
-                                                    BorderThickness="1"
-                                                    CornerRadius="{DynamicResource Radius.SM}"
-                                                    Height="28"
-                                                    Padding="8,0">
-                                                <TextBlock Text="{Binding Inspector.ResolutionDisplay}"
-                                                           Style="{DynamicResource Type.MonoSmall}"
-                                                           Foreground="{DynamicResource Text.Primary}"
-                                                           VerticalAlignment="Center" />
-                                            </Border>
-                                        </StackPanel>
-                                    </Grid>
-
-                                    <Border Background="{DynamicResource Surface.PanelElevated}"
-                                            BorderBrush="{DynamicResource Border.Subtle}"
-                                            BorderThickness="1"
-                                            CornerRadius="{DynamicResource Radius.SM}"
-                                            Padding="10,8"
-                                            Margin="0,0,0,14">
-                                        <TextBlock Text="{Binding Inspector.AspectPreservationHint}"
-                                                   Style="{DynamicResource Type.Caption}"
-                                                   TextWrapping="Wrap" />
-                                    </Border>
-
-                                    <TextBlock Text="TIMING AND AUDIO" Style="{DynamicResource Type.Section}" Margin="0,0,0,8" />
-                                    <TextBlock Text="Work Area" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
-                                    <TextBlock Text="{Binding Inspector.WorkAreaDisplay}" Style="{DynamicResource Type.MonoSmall}" Margin="0,0,0,10" />
-
-                                    <TextBlock Text="Primary Project Audio" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
-                                    <TextBlock Text="{Binding Inspector.PrimaryAudioDisplay}"
-                                               Style="{DynamicResource Type.Caption}"
-                                               TextWrapping="Wrap" />
-                                </StackPanel>
-
-                                <!-- Track Selected Context -->
-                                <StackPanel Visibility="{Binding Inspector.IsTrackSelected, Converter={StaticResource BoolToVis}}">
-                                    <TextBlock Text="TRACK PROPERTIES" Style="{DynamicResource Type.Section}" Margin="0,0,0,8" />
-                                    <TextBlock Text="Track Name" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
-                                    <TextBox Text="{Binding Inspector.SelectedTrack.Name, Mode=OneWay}" IsReadOnly="True" Margin="0,0,0,10" />
-                                    <TextBlock Text="Track Type" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
-                                    <TextBlock Text="{Binding Inspector.SelectedTrack.Type}" Style="{DynamicResource Type.Body}" Margin="0,0,0,12" />
-                                    <Button Style="{DynamicResource Button.Secondary}"
-                                            Content="Back to Project Settings"
-                                            Command="{Binding OpenProjectSettingsCommand}" />
-                                </StackPanel>
-
-                                <!-- Clean Empty State -->
-                                <StackPanel Visibility="{Binding Inspector.IsEmpty, Converter={StaticResource BoolToVis}}"
-                                            HorizontalAlignment="Center"
-                                            Margin="0,32,0,0">
-                                    <TextBlock Text="Select a clip or track to inspect properties."
-                                               Style="{DynamicResource Type.Label}"
-                                               TextAlignment="Center"
-                                               TextWrapping="Wrap"
-                                               Margin="0,0,0,12" />
-                                    <Button Style="{DynamicResource Button.Secondary}"
-                                            Content="View Project Settings"
-                                            Command="{Binding OpenProjectSettingsCommand}"
-                                            HorizontalAlignment="Center" />
-                                </StackPanel>
-                            </StackPanel>
-                        </ScrollViewer>
+                        <views:InspectorPanelView Grid.Row="1" DataContext="{Binding}" />
                     </Grid>
 
                     <!-- Collapsed 24px Restore Strip -->

@@ -1,0 +1,288 @@
+<UserControl x:Class="WaveStudio.App.Views.InspectorPanelView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:WaveStudio.App.Controls"
+             xmlns:views="clr-namespace:WaveStudio.App.Views"
+             SnapsToDevicePixels="True">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+        <views:CanvasPresetLabelConverter x:Key="CanvasPresetLabel" />
+    </UserControl.Resources>
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="12">
+        <StackPanel>
+            <!-- 1. PROJECT SETTINGS CONTEXT -->
+            <StackPanel Visibility="{Binding Inspector.IsProjectSettings, Converter={StaticResource BoolToVis}}">
+                <controls:InspectorSectionControl Title="PROJECT">
+                    <StackPanel>
+                        <TextBlock Text="Project Name" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                        <TextBox Text="{Binding Inspector.ProjectName, UpdateSourceTrigger=PropertyChanged}"
+                                 LostKeyboardFocus="OnProjectNameLostFocus"
+                                 Margin="0,0,0,8" />
+                        <TextBlock Text="Work Area" Style="{DynamicResource Type.Label}" Margin="0,0,0,2" />
+                        <TextBlock Text="{Binding Inspector.WorkAreaDisplay}" Style="{DynamicResource Type.MonoSmall}" Margin="0,0,0,8" />
+                        <TextBlock Text="Primary Project Audio" Style="{DynamicResource Type.Label}" Margin="0,0,0,2" />
+                        <TextBlock Text="{Binding Inspector.PrimaryAudioDisplay}" Style="{DynamicResource Type.Caption}" TextWrapping="Wrap" Margin="0,0,0,6" />
+                        <Button Style="{DynamicResource Button.Secondary}" Content="Replace Project Audio..." Command="{Binding Assets.ReplaceProjectAudioCommand}" />
+                    </StackPanel>
+                </controls:InspectorSectionControl>
+
+                <controls:InspectorSectionControl Title="CANVAS">
+                    <StackPanel>
+                        <TextBlock Text="Aspect Ratio Preset" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                        <ComboBox ItemsSource="{Binding Inspector.AvailableCanvasPresets}"
+                                  SelectedItem="{Binding Inspector.SelectedCanvasPreset}"
+                                  Margin="0,0,0,10">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Converter={StaticResource CanvasPresetLabel}}" />
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="10" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Text="Frame Rate" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                                <ComboBox ItemsSource="{Binding Inspector.AvailableFps}" SelectedItem="{Binding Inspector.SelectedFps}" ItemStringFormat="{}{0} FPS" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="Resolution" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                                <Border Background="{DynamicResource Surface.Input}" BorderBrush="{DynamicResource Border.Subtle}" BorderThickness="1" CornerRadius="{DynamicResource Radius.SM}" Height="28" Padding="8,0">
+                                    <TextBlock Text="{Binding Inspector.ResolutionDisplay}" Style="{DynamicResource Type.MonoSmall}" Foreground="{DynamicResource Text.Primary}" VerticalAlignment="Center" />
+                                </Border>
+                            </StackPanel>
+                        </Grid>
+
+                        <Border Background="{DynamicResource Surface.PanelElevated}" BorderBrush="{DynamicResource Border.Subtle}" BorderThickness="1" CornerRadius="{DynamicResource Radius.SM}" Padding="8,6">
+                            <TextBlock Text="{Binding Inspector.AspectPreservationHint}" Style="{DynamicResource Type.Caption}" TextWrapping="Wrap" />
+                        </Border>
+                    </StackPanel>
+                </controls:InspectorSectionControl>
+            </StackPanel>
+
+            <!-- 2. CONTEXTUAL CLIP INSPECTOR (ALL 7 CLIP TYPES) -->
+            <StackPanel Visibility="{Binding Inspector.IsClipSelected, Converter={StaticResource BoolToVis}}">
+                <!-- TRANSFORM SECTION (Image, GIF, Video, Visualizer, Text) -->
+                <controls:InspectorSectionControl Title="TRANSFORM"
+                                                  ResetCommand="{Binding Inspector.ResetTransformCommand}"
+                                                  Visibility="{Binding Inspector.HasTransformSection, Converter={StaticResource BoolToVis}}">
+                    <StackPanel>
+                        <controls:LabeledScrubSlider Label="Position X" Minimum="0" Maximum="1" Step="0.01" DecimalPlaces="2"
+                                                     Value="{Binding Inspector.PosX, Mode=TwoWay}" ValueCommitted="OnTransformCommitted" />
+                        <controls:LabeledScrubSlider Label="Position Y" Minimum="0" Maximum="1" Step="0.01" DecimalPlaces="2"
+                                                     Value="{Binding Inspector.PosY, Mode=TwoWay}" ValueCommitted="OnTransformCommitted" />
+                        <controls:LabeledScrubSlider Label="Scale" Minimum="5" Maximum="500" Step="1" DecimalPlaces="0" UnitSuffix="%"
+                                                     Value="{Binding Inspector.ScalePercent, Mode=TwoWay}" ValueCommitted="OnTransformCommitted" />
+                        <controls:LabeledScrubSlider Label="Opacity" Minimum="0" Maximum="100" Step="1" DecimalPlaces="0" UnitSuffix="%"
+                                                     Value="{Binding Inspector.OpacityPercent, Mode=TwoWay}" ValueCommitted="OnTransformCommitted" />
+                        <StackPanel Visibility="{Binding Inspector.HasCropSection, Converter={StaticResource BoolToVis}}" Margin="0,6,0,0">
+                            <TextBlock Text="Fit Mode" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                            <ComboBox ItemsSource="{Binding Inspector.AvailableFitModes}" SelectedItem="{Binding Inspector.ClipFitMode}" />
+                        </StackPanel>
+                    </StackPanel>
+                </controls:InspectorSectionControl>
+
+                <!-- CROP SECTION (Image, GIF, Video) -->
+                <controls:InspectorSectionControl Title="CROP" IsExpanded="False"
+                                                  Visibility="{Binding Inspector.HasCropSection, Converter={StaticResource BoolToVis}}">
+                    <StackPanel>
+                        <controls:LabeledScrubSlider Label="Top" Minimum="0" Maximum="90" Step="1" DecimalPlaces="0" UnitSuffix="%" Value="{Binding Inspector.CropTop, Mode=TwoWay}" ValueCommitted="OnTransformCommitted" />
+                        <controls:LabeledScrubSlider Label="Right" Minimum="0" Maximum="90" Step="1" DecimalPlaces="0" UnitSuffix="%" Value="{Binding Inspector.CropRight, Mode=TwoWay}" ValueCommitted="OnTransformCommitted" />
+                        <controls:LabeledScrubSlider Label="Bottom" Minimum="0" Maximum="90" Step="1" DecimalPlaces="0" UnitSuffix="%" Value="{Binding Inspector.CropBottom, Mode=TwoWay}" ValueCommitted="OnTransformCommitted" />
+                        <controls:LabeledScrubSlider Label="Left" Minimum="0" Maximum="90" Step="1" DecimalPlaces="0" UnitSuffix="%" Value="{Binding Inspector.CropLeft, Mode=TwoWay}" ValueCommitted="OnTransformCommitted" />
+                    </StackPanel>
+                </controls:InspectorSectionControl>
+
+                <!-- PLAYBACK SECTION (GIF, Video) -->
+                <controls:InspectorSectionControl Title="PLAYBACK"
+                                                  Visibility="{Binding Inspector.HasPlaybackSection, Converter={StaticResource BoolToVis}}">
+                    <StackPanel>
+                        <controls:LabeledScrubSlider Label="Speed" Minimum="0.25" Maximum="4.0" Step="0.05" DecimalPlaces="2" UnitSuffix="x"
+                                                     Value="{Binding Inspector.PlaybackSpeed, Mode=TwoWay}" ValueCommitted="OnPlaybackSpeedCommitted" />
+                        <TextBlock Text="End Behavior" Style="{DynamicResource Type.Label}" Margin="0,6,0,4" />
+                        <ComboBox ItemsSource="{Binding Inspector.AvailableEndBehaviors}" SelectedItem="{Binding Inspector.ClipEndBehavior}" />
+                    </StackPanel>
+                </controls:InspectorSectionControl>
+
+                <!-- VIDEO AUDIO SECTION (Muted & Excluded from Analysis by Default) -->
+                <controls:InspectorSectionControl Title="VIDEO AUDIO"
+                                                  Visibility="{Binding Inspector.IsVideoClip, Converter={StaticResource BoolToVis}}">
+                    <StackPanel>
+                        <CheckBox Style="{DynamicResource CheckBox.ToggleSwitch}"
+                                  IsChecked="{Binding Inspector.VideoAudioEnabled}"
+                                  Content="Enable Video Audio"
+                                  Margin="0,0,0,8" />
+                        <controls:LabeledScrubSlider Label="Volume" Minimum="0" Maximum="200" Step="1" DecimalPlaces="0" UnitSuffix="%"
+                                                     IsEnabled="{Binding Inspector.VideoAudioEnabled}"
+                                                     Value="{Binding Inspector.VideoAudioVolumePercent, Mode=TwoWay}"
+                                                     ValueCommitted="OnVideoAudioCommitted" />
+                        <CheckBox Style="{DynamicResource CheckBox.ToggleSwitch}"
+                                  IsEnabled="{Binding Inspector.VideoAudioEnabled}"
+                                  IsChecked="{Binding Inspector.VideoIncludeInAnalysisMix}"
+                                  Content="Include in Audio Analysis Mix"
+                                  Margin="0,8,0,0" />
+                    </StackPanel>
+                </controls:InspectorSectionControl>
+
+                <!-- VISUALIZER SECTION (Circle / Spectrum / Waveform) -->
+                <StackPanel Visibility="{Binding Inspector.IsVisualizerClip, Converter={StaticResource BoolToVis}}">
+                    <controls:InspectorSectionControl Title="VISUALIZER STYLE">
+                        <StackPanel>
+                            <TextBlock Text="Style" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                            <ComboBox ItemsSource="{Binding Inspector.AvailableVisualizerStyles}" SelectedItem="{Binding Inspector.VisualizerStyle}" Margin="0,0,0,8" />
+                            <controls:LabeledScrubSlider Label="Size" Minimum="0.05" Maximum="2.0" Step="0.02" DecimalPlaces="2" Value="{Binding Inspector.VisualizerSize, Mode=TwoWay}" ValueCommitted="OnVisualizerCommitted" />
+                            <controls:LabeledScrubSlider Label="Bar Count" Minimum="8" Maximum="256" Step="2" DecimalPlaces="0" Value="{Binding Inspector.VisualizerBarCount, Mode=TwoWay}" ValueCommitted="OnVisualizerCommitted" />
+                            <controls:LabeledScrubSlider Label="Bar Thickness" Minimum="1" Maximum="24" Step="0.5" DecimalPlaces="1" UnitSuffix="px" Value="{Binding Inspector.VisualizerBarThickness, Mode=TwoWay}" ValueCommitted="OnVisualizerCommitted" />
+                            <CheckBox Style="{DynamicResource CheckBox.ToggleSwitch}" IsChecked="{Binding Inspector.VisualizerMirrored}" Content="Mirrored" Margin="0,6,0,8" />
+                            <TextBlock Text="Primary Color" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                            <controls:ColorSwatchPicker HexColor="{Binding Inspector.VisualizerPrimaryColor, Mode=TwoWay}" LostKeyboardFocus="OnVisualizerLostFocus" Margin="0,0,0,8" />
+                            <TextBlock Text="Secondary Color" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                            <controls:ColorSwatchPicker HexColor="{Binding Inspector.VisualizerSecondaryColor, Mode=TwoWay}" LostKeyboardFocus="OnVisualizerLostFocus" />
+                        </StackPanel>
+                    </controls:InspectorSectionControl>
+
+                    <controls:InspectorSectionControl Title="AUDIO REACTIVITY">
+                        <StackPanel>
+                            <TextBlock Text="Frequency Band" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                            <ComboBox ItemsSource="{Binding Inspector.AvailableFrequencyBands}" SelectedItem="{Binding Inspector.VisualizerFrequencyBand}" Margin="0,0,0,8" />
+                            <controls:LabeledScrubSlider Label="Sensitivity" Minimum="0.1" Maximum="5.0" Step="0.05" DecimalPlaces="2" Value="{Binding Inspector.VisualizerSensitivity, Mode=TwoWay}" ValueCommitted="OnVisualizerCommitted" />
+                            <controls:LabeledScrubSlider Label="Smoothing" Minimum="0.0" Maximum="0.98" Step="0.02" DecimalPlaces="2" Value="{Binding Inspector.VisualizerSmoothing, Mode=TwoWay}" ValueCommitted="OnVisualizerCommitted" />
+                            <controls:LabeledScrubSlider Label="Intensity" Minimum="0.0" Maximum="3.0" Step="0.05" DecimalPlaces="2" Value="{Binding Inspector.VisualizerIntensity, Mode=TwoWay}" ValueCommitted="OnVisualizerCommitted" />
+                        </StackPanel>
+                    </controls:InspectorSectionControl>
+                </StackPanel>
+
+                <!-- EFFECT TARGETING (Bass Pulse & Beat Flash, Strictly Below Z-Order) -->
+                <controls:InspectorSectionControl Title="EFFECT TARGETING"
+                                                  Visibility="{Binding Inspector.IsEffectClip, Converter={StaticResource BoolToVis}}">
+                    <StackPanel>
+                        <TextBlock Text="Target Scope" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                        <ComboBox ItemsSource="{Binding Inspector.AvailableEffectTargetModes}" SelectedItem="{Binding Inspector.EffectTargetMode}" Margin="0,0,0,6" />
+                        <TextBlock Text="{Binding Inspector.AffectedLayerSummary}" Style="{DynamicResource Type.MonoSmall}" Foreground="{DynamicResource Timeline.EffectTargetHighlight}" Margin="0,0,0,6" />
+
+                        <StackPanel Visibility="{Binding Inspector.IsSpecificTrackTargeting, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="Target Tracks Below Effect:" Style="{DynamicResource Type.Caption}" Margin="0,0,0,4" />
+                            <ItemsControl ItemsSource="{Binding Inspector.AvailableTargetTracks}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <CheckBox IsChecked="{Binding IsSelected}" Content="{Binding TrackName}" Margin="0,2" />
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </StackPanel>
+                </controls:InspectorSectionControl>
+
+                <!-- BASS PULSE PROPERTIES + LIVE RESPONSE METER -->
+                <controls:InspectorSectionControl Title="BASS PULSE"
+                                                  Visibility="{Binding Inspector.IsBassPulseClip, Converter={StaticResource BoolToVis}}">
+                    <StackPanel>
+                        <controls:AudioMeterControl Label="PULSE"
+                                                    Level="{Binding Inspector.LiveBassPulseMeter}"
+                                                    PeakLevel="{Binding Inspector.LiveBassPulseMeter}"
+                                                    IsBeatActive="{Binding Inspector.LiveBeatFlashActive}"
+                                                    ReadoutText="{Binding Inspector.LiveBassPulseReadout}"
+                                                    Margin="0,0,0,8" />
+                        <TextBlock Text="Frequency Band" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                        <ComboBox ItemsSource="{Binding Inspector.AvailableFrequencyBands}" SelectedItem="{Binding Inspector.BassPulseBand}" Margin="0,0,0,8" />
+                        <controls:LabeledScrubSlider Label="Sensitivity" Minimum="0.1" Maximum="5.0" Step="0.05" DecimalPlaces="2" Value="{Binding Inspector.BassPulseSensitivity, Mode=TwoWay}" ValueCommitted="OnEffectCommitted" />
+                        <controls:LabeledScrubSlider Label="Intensity" Minimum="0.0" Maximum="3.0" Step="0.05" DecimalPlaces="2" Value="{Binding Inspector.BassPulseIntensity, Mode=TwoWay}" ValueCommitted="OnEffectCommitted" />
+                        <controls:LabeledScrubSlider Label="Min Scale" Minimum="0.80" Maximum="1.50" Step="0.01" DecimalPlaces="2" UnitSuffix="x" Value="{Binding Inspector.BassPulseMinScale, Mode=TwoWay}" ValueCommitted="OnEffectCommitted" />
+                        <controls:LabeledScrubSlider Label="Max Scale" Minimum="0.90" Maximum="2.00" Step="0.01" DecimalPlaces="2" UnitSuffix="x" Value="{Binding Inspector.BassPulseMaxScale, Mode=TwoWay}" ValueCommitted="OnEffectCommitted" />
+                        <controls:LabeledScrubSlider Label="Attack" Minimum="1" Maximum="300" Step="1" DecimalPlaces="0" UnitSuffix="ms" Value="{Binding Inspector.BassPulseAttackMs, Mode=TwoWay}" ValueCommitted="OnEffectCommitted" />
+                        <controls:LabeledScrubSlider Label="Release" Minimum="10" Maximum="1500" Step="5" DecimalPlaces="0" UnitSuffix="ms" Value="{Binding Inspector.BassPulseReleaseMs, Mode=TwoWay}" ValueCommitted="OnEffectCommitted" />
+                    </StackPanel>
+                </controls:InspectorSectionControl>
+
+                <!-- BEAT FLASH PROPERTIES + BEAT LED -->
+                <controls:InspectorSectionControl Title="BEAT FLASH"
+                                                  Visibility="{Binding Inspector.IsBeatFlashClip, Converter={StaticResource BoolToVis}}">
+                    <StackPanel>
+                        <controls:AudioMeterControl Label="BEAT"
+                                                    Level="{Binding BassLevel}"
+                                                    PeakLevel="{Binding BassLevel}"
+                                                    IsBeatActive="{Binding Inspector.LiveBeatFlashActive}"
+                                                    Margin="0,0,0,8" />
+                        <TextBlock Text="Blend Mode" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                        <ComboBox ItemsSource="{Binding Inspector.AvailableEffectBlendModes}" SelectedItem="{Binding Inspector.BeatFlashBlendMode}" Margin="0,0,0,8" />
+                        <controls:LabeledScrubSlider Label="Beat Sensitivity" Minimum="0.1" Maximum="3.0" Step="0.05" DecimalPlaces="2" Value="{Binding Inspector.BeatFlashSensitivity, Mode=TwoWay}" ValueCommitted="OnEffectCommitted" />
+                        <controls:LabeledScrubSlider Label="Flash Intensity" Minimum="0" Maximum="100" Step="1" DecimalPlaces="0" UnitSuffix="%" Value="{Binding Inspector.BeatFlashIntensityPercent, Mode=TwoWay}" ValueCommitted="OnEffectCommitted" />
+                        <controls:LabeledScrubSlider Label="Flash Duration" Minimum="10" Maximum="500" Step="5" DecimalPlaces="0" UnitSuffix="ms" Value="{Binding Inspector.BeatFlashDurationMs, Mode=TwoWay}" ValueCommitted="OnEffectCommitted" />
+                        <controls:LabeledScrubSlider Label="Fade Out" Minimum="0" Maximum="1000" Step="5" DecimalPlaces="0" UnitSuffix="ms" Value="{Binding Inspector.BeatFlashFadeOutMs, Mode=TwoWay}" ValueCommitted="OnEffectCommitted" />
+                        <TextBlock Text="Flash Color" Style="{DynamicResource Type.Label}" Margin="0,6,0,4" />
+                        <controls:ColorSwatchPicker HexColor="{Binding Inspector.BeatFlashColor, Mode=TwoWay}" LostKeyboardFocus="OnEffectLostFocus" />
+                    </StackPanel>
+                </controls:InspectorSectionControl>
+
+                <!-- TEXT & BRANDING PROPERTIES -->
+                <controls:InspectorSectionControl Title="TEXT AND TYPOGRAPHY"
+                                                  Visibility="{Binding Inspector.IsTextClip, Converter={StaticResource BoolToVis}}">
+                    <StackPanel>
+                        <TextBlock Text="Content" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                        <TextBox Text="{Binding Inspector.TextContent, UpdateSourceTrigger=PropertyChanged}"
+                                 AcceptsReturn="True"
+                                 TextWrapping="Wrap"
+                                 Height="64"
+                                 VerticalContentAlignment="Top"
+                                 LostKeyboardFocus="OnTextLostFocus"
+                                 Margin="0,0,0,8" />
+                        <TextBlock Text="Font Family" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                        <ComboBox ItemsSource="{Binding Inspector.AvailableFontFamilies}" SelectedItem="{Binding Inspector.TextFontFamily}" Margin="0,0,0,8" />
+                        <controls:LabeledScrubSlider Label="Font Size" Minimum="8" Maximum="200" Step="1" DecimalPlaces="0" UnitSuffix="px" Value="{Binding Inspector.TextFontSize, Mode=TwoWay}" ValueCommitted="OnTextCommitted" />
+                        <Grid Margin="0,6,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Text="Weight" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                                <ComboBox ItemsSource="{Binding Inspector.AvailableFontWeights}" SelectedItem="{Binding Inspector.TextFontWeight}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="Align" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                                <ComboBox ItemsSource="{Binding Inspector.AvailableTextAlignments}" SelectedItem="{Binding Inspector.TextAlignment}" />
+                            </StackPanel>
+                        </Grid>
+                        <TextBlock Text="Color" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                        <controls:ColorSwatchPicker HexColor="{Binding Inspector.TextColor, Mode=TwoWay}" LostKeyboardFocus="OnTextLostFocus" />
+                    </StackPanel>
+                </controls:InspectorSectionControl>
+
+                <!-- TIMING SECTION (All Clip Types) -->
+                <controls:InspectorSectionControl Title="TIMING">
+                    <StackPanel>
+                        <CheckBox Style="{DynamicResource CheckBox.ToggleSwitch}" IsChecked="{Binding Inspector.ClipEnabled}" Content="Clip Enabled" Margin="0,0,0,8" />
+                        <TextBlock Text="Timing Behavior" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                        <ComboBox ItemsSource="{Binding Inspector.AvailableTimingBehaviors}" SelectedItem="{Binding Inspector.ClipTimingBehavior}" Margin="0,0,0,8" />
+                        <TextBlock Text="{Binding Inspector.ClipTimingSummary}" Style="{DynamicResource Type.MonoSmall}" />
+                    </StackPanel>
+                </controls:InspectorSectionControl>
+            </StackPanel>
+
+            <!-- 3. TRACK SELECTED CONTEXT -->
+            <StackPanel Visibility="{Binding Inspector.IsTrackSelected, Converter={StaticResource BoolToVis}}">
+                <controls:InspectorSectionControl Title="TRACK PROPERTIES">
+                    <StackPanel>
+                        <TextBlock Text="Track Name" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                        <TextBox Text="{Binding Inspector.SelectedTrack.Name, Mode=OneWay}" IsReadOnly="True" Margin="0,0,0,8" />
+                        <TextBlock Text="Track Type" Style="{DynamicResource Type.Label}" Margin="0,0,0,2" />
+                        <TextBlock Text="{Binding Inspector.SelectedTrack.Type}" Style="{DynamicResource Type.Body}" Margin="0,0,0,12" />
+                        <Button Style="{DynamicResource Button.Secondary}" Content="Open Project Settings" Command="{Binding OpenProjectSettingsCommand}" />
+                    </StackPanel>
+                </controls:InspectorSectionControl>
+            </StackPanel>
+
+            <!-- 4. EMPTY STATE -->
+            <StackPanel Visibility="{Binding Inspector.IsEmpty, Converter={StaticResource BoolToVis}}" HorizontalAlignment="Center" Margin="0,32,0,0">
+                <TextBlock Text="Select a clip or track to inspect properties." Style="{DynamicResource Type.Label}" TextAlignment="Center" TextWrapping="Wrap" Margin="0,0,0,12" />
+                <Button Style="{DynamicResource Button.Secondary}" Content="View Project Settings" Command="{Binding OpenProjectSettingsCommand}" HorizontalAlignment="Center" />
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

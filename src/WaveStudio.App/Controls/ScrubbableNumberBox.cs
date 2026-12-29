@@ -9,7 +9,7 @@ namespace WaveStudio.App.Controls;
 /// Studio-grade numeric input supporting horizontal click-drag scrubbing,
 /// Shift for 0.1x fine precision, double-click direct text editing, and unit suffix.
 /// </summary>
-public sealed class ScrubbableNumberBox : Control
+public sealed class ScrubbableNumberBox : UserControl
 {
     public static readonly DependencyProperty ValueProperty = DependencyProperty.Register(
         nameof(Value),
@@ -99,7 +99,7 @@ public sealed class ScrubbableNumberBox : Control
         _border.SetResourceReference(Border.BackgroundProperty, "Surface.Input");
         _border.SetResourceReference(Border.BorderBrushProperty, "Border.Default");
 
-        Template = CreateHostTemplate(_border);
+        Content = _border;
         UpdateDisplayText();
     }
 
@@ -140,15 +140,6 @@ public sealed class ScrubbableNumberBox : Control
     }
 
     public event EventHandler<double>? ValueCommitted;
-
-    private static ControlTemplate CreateHostTemplate(UIElement content)
-    {
-        ControlTemplate template = new(typeof(ScrubbableNumberBox));
-        FrameworkElementFactory presenter = new(typeof(ContentPresenter));
-        presenter.SetValue(ContentPresenter.ContentProperty, content);
-        template.VisualTree = presenter;
-        return template;
-    }
 
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {

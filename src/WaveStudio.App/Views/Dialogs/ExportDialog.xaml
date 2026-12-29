@@ -1,0 +1,247 @@
+<Window x:Class="WaveStudio.App.Views.Dialogs.ExportDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Export Video (MP4)"
+        Width="580"
+        SizeToContent="Height"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        Background="{DynamicResource Surface.PanelElevated}"
+        Foreground="{DynamicResource Text.Primary}"
+        SnapsToDevicePixels="True">
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+    </Window.Resources>
+
+    <Border Padding="20">
+        <StackPanel>
+            <!-- Header + Summary Strip -->
+            <Grid Margin="0,0,0,14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock Text="Export Video" Style="{DynamicResource Type.Heading}" />
+                    <TextBlock Text="{Binding CodecSummaryDisplay}" Style="{DynamicResource Type.Caption}" Margin="0,2,0,0" />
+                </StackPanel>
+                <Border Grid.Column="1" Style="{DynamicResource Border.Badge}" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding OutputDimensionsDisplay}" Style="{DynamicResource Type.MonoSmall}" Foreground="{DynamicResource Text.Primary}" />
+                </Border>
+            </Grid>
+
+            <!-- PHASE 1: CONFIGURATION -->
+            <StackPanel Visibility="{Binding IsConfigurePhase, Converter={StaticResource BoolToVis}}">
+                <!-- Output Path -->
+                <TextBlock Text="Output File (.mp4)" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                <Grid Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="8" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBox Grid.Column="0" Text="{Binding OutputPath, UpdateSourceTrigger=PropertyChanged}" />
+                    <Button Grid.Column="2" Style="{DynamicResource Button.Secondary}" Content="Browse..." Command="{Binding BrowseOutputPathCommand}" />
+                </Grid>
+
+                <!-- Resolution / FPS / Range -->
+                <Grid Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="10" />
+                        <ColumnDefinition Width="100" />
+                        <ColumnDefinition Width="10" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0">
+                        <TextBlock Text="Resolution" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                        <ComboBox ItemsSource="{Binding ResolutionTiers}" SelectedItem="{Binding ResolutionTier}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="2">
+                        <TextBlock Text="Frame Rate" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                        <ComboBox ItemsSource="{Binding AvailableFps}" SelectedItem="{Binding Fps}" ItemStringFormat="{}{0} FPS" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="4">
+                        <TextBlock Text="Range" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                        <ComboBox ItemsSource="{Binding RangeModes}" SelectedItem="{Binding RangeMode}" />
+                    </StackPanel>
+                </Grid>
+
+                <!-- Quality / Audio / Encoder -->
+                <Grid Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="10" />
+                        <ColumnDefinition Width="110" />
+                        <ColumnDefinition Width="10" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0">
+                        <TextBlock Text="Video Quality" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                        <ComboBox ItemsSource="{Binding QualityModes}" SelectedItem="{Binding QualityMode}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="2">
+                        <TextBlock Text="Audio (AAC)" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                        <ComboBox ItemsSource="{Binding AudioBitrates}" SelectedItem="{Binding AudioBitrateKbps}" ItemStringFormat="{}{0} kbps" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="4">
+                        <TextBlock Text="H.264 Encoder" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                        <ComboBox ItemsSource="{Binding EncoderChoices}" SelectedItem="{Binding SelectedEncoder}" />
+                    </StackPanel>
+                </Grid>
+
+                <!-- Custom CRF / Bitrate inputs -->
+                <Grid Margin="0,0,0,12" Visibility="{Binding IsCustomCrf, Converter={StaticResource BoolToVis}}">
+                    <StackPanel>
+                        <TextBlock Text="Custom CRF (10 = near lossless, 23 = standard, 35 = compact)" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                        <TextBox Style="{DynamicResource TextBox.Mono}" Text="{Binding CustomCrf, UpdateSourceTrigger=PropertyChanged}" Width="100" HorizontalAlignment="Left" />
+                    </StackPanel>
+                </Grid>
+
+                <Grid Margin="0,0,0,12" Visibility="{Binding IsCustomBitrate, Converter={StaticResource BoolToVis}}">
+                    <StackPanel>
+                        <TextBlock Text="Target Video Bitrate (kbps)" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                        <TextBox Style="{DynamicResource TextBox.Mono}" Text="{Binding CustomBitrateKbps, UpdateSourceTrigger=PropertyChanged}" Width="120" HorizontalAlignment="Left" />
+                    </StackPanel>
+                </Grid>
+
+                <!-- Live Estimate Card -->
+                <Border Background="{DynamicResource Surface.Panel}"
+                        BorderBrush="{DynamicResource Border.Subtle}"
+                        BorderThickness="1"
+                        CornerRadius="{DynamicResource Radius.SM}"
+                        Padding="12,10"
+                        Margin="0,0,0,12">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="DURATION" Style="{DynamicResource Type.Section}" />
+                            <TextBlock Text="{Binding RangeDurationDisplay}" Style="{DynamicResource Type.MonoTimecode}" Margin="0,3,0,0" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1">
+                            <TextBlock Text="ESTIMATED SIZE" Style="{DynamicResource Type.Section}" />
+                            <TextBlock Text="{Binding EstimatedFileSizeDisplay}" Style="{DynamicResource Type.MonoTimecode}" Foreground="{DynamicResource Accent.Primary}" Margin="0,3,0,0" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="ENCODER" Style="{DynamicResource Type.Section}" />
+                            <TextBlock Text="{Binding EncoderBadgeText}" Style="{DynamicResource Type.MonoSmall}" TextTrimming="CharacterEllipsis" Margin="0,3,0,0" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- Pre-Flight Blocking Errors -->
+                <ItemsControl ItemsSource="{Binding PreflightErrors}" Margin="0,0,0,8">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Background="{DynamicResource Status.ErrorSubtle}"
+                                    BorderBrush="{DynamicResource Status.Error}"
+                                    BorderThickness="1"
+                                    CornerRadius="{DynamicResource Radius.SM}"
+                                    Padding="10,6"
+                                    Margin="0,0,0,6">
+                                <TextBlock Text="{Binding Message}" Style="{DynamicResource Type.Caption}" Foreground="{DynamicResource Status.Error}" TextWrapping="Wrap" />
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <Button Style="{DynamicResource Button.Secondary}"
+                        Content="Relink Missing Media..."
+                        Command="{Binding RelinkMissingMediaCommand}"
+                        Visibility="{Binding HasMissingActiveMedia, Converter={StaticResource BoolToVis}}"
+                        HorizontalAlignment="Left"
+                        Margin="0,0,0,10" />
+
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+                    <Button Style="{DynamicResource Button.Secondary}" Content="Cancel" IsCancel="True" Command="{Binding CloseCommand}" MinWidth="84" Margin="0,0,8,0" />
+                    <Button Style="{DynamicResource Button.Primary}" Content="Start Export" IsDefault="True" Command="{Binding StartExportCommand}" MinWidth="120" />
+                </StackPanel>
+            </StackPanel>
+
+            <!-- PHASE 2: LIVE DUAL PROGRESS -->
+            <StackPanel Visibility="{Binding IsRunningPhase, Converter={StaticResource BoolToVis}}">
+                <Grid Margin="0,0,0,10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="{Binding ActiveStageLabel}" Style="{DynamicResource Type.Body}" FontWeight="SemiBold" />
+                    <Border Grid.Column="1" Style="{DynamicResource Border.Badge}">
+                        <TextBlock Text="{Binding ActiveBackendBadge}" Style="{DynamicResource Type.MonoSmall}" />
+                    </Border>
+                </Grid>
+
+                <TextBlock Text="Rendering Frames" Style="{DynamicResource Type.Label}" Margin="0,4,0,4" />
+                <ProgressBar Minimum="0" Maximum="100" Value="{Binding RenderProgressPercent}" Height="8" Margin="0,0,0,10" />
+
+                <TextBlock Text="Encoding MP4 (H.264 + AAC)" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                <ProgressBar Minimum="0" Maximum="100" Value="{Binding EncodeProgressPercent}" Height="8" Margin="0,0,0,10" />
+
+                <TextBlock Text="{Binding EtaDisplay, StringFormat='Estimated Time Remaining: {0}'}" Style="{DynamicResource Type.MonoSmall}" Margin="0,0,0,16" />
+
+                <Button Style="{DynamicResource Button.Danger}" Content="Cancel Export" Command="{Binding CancelExportCommand}" HorizontalAlignment="Right" MinWidth="120" />
+            </StackPanel>
+
+            <!-- PHASE 3: EXPLICIT HARDWARE ENCODER FALLBACK PROMPT (NEVER SILENT) -->
+            <StackPanel Visibility="{Binding IsHardwareFallbackPhase, Converter={StaticResource BoolToVis}}">
+                <Border Background="{DynamicResource Status.WarningSubtle}"
+                        BorderBrush="{DynamicResource Status.Warning}"
+                        BorderThickness="1"
+                        CornerRadius="{DynamicResource Radius.SM}"
+                        Padding="12"
+                        Margin="0,0,0,14">
+                    <StackPanel>
+                        <TextBlock Text="Hardware Encoder Failed" Style="{DynamicResource Type.Heading}" Foreground="{DynamicResource Status.Warning}" Margin="0,0,0,6" />
+                        <TextBlock Text="{Binding ErrorMessage}" Style="{DynamicResource Type.Body}" TextWrapping="Wrap" Margin="0,0,0,8" />
+                        <TextBlock Text="WaveStudio will NOT silently downgrade your export settings. You can retry with CPU libx264 preserving identical resolution, FPS, and quality."
+                                   Style="{DynamicResource Type.Caption}"
+                                   TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button Style="{DynamicResource Button.Secondary}" Content="Cancel" IsCancel="True" Command="{Binding CloseCommand}" Margin="0,0,8,0" />
+                    <Button Style="{DynamicResource Button.Primary}" Content="Retry with CPU (Same Quality)" IsDefault="True" Command="{Binding RetryWithCpuFallbackCommand}" />
+                </StackPanel>
+            </StackPanel>
+
+            <!-- PHASE 4: COMPLETED -->
+            <StackPanel Visibility="{Binding IsCompletedPhase, Converter={StaticResource BoolToVis}}">
+                <Border Background="{DynamicResource Status.SuccessSubtle}"
+                        BorderBrush="{DynamicResource Status.Success}"
+                        BorderThickness="1"
+                        CornerRadius="{DynamicResource Radius.SM}"
+                        Padding="12"
+                        Margin="0,0,0,14">
+                    <StackPanel>
+                        <TextBlock Text="Export Complete" Style="{DynamicResource Type.Heading}" Foreground="{DynamicResource Status.Success}" Margin="0,0,0,4" />
+                        <TextBlock Text="{Binding OutputPath}" Style="{DynamicResource Type.MonoSmall}" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button Style="{DynamicResource Button.Secondary}" Content="Reveal in Explorer" Command="{Binding RevealOutputFileCommand}" Margin="0,0,8,0" />
+                    <Button Style="{DynamicResource Button.Primary}" Content="Done" IsDefault="True" IsCancel="True" Command="{Binding CloseCommand}" MinWidth="84" />
+                </StackPanel>
+            </StackPanel>
+
+            <!-- PHASE 5: FAILED -->
+            <StackPanel Visibility="{Binding IsFailedPhase, Converter={StaticResource BoolToVis}}">
+                <Border Background="{DynamicResource Status.ErrorSubtle}"
+                        BorderBrush="{DynamicResource Status.Error}"
+                        BorderThickness="1"
+                        CornerRadius="{DynamicResource Radius.SM}"
+                        Padding="12"
+                        Margin="0,0,0,14">
+                    <StackPanel>
+                        <TextBlock Text="Export Failed" Style="{DynamicResource Type.Heading}" Foreground="{DynamicResource Status.Error}" Margin="0,0,0,4" />
+                        <TextBlock Text="{Binding ErrorMessage}" Style="{DynamicResource Type.Body}" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+                <Button Style="{DynamicResource Button.Secondary}" Content="Close" IsDefault="True" IsCancel="True" Command="{Binding CloseCommand}" HorizontalAlignment="Right" MinWidth="84" />
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</Window>
