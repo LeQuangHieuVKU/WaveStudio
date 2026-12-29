@@ -143,6 +143,8 @@
                             <TextBlock Text="{Binding RenderBackendLabel}"
                                        Style="{DynamicResource Type.Caption}"
                                        Foreground="{DynamicResource Text.Primary}"
+                                       MaxWidth="160"
+                                       TextTrimming="CharacterEllipsis"
                                        Visibility="{Binding Layout.IsCompactTopBar, Converter={StaticResource InvBoolToVis}}" />
                             <TextBlock Text="GPU"
                                        Style="{DynamicResource Type.Caption}"
@@ -341,6 +343,7 @@
                                                            MissingMediaMessage="{Binding Assets.MissingMediaBannerText}"
                                                            RelinkCommand="{Binding Assets.RelinkFirstMissingCommand}"
                                                            EffectTargetBadgeText="{Binding Timeline.SelectedEffectTargetSummary}"
+                                                           TransformPreviewChanged="OnPreviewOverlayTransformPreviewChanged"
                                                            TransformCommitted="OnPreviewOverlayTransformCommitted" />
                         </Grid>
                     </Border>

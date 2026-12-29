@@ -219,6 +219,16 @@ public partial class TimelineView : UserControl
         _workspace?.Timeline.SelectClip(clipId);
     }
 
+    private void OnEmptySpaceClicked(object? sender, long timeUs)
+    {
+        _workspace?.SeekTo(timeUs);
+    }
+
+    private void OnClipDragCancelled(object? sender, EventArgs e)
+    {
+        _workspace?.Timeline.ClearSnapGuide();
+    }
+
     private void OnClipMovePreview(object? sender, ClipDragEventArgs e)
     {
         _workspace?.Timeline.PreviewClipMove(e.ClipId, e.TrackId, e.ProposedStartUs);

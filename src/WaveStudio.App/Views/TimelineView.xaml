@@ -199,7 +199,7 @@
 
                     <ScrollViewer x:Name="TrackHeaderScroll"
                                   Grid.Row="1"
-                                  VerticalScrollBarVisibility="Hidden"
+                                  VerticalScrollBarVisibility="Auto"
                                   ScrollChanged="OnTrackHeaderScrollChanged">
                         <ItemsControl ItemsSource="{Binding Timeline.Tracks}">
                             <ItemsControl.ItemTemplate>
@@ -255,10 +255,12 @@
                                            ActiveSnapGuideUs="{Binding Timeline.ActiveSnapGuideUs}"
                                            ActiveSnapLabel="{Binding Timeline.ActiveSnapLabel}"
                                            ClipSelected="OnClipSelected"
+                                           EmptySpaceClicked="OnEmptySpaceClicked"
                                            ClipMovePreview="OnClipMovePreview"
                                            ClipMoveCommitted="OnClipMoveCommitted"
                                            ClipTrimStartCommitted="OnClipTrimStartCommitted"
                                            ClipTrimEndCommitted="OnClipTrimEndCommitted"
+                                           DragCancelled="OnClipDragCancelled"
                                            ClipContextMenuRequested="OnClipContextMenuRequested"
                                            ZoomWheelRequested="OnZoomWheelRequested" />
 

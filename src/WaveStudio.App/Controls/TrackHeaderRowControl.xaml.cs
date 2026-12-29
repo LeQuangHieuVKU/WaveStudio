@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using WaveStudio.Core.Models;
@@ -113,6 +114,16 @@ public partial class TrackHeaderRowControl : UserControl
 
     private void OnHeaderMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
+        DependencyObject? src = e.OriginalSource as DependencyObject;
+        while (src is not null)
+        {
+            if (src is ButtonBase)
+            {
+                return;
+            }
+            src = VisualTreeHelper.GetParent(src);
+        }
+
         if (SelectCommand?.CanExecute(null) == true)
         {
             SelectCommand.Execute(null);

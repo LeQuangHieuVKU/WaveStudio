@@ -874,8 +874,57 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
         await _dialogService.ShowExportDialogAsync(exportVm);
     }
 
+    private Transform2D? _liveDragOriginTransform;
+    private Clip? _liveDragOriginClip;
+
+    /// <summary>
+    /// Live 60 FPS GPU preview while dragging/resizing a layer on PreviewOverlayCanvas,
+    /// preserving exact pre-drag Transform so Commit records a clean single Undo step.
+    /// </summary>
+    public void PreviewOverlayTransformLive(double normalizedX, double normalizedY, double normalizedScale)
+    {
+        Clip? clip = Inspector.SelectedClip;
+        if (clip is null) return;
+
+        if (!ReferenceEquals(_liveDragOriginClip, clip))
+        {
+            _liveDragOriginClip = clip;
+            clip.Transform ??= new Transform2D();
+            _liveDragOriginTransform = new Transform2D
+            {
+                X = clip.Transform.X.Clone(),
+                Y = clip.Transform.Y.Clone(),
+                Scale = clip.Transform.Scale.Clone(),
+                Opacity = clip.Transform.Opacity.Clone()
+            };
+        }
+
+        clip.Transform ??= new Transform2D();
+        long localUs = Math.Max(0, PlayheadUs - clip.StartUs);
+        double x = Math.Clamp(normalizedX, 0.0, 1.0);
+        double y = Math.Clamp(normalizedY, 0.0, 1.0);
+        double s = Math.Clamp(normalizedScale, 0.05, 5.0);
+
+        if (clip.Transform.X.Keyframes.Count > 0) clip.Transform.X.UpsertKeyframe(localUs, x, Inspector.SelectedKeyframeEasing);
+        else clip.Transform.X.Value = x;
+        if (clip.Transform.Y.Keyframes.Count > 0) clip.Transform.Y.UpsertKeyframe(localUs, y, Inspector.SelectedKeyframeEasing);
+        else clip.Transform.Y.Value = y;
+        if (clip.Transform.Scale.Keyframes.Count > 0) clip.Transform.Scale.UpsertKeyframe(localUs, s, Inspector.SelectedKeyframeEasing);
+        else clip.Transform.Scale.Value = s;
+
+        ProjectRevision++;
+        PushSnapshotToEngine();
+    }
+
     public void CommitPreviewOverlayTransform(double normalizedX, double normalizedY, double normalizedScale)
     {
+        if (_liveDragOriginClip is not null && _liveDragOriginTransform is not null)
+        {
+            _liveDragOriginClip.Transform = _liveDragOriginTransform;
+            _liveDragOriginClip = null;
+            _liveDragOriginTransform = null;
+        }
+
         Inspector.CommitPreviewOverlayTransform(normalizedX, normalizedY, normalizedScale);
         SyncPreviewOverlayFromSelection();
     }

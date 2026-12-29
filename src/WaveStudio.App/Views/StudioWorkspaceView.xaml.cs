@@ -213,6 +213,11 @@ public partial class StudioWorkspaceView : UserControl
         _boundWorkspace?.Inspector.CommitProjectName();
     }
 
+    private void OnPreviewOverlayTransformPreviewChanged(object? sender, WaveStudio.App.Controls.PreviewTransformEventArgs e)
+    {
+        _boundWorkspace?.PreviewOverlayTransformLive(e.NormalizedX, e.NormalizedY, e.NormalizedScale);
+    }
+
     private void OnPreviewOverlayTransformCommitted(object? sender, WaveStudio.App.Controls.PreviewTransformEventArgs e)
     {
         _boundWorkspace?.CommitPreviewOverlayTransform(e.NormalizedX, e.NormalizedY, e.NormalizedScale);

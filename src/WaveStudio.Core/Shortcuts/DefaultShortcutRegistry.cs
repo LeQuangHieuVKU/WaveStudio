@@ -184,7 +184,9 @@ public sealed class DefaultShortcutRegistry : IShortcutRegistry
             (ShortcutScope.Editor, ShortcutScope.Timeline) => 2,
             (ShortcutScope.Editor, ShortcutScope.Preview) => 2,
             (ShortcutScope.Timeline, ShortcutScope.Editor) => 1,
+            (ShortcutScope.Timeline, ShortcutScope.Preview) => 1,
             (ShortcutScope.Preview, ShortcutScope.Editor) => 1,
+            (ShortcutScope.Preview, ShortcutScope.Timeline) => 1,
             (ShortcutScope.Global, _) => 0,
             _ => -1
         };

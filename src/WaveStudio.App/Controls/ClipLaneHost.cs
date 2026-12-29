@@ -190,10 +190,12 @@ public sealed class ClipLaneHost : FrameworkElement
     }
 
     public event EventHandler<string?>? ClipSelected;
+    public event EventHandler<long>? EmptySpaceClicked;
     public event EventHandler<ClipDragEventArgs>? ClipMovePreview;
     public event EventHandler<ClipDragEventArgs>? ClipMoveCommitted;
     public event EventHandler<ClipDragEventArgs>? ClipTrimStartCommitted;
     public event EventHandler<ClipDragEventArgs>? ClipTrimEndCommitted;
+    public event EventHandler? DragCancelled;
     public event EventHandler<ClipContextMenuEventArgs>? ClipContextMenuRequested;
     public event EventHandler<TimelineZoomWheelEventArgs>? ZoomWheelRequested;
 
@@ -542,6 +544,10 @@ public sealed class ClipLaneHost : FrameworkElement
             _dragPreviewEndUs = hit.Clip.EndUs;
             CaptureMouse();
         }
+        else if (hit.Clip is null)
+        {
+            EmptySpaceClicked?.Invoke(this, XToTimeUs(pos.X));
+        }
 
         e.Handled = true;
     }
@@ -578,6 +584,10 @@ public sealed class ClipLaneHost : FrameworkElement
                     ClipTrimEndCommitted?.Invoke(this, args);
                     break;
             }
+        }
+        else
+        {
+            DragCancelled?.Invoke(this, EventArgs.Empty);
         }
 
         InvalidateVisual();
