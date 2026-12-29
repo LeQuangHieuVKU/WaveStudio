@@ -5,6 +5,7 @@ using WaveStudio.Core.Abstractions;
 using WaveStudio.Core.Ai;
 using WaveStudio.Core.Commands;
 using WaveStudio.Core.Common;
+using WaveStudio.Core.Import;
 using WaveStudio.Core.Lyrics;
 using WaveStudio.Core.Media;
 using WaveStudio.Core.Models;
@@ -753,6 +754,71 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
         CommandHistory.Execute(cmd);
         OnProjectMutated();
         _toastService.ShowSuccess("AI Proposal Applied", $"{vm.SelectedProposal.Title} (Ctrl+Z to undo).");
+    }
+
+    [RelayCommand]
+    public async Task OpenLyricsEditorAsync()
+    {
+        Track? existingLyricsTrack = Project.Tracks.FirstOrDefault(t =>
+            t.Type == TrackType.Text && t.Name.Contains("Lyrics", StringComparison.OrdinalIgnoreCase));
+        List<LyricCue> existingCues = existingLyricsTrack is null
+            ? []
+            : existingLyricsTrack.Clips
+                .Where(c => c.Text is not null && !string.IsNullOrWhiteSpace(c.Text.Content))
+                .OrderBy(c => c.StartUs)
+                .Select(c => new LyricCue(c.StartUs, c.EndUs, c.Text!.Content))
+                .ToList();
+
+        LyricsEditorDialogViewModel vm = new(existingCues, () => PlayheadUs, _filePicker, existingLyricsTrack?.Name ?? "Lyrics");
+        bool confirmed = await _dialogService.ShowLyricsEditorDialogAsync(vm);
+        if (!confirmed || !vm.IsConfirmed)
+        {
+            return;
+        }
+
+        IReadOnlyList<LyricCue> cues = vm.BuildResultCues();
+        if (cues.Count == 0)
+        {
+            return;
+        }
+
+        IUndoableCommand? cmd = LyricsTimelineImporter.BuildImportCommand(Project, cues, vm.TrackName);
+        if (cmd is null) return;
+        CommandHistory.Execute(cmd);
+        OnProjectMutated();
+        _toastService.ShowSuccess("Lyrics Applied", $"Applied {cues.Count} timed lyric cues.");
+    }
+
+    [RelayCommand]
+    public async Task ImportExternalProjectAsync()
+    {
+        string? file = _filePicker.PickFile(
+            "Import VIZ or After Effects XML (.viz, .aepx, .aep)",
+            "Visualizer / AE Projects (*.viz;*.aepx;*.aep)|*.viz;*.aepx;*.aep|All Files (*.*)|*.*");
+        if (string.IsNullOrWhiteSpace(file) || !File.Exists(file))
+        {
+            return;
+        }
+
+        ExternalConversionResult result = ExternalProjectConverter.ConvertFile(file);
+        if (!result.Success)
+        {
+            await _dialogService.ShowMessageAsync($"Import {result.SourceFormat}", result.ErrorMessage ?? "Could not convert file.");
+            return;
+        }
+
+        IUndoableCommand? mergeCmd = ExternalProjectConverter.BuildMergeTracksCommand(Project, result);
+        if (mergeCmd is null)
+        {
+            await _dialogService.ShowMessageAsync($"Import {result.SourceFormat}", "No convertible tracks found in file.");
+            return;
+        }
+
+        CommandHistory.Execute(mergeCmd);
+        OnProjectMutated();
+        string summary = $"{result.ConvertedItems.Count} item(s) imported" +
+                         (result.Warnings.Count > 0 ? $" ({result.Warnings.Count} warning(s))" : string.Empty);
+        _toastService.ShowSuccess($"Imported {result.SourceFormat}", summary);
     }
 
     [RelayCommand]

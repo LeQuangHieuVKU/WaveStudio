@@ -84,6 +84,30 @@ public sealed class ModulatedFloat
         return a.Value + (b.Value - a.Value) * eased;
     }
 
+    public double EvaluateModulated(long clipLocalUs, double bass, double mid, double treble, double beatPulse = 0.0)
+    {
+        double result = EvaluateAt(clipLocalUs);
+        foreach (FloatModulation m in Modulations)
+        {
+            double sig = m.Source switch
+            {
+                AudioModulationSource.AudioBass => bass,
+                AudioModulationSource.AudioMid => mid,
+                AudioModulationSource.AudioTreble => treble,
+                AudioModulationSource.FullSpectrum => (bass + mid + treble) / 3.0,
+                AudioModulationSource.Beat => beatPulse,
+                _ => 0.0
+            };
+            result += sig * m.Amount;
+            if (m.Min <= m.Max && (m.Min != 0.0 || m.Max != 0.0))
+            {
+                result = Math.Clamp(result, m.Min, m.Max);
+            }
+        }
+
+        return result;
+    }
+
     public void UpsertKeyframe(long timeUs, double value, EasingKind easing = EasingKind.EaseInOut)
     {
         long clamped = Math.Max(0, timeUs);

@@ -736,6 +736,9 @@ internal sealed class FakeDialogService : IDialogService
     public Task<bool> ShowAiAssistantDialogAsync(AiAssistantDialogViewModel viewModel) =>
         Task.FromResult(false);
 
+    public Task<bool> ShowLyricsEditorDialogAsync(LyricsEditorDialogViewModel viewModel) =>
+        Task.FromResult(false);
+
     public Task<string?> ShowRenameProjectDialogAsync(string currentName) =>
         Task.FromResult<string?>($"{currentName} Renamed");
 

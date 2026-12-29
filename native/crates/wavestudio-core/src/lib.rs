@@ -4,7 +4,8 @@ pub mod time;
 
 pub use error::EngineError;
 pub use project_ir::{
-    AspectPreset, AssetType, CanvasConfig, Clip, Crop, EffectBlendMode, EffectConfig,
+    AspectPreset, AssetType, AudioSignalSnapshot, CanvasConfig, Clip, Crop, EffectBlendMode,
+    EffectConfig,
     EffectTargeting, EffectTargetingMode, EngineProjectState, FadeOutCurve, FrequencyBand,
     KeyframeEntry, MediaAsset, ModulatedFloat, ModulationEntry, PathMode, TextAlignment,
     TextConfig, TextWeight, TimingBehavior, Track, TrackType, Transform, VideoAudioConfig,

@@ -9,9 +9,9 @@ use std::time::Instant;
 use bytemuck::{Pod, Zeroable};
 use thiserror::Error;
 use wavestudio_core::{
-    fit_dimensions, scale_by_short_edge, Clip, Crop, EffectBlendMode, EffectConfig,
-    EffectTargetingMode, EngineError, EngineProjectState, FadeOutCurve, FitMode, FrequencyBand,
-    TimeUs, TrackType, Transform, VisualizerConfig, VisualizerStyle,
+    fit_dimensions, scale_by_short_edge, AudioSignalSnapshot, Clip, Crop, EffectBlendMode,
+    EffectConfig, EffectTargetingMode, EngineError, EngineProjectState, FadeOutCurve, FitMode,
+    FrequencyBand, TimeUs, TrackType, Transform, VisualizerConfig, VisualizerStyle,
 };
 
 use crate::adapters::{create_dx12_instance, lock_dx12_init, select_adapter};
@@ -434,6 +434,23 @@ pub fn evaluate_beat_flash_alpha_at(
     (decay * flash_intensity.evaluate_at(clip_local_us).clamp(0.0, 1.0)) as f32
 }
 
+fn audio_signals_at(audio: &FrameAudioState, time_us: TimeUs) -> AudioSignalSnapshot {
+    let beat_pulse = audio
+        .beat_timestamps_us
+        .iter()
+        .filter(|&&b| b <= time_us)
+        .map(|&b| time_us - b)
+        .min()
+        .map(|dt| (1.0 - (dt as f64 / 140_000.0)).clamp(0.0, 1.0))
+        .unwrap_or(0.0);
+    AudioSignalSnapshot {
+        bass: f64::from(audio.bass).clamp(0.0, 1.0),
+        mid: f64::from(audio.mid).clamp(0.0, 1.0),
+        treble: f64::from(audio.treble).clamp(0.0, 1.0),
+        beat_pulse,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn compute_media_dst_and_uv_rects(
     src_w: u32,
@@ -444,6 +461,7 @@ fn compute_media_dst_and_uv_rects(
     fit_mode: FitMode,
     crop: Crop,
     clip_local_us: TimeUs,
+    sig: AudioSignalSnapshot,
 ) -> ([f32; 4], [f32; 4]) {
     let u0 = crop.left.clamp(0.0, 0.99);
     let u1 = (1.0 - crop.right.clamp(0.0, 0.99)).max(u0 + 0.01);
@@ -454,12 +472,12 @@ fn compute_media_dst_and_uv_rects(
     let eff_src_h = ((f64::from(src_h) * (v1 - v0)).round() as u32).max(1);
 
     let (base_w, base_h) = fit_dimensions(eff_src_w, eff_src_h, dst_w, dst_h, fit_mode);
-    let scale = transform.scale.evaluate_at(clip_local_us).max(0.01);
+    let scale = transform.scale.evaluate_modulated(clip_local_us, sig).max(0.01);
     let draw_w = base_w * scale;
     let draw_h = base_h * scale;
 
-    let cx = transform.x.evaluate_at(clip_local_us) * f64::from(dst_w);
-    let cy = transform.y.evaluate_at(clip_local_us) * f64::from(dst_h);
+    let cx = transform.x.evaluate_modulated(clip_local_us, sig) * f64::from(dst_w);
+    let cy = transform.y.evaluate_modulated(clip_local_us, sig) * f64::from(dst_h);
 
     let x0 = ((cx - draw_w * 0.5) / f64::from(dst_w)) as f32;
     let y0 = ((cy - draw_h * 0.5) / f64::from(dst_h)) as f32;
@@ -1414,8 +1432,9 @@ impl UnifiedCompositor {
         dst_view: &wgpu::TextureView,
     ) {
         let clip_local_us = (time_us - clip.start_us).max(0);
+        let sig = audio_signals_at(audio, time_us);
         let transform = clip.transform.clone().unwrap_or_default();
-        let opacity = transform.opacity.evaluate_at(clip_local_us).clamp(0.0, 1.0) as f32;
+        let opacity = transform.opacity.evaluate_modulated(clip_local_us, sig).clamp(0.0, 1.0) as f32;
         if opacity <= 0.0001 {
             return;
         }
@@ -1434,6 +1453,7 @@ impl UnifiedCompositor {
                         fit,
                         crop,
                         clip_local_us,
+                        sig,
                     );
                     self.encode_blit_pass(
                         encoder,
@@ -1452,13 +1472,13 @@ impl UnifiedCompositor {
                     if let Some(entry) =
                         self.lookup_cached_text(text_cfg, target_width, target_height)
                     {
-                        let scale = transform.scale.evaluate_at(clip_local_us).max(0.01) as f32;
+                        let scale = transform.scale.evaluate_modulated(clip_local_us, sig).max(0.01) as f32;
                         let tw = target_width as f32;
                         let th = target_height as f32;
                         let ew = entry.width as f32 * scale;
                         let eh = entry.height as f32 * scale;
-                        let cx = transform.x.evaluate_at(clip_local_us) as f32 * tw;
-                        let cy = transform.y.evaluate_at(clip_local_us) as f32 * th;
+                        let cx = transform.x.evaluate_modulated(clip_local_us, sig) as f32 * tw;
+                        let cy = transform.y.evaluate_modulated(clip_local_us, sig) as f32 * th;
                         let x0 = (cx - ew * 0.5).round();
                         let y0 = (cy - eh * 0.5).round();
                         let dst_rect = [x0 / tw, y0 / th, (x0 + ew) / tw, (y0 + eh) / th];
@@ -1482,6 +1502,7 @@ impl UnifiedCompositor {
                         viz,
                         &transform,
                         clip_local_us,
+                        sig,
                         audio,
                         target_width,
                         target_height,
@@ -1531,20 +1552,21 @@ impl UnifiedCompositor {
         viz: &VisualizerConfig,
         transform: &Transform,
         clip_local_us: TimeUs,
+        sig: AudioSignalSnapshot,
         audio: &FrameAudioState,
         target_width: u32,
         target_height: u32,
         dst_view: &wgpu::TextureView,
     ) {
         let short_edge = f64::from(target_width.min(target_height));
-        let scale_factor = transform.scale.evaluate_at(clip_local_us).max(0.05);
+        let scale_factor = transform.scale.evaluate_modulated(clip_local_us, sig).max(0.05);
         let short_scale = scale_by_short_edge(1.0, target_width, target_height);
-        let opacity = transform.opacity.evaluate_at(clip_local_us).clamp(0.0, 1.0) as f32;
+        let opacity = transform.opacity.evaluate_modulated(clip_local_us, sig).clamp(0.0, 1.0) as f32;
         let primary = parse_hex_rgba_f32(&viz.primary_color);
         let secondary = parse_hex_rgba_f32(&viz.secondary_color);
-        let cx = transform.x.evaluate_at(clip_local_us) as f32;
-        let cy = transform.y.evaluate_at(clip_local_us) as f32;
-        let intensity = viz.intensity.evaluate_at(clip_local_us).max(0.0) as f32;
+        let cx = transform.x.evaluate_modulated(clip_local_us, sig) as f32;
+        let cy = transform.y.evaluate_modulated(clip_local_us, sig) as f32;
+        let intensity = viz.intensity.evaluate_modulated(clip_local_us, sig).max(0.0) as f32;
 
         match viz.style {
             VisualizerStyle::Spectrum => {

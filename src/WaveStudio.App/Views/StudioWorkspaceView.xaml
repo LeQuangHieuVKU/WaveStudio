@@ -80,6 +80,8 @@
                                 <MenuItem Header="Save as Template..." Command="{Binding SaveAsTemplateCommand}" />
                                 <MenuItem Header="Replace Project Audio..." Command="{Binding Assets.ReplaceProjectAudioCommand}" />
                                 <MenuItem Header="Import Lyrics (.lrc / .srt)..." Command="{Binding ImportLyricsCommand}" />
+                                <MenuItem Header="Lyrics Editor..." Command="{Binding OpenLyricsEditorCommand}" />
+                                <MenuItem Header="Import .viz / .aepx Template..." Command="{Binding ImportExternalProjectCommand}" />
                                 <MenuItem Header="AI Assistant (Local)..." Command="{Binding OpenAiAssistantCommand}" />
                                 <MenuItem Header="Collect Media into Project" Command="{Binding Assets.CollectMediaIntoProjectCommand}" />
                                 <MenuItem Header="Batch Relink Missing Media..." Command="{Binding Assets.BatchRelinkFromFolderCommand}" />

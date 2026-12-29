@@ -76,6 +76,12 @@ public sealed partial class InspectorShellViewModel : ObservableObject
     public IReadOnlyList<TextFontWeight> AvailableFontWeights { get; } = [TextFontWeight.Regular, TextFontWeight.Medium, TextFontWeight.SemiBold, TextFontWeight.Bold];
     public IReadOnlyList<TextAlignment> AvailableTextAlignments { get; } = [TextAlignment.Left, TextAlignment.Center, TextAlignment.Right];
     public IReadOnlyList<EasingKind> AvailableEasings { get; } = [EasingKind.Linear, EasingKind.EaseIn, EasingKind.EaseOut, EasingKind.EaseInOut];
+    public IReadOnlyList<string> AvailableModulationTargets { get; } = ["Scale", "Opacity"];
+    public IReadOnlyList<string> AvailableModulationSources { get; } = ["None", "AudioBass", "AudioMid", "AudioTreble", "FullSpectrum", "Beat"];
+
+    [ObservableProperty] private string _audioModulationTarget = "Scale";
+    [ObservableProperty] private string _audioModulationSource = "None";
+    [ObservableProperty] private double _audioModulationAmount = 0.25;
     public IReadOnlyList<string> AvailableFontFamilies { get; } = ["Segoe UI", "Segoe UI Variable Display", "Cascadia Mono", "Consolas", "Arial", "Impact"];
 
     public ObservableCollection<EffectTargetTrackOption> AvailableTargetTracks { get; } = [];
@@ -434,6 +440,7 @@ public sealed partial class InspectorShellViewModel : ObservableObject
             + (clip.Transform?.Scale.Keyframes.Count ?? 0)
             + (clip.Transform?.Opacity.Keyframes.Count ?? 0);
         TransformKeyframeSummary = kfCount == 0 ? "No keyframes" : $"{kfCount} keyframe(s)";
+        SyncModulationFromTransform(clip.Transform);
         ClipFitMode = clip.FitMode ?? FitMode.Cover;
         CropTop = Math.Round((clip.Crop?.Top ?? 0.0) * 100.0, 1);
         CropRight = Math.Round((clip.Crop?.Right ?? 0.0) * 100.0, 1);
@@ -569,6 +576,53 @@ public sealed partial class InspectorShellViewModel : ObservableObject
 
     // --- Discrete Combo/Checkbox Property Commits ---
     partial void OnClipFitModeChanged(FitMode value) { if (!_syncingFromModel) CommitTransform(); }
+    partial void OnAudioModulationTargetChanged(string value)
+    {
+        if (!_syncingFromModel && SelectedClip is not null)
+        {
+            _syncingFromModel = true;
+            try { SyncModulationFromTransform(SelectedClip.Transform); }
+            finally { _syncingFromModel = false; }
+        }
+    }
+    partial void OnAudioModulationSourceChanged(string value) { if (!_syncingFromModel) CommitAudioModulation(); }
+
+    private void SyncModulationFromTransform(Transform2D? tr)
+    {
+        ModulatedFloat? channel = AudioModulationTarget == "Opacity" ? tr?.Opacity : tr?.Scale;
+        FloatModulation? mod = channel?.Modulations.FirstOrDefault();
+        AudioModulationSource = mod is not null ? mod.Source.ToString() : "None";
+        AudioModulationAmount = mod is not null ? Math.Round(mod.Amount, 2) : 0.25;
+    }
+
+    [RelayCommand]
+    public void CommitAudioModulation()
+    {
+        if (_project is null || _commandHistory is null || SelectedClip is null || !HasTransformSection) return;
+
+        string target = AudioModulationTarget;
+        string source = AudioModulationSource;
+        double amount = Math.Clamp(AudioModulationAmount, -2.0, 2.0);
+        _commandHistory.Execute(new UpdateClipPropertiesCommand(_project, SelectedClip, $"Audio Link {target} '{SelectedClip.Name}'", c =>
+        {
+            c.Transform ??= new Transform2D();
+            ModulatedFloat channel = target == "Opacity" ? c.Transform.Opacity : c.Transform.Scale;
+            channel.Modulations.Clear();
+            if (!string.Equals(source, "None", StringComparison.OrdinalIgnoreCase) &&
+                Enum.TryParse<AudioModulationSource>(source, ignoreCase: true, out AudioModulationSource parsed))
+            {
+                channel.Modulations.Add(new FloatModulation
+                {
+                    Source = parsed,
+                    Amount = amount,
+                    Min = target == "Opacity" ? 0.0 : 0.05,
+                    Max = target == "Opacity" ? 1.0 : 5.0
+                });
+            }
+        }));
+
+        _onProjectMutated?.Invoke();
+    }
     partial void OnClipTimingBehaviorChanged(TimingBehavior value)
     {
         if (_syncingFromModel || _project is null || _commandHistory is null || SelectedClip is null) return;

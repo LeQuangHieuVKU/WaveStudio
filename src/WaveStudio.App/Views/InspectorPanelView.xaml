@@ -109,6 +109,33 @@
                                 </WrapPanel>
                             </StackPanel>
                         </Border>
+                        <!-- Universal Audio Modulation Link (Preview == Export) -->
+                        <Border Background="{DynamicResource Surface.PanelElevated}"
+                                BorderBrush="{DynamicResource Border.Subtle}"
+                                BorderThickness="1"
+                                CornerRadius="{DynamicResource Radius.SM}"
+                                Padding="8,6"
+                                Margin="0,6,0,0">
+                            <StackPanel>
+                                <TextBlock Text="AUDIO LINK (MODULATION)" Style="{DynamicResource Type.Section}" Margin="0,0,0,6" />
+                                <Grid Margin="0,0,0,6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="86" />
+                                        <ColumnDefinition Width="6" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <ComboBox Grid.Column="0" Height="24" MinHeight="24"
+                                              ItemsSource="{Binding Inspector.AvailableModulationTargets}"
+                                              SelectedItem="{Binding Inspector.AudioModulationTarget}" />
+                                    <ComboBox Grid.Column="2" Height="24" MinHeight="24"
+                                              ItemsSource="{Binding Inspector.AvailableModulationSources}"
+                                              SelectedItem="{Binding Inspector.AudioModulationSource}" />
+                                </Grid>
+                                <controls:LabeledScrubSlider Label="Amount" Minimum="-1.5" Maximum="1.5" Step="0.05" DecimalPlaces="2"
+                                                             Value="{Binding Inspector.AudioModulationAmount, Mode=TwoWay}"
+                                                             ValueCommitted="OnAudioModulationCommitted" />
+                            </StackPanel>
+                        </Border>
                         <StackPanel Visibility="{Binding Inspector.HasCropSection, Converter={StaticResource BoolToVis}}" Margin="0,6,0,0">
                             <TextBlock Text="Fit Mode" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
                             <ComboBox ItemsSource="{Binding Inspector.AvailableFitModes}" SelectedItem="{Binding Inspector.ClipFitMode}" />

@@ -53,6 +53,7 @@
                                 <MenuItem Header="Vignette Effect" Command="{Binding Timeline.AddQuickClipCommand}" CommandParameter="Vignette" />
                                 <Separator />
                                 <MenuItem Header="Text &amp; Branding" Command="{Binding Timeline.AddQuickClipCommand}" CommandParameter="Text" />
+                                <MenuItem Header="Lyrics Editor..." Command="{Binding OpenLyricsEditorCommand}" />
                                 <MenuItem Header="Import Lyrics (.lrc / .srt)..." Command="{Binding ImportLyricsCommand}" />
                             </ContextMenu>
                         </Button.ContextMenu>

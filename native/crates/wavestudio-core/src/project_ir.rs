@@ -242,6 +242,14 @@ pub struct ModulatedFloat {
     pub keyframes: Vec<KeyframeEntry>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct AudioSignalSnapshot {
+    pub bass: f64,
+    pub mid: f64,
+    pub treble: f64,
+    pub beat_pulse: f64,
+}
+
 impl ModulatedFloat {
     pub fn constant(value: f64) -> Self {
         Self {
@@ -253,6 +261,29 @@ impl ModulatedFloat {
 
     pub fn base_value(&self) -> f64 {
         self.value
+    }
+
+    /// Evaluates keyframed value plus any audio-reactive `modulations` deterministically
+    /// so Preview(T) == Export(T) for universal audio-bound numeric properties.
+    pub fn evaluate_modulated(&self, clip_local_us: TimeUs, audio: AudioSignalSnapshot) -> f64 {
+        let mut out = self.evaluate_at(clip_local_us);
+        for m in &self.modulations {
+            let sig = match m.source.as_str() {
+                "AudioBass" | "Bass" => audio.bass,
+                "AudioMid" | "Mid" => audio.mid,
+                "AudioTreble" | "Treble" => audio.treble,
+                "FullSpectrum" => (audio.bass + audio.mid + audio.treble) / 3.0,
+                "Beat" => audio.beat_pulse,
+                _ => 0.0,
+            };
+            out += sig * m.amount;
+            if let (Some(lo), Some(hi)) = (m.min, m.max) {
+                if lo <= hi {
+                    out = out.clamp(lo, hi);
+                }
+            }
+        }
+        out
     }
 
     /// Evaluates this parameter at `clip_local_us` using sorted keyframes and cubic easing.
@@ -1104,5 +1135,22 @@ mod tests {
         assert!((mf.evaluate_at(500_000) - 1.125).abs() < 1e-9);
         mf.keyframes[0].easing = Some("EaseOut".to_owned());
         assert!((mf.evaluate_at(500_000) - 1.875).abs() < 1e-9);
+
+        // Universal Audio Modulation parity with C# ModulatedFloat.EvaluateModulated
+        mf.keyframes[0].easing = Some("Linear".to_owned());
+        mf.modulations.push(ModulationEntry {
+            source: "AudioBass".to_owned(),
+            amount: 0.5,
+            min: Some(0.5),
+            max: Some(2.0),
+            smoothing: None,
+        });
+        let sig = AudioSignalSnapshot {
+            bass: 0.6,
+            mid: 0.0,
+            treble: 0.0,
+            beat_pulse: 0.0,
+        };
+        assert!((mf.evaluate_modulated(500_000, sig) - 1.8).abs() < 1e-9);
     }
 }
