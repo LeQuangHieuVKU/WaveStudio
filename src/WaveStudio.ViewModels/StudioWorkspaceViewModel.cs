@@ -417,6 +417,7 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
         }
 
         IsDirty = false;
+        CancelFastAutosave();
         DateTimeOffset now = DateTimeOffset.UtcNow;
         ProjectIndexEntry entry = new(
             ProjectId: Project.ProjectId,
@@ -695,9 +696,17 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
             return;
         }
 
+        HashSet<string> beforeClipIds = Project.Tracks.SelectMany(t => t.Clips).Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
         IUndoableCommand cmd = CreatorPresetLibrary.BuildApplyCommand(Project, preset, PlayheadUs);
         CommandHistory.Execute(cmd);
         OnProjectMutated();
+
+        Clip? added = Project.Tracks.SelectMany(t => t.Clips).FirstOrDefault(c => !beforeClipIds.Contains(c.Id));
+        if (added is not null)
+        {
+            Timeline.SelectClip(added.Id);
+        }
+
         _toastService.ShowSuccess("Preset Applied", preset.Name);
     }
 
@@ -754,8 +763,18 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
             return;
         }
 
+        HashSet<string> beforeClipIds = Project.Tracks.SelectMany(t => t.Clips).Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
         CommandHistory.Execute(cmd);
         OnProjectMutated();
+
+        Clip? added = Project.Tracks.OrderByDescending(t => t.ZOrder)
+            .SelectMany(t => t.Clips)
+            .FirstOrDefault(c => !beforeClipIds.Contains(c.Id) && c.Type is TrackType.Visualizer or TrackType.Text or TrackType.Image or TrackType.Video);
+        if (added is not null)
+        {
+            Timeline.SelectClip(added.Id);
+        }
+
         _toastService.ShowSuccess("AI Proposal Applied", $"{vm.SelectedProposal.Title} (Ctrl+Z to undo).");
     }
 
@@ -881,11 +900,79 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
     /// Live 60 FPS GPU preview while dragging/resizing a layer on PreviewOverlayCanvas,
     /// preserving exact pre-drag Transform so Commit records a clean single Undo step.
     /// </summary>
-    public void PreviewOverlayTransformLive(double normalizedX, double normalizedY, double normalizedScale)
+    public void SelectVisualClipAtNormalizedPoint(double nx, double ny)
+    {
+        long tUs = PlayheadUs;
+        foreach (Track track in Project.Tracks.OrderByDescending(t => t.ZOrder))
+        {
+            if (!track.IsVisible || track.IsLocked) continue;
+            if (track.Type is not (TrackType.Image or TrackType.Gif or TrackType.Video or TrackType.Visualizer or TrackType.Text))
+                continue;
+
+            foreach (Clip clip in track.Clips)
+            {
+                if (!clip.Enabled || tUs < clip.StartUs || tUs >= clip.EndUs) continue;
+                long localUs = Math.Max(0, tUs - clip.StartUs);
+                double cx = clip.Transform?.X.EvaluateAt(localUs) ?? 0.5;
+                double cy = clip.Transform?.Y.EvaluateAt(localUs) ?? 0.5;
+                double scale = Math.Clamp(clip.Transform?.Scale.EvaluateAt(localUs) ?? 1.0, 0.05, 5.0);
+                (double bw, double bh) = clip.Type switch
+                {
+                    TrackType.Image or TrackType.Gif or TrackType.Video => (0.92, 0.92),
+                    TrackType.Text => (0.55, 0.16),
+                    _ => (0.55, 0.55)
+                };
+                double halfW = Math.Max(0.04, bw * scale * 0.5);
+                double halfH = Math.Max(0.04, bh * scale * 0.5);
+                if (Math.Abs(nx - cx) <= halfW && Math.Abs(ny - cy) <= halfH)
+                {
+                    Timeline.SelectClip(clip.Id);
+                    return;
+                }
+            }
+        }
+
+        Timeline.SelectClip(null);
+    }
+
+    public void PreviewTransformSlidersLive()
     {
         Clip? clip = Inspector.SelectedClip;
-        if (clip is null) return;
+        if (clip is null || !Inspector.HasTransformSection) return;
 
+        EnsureLiveDragOriginCaptured(clip);
+        clip.Transform ??= new Transform2D();
+        long localUs = Math.Max(0, PlayheadUs - clip.StartUs);
+        double x = Math.Clamp(Inspector.PosX, 0.0, 1.0);
+        double y = Math.Clamp(Inspector.PosY, 0.0, 1.0);
+        double s = Math.Clamp(Inspector.ScalePercent / 100.0, 0.05, 5.0);
+        double o = Math.Clamp(Inspector.OpacityPercent / 100.0, 0.0, 1.0);
+
+        if (clip.Transform.X.Keyframes.Count > 0) clip.Transform.X.UpsertKeyframe(localUs, x, Inspector.SelectedKeyframeEasing);
+        else clip.Transform.X.Value = x;
+        if (clip.Transform.Y.Keyframes.Count > 0) clip.Transform.Y.UpsertKeyframe(localUs, y, Inspector.SelectedKeyframeEasing);
+        else clip.Transform.Y.Value = y;
+        if (clip.Transform.Scale.Keyframes.Count > 0) clip.Transform.Scale.UpsertKeyframe(localUs, s, Inspector.SelectedKeyframeEasing);
+        else clip.Transform.Scale.Value = s;
+        if (clip.Transform.Opacity.Keyframes.Count > 0) clip.Transform.Opacity.UpsertKeyframe(localUs, o, Inspector.SelectedKeyframeEasing);
+        else clip.Transform.Opacity.Value = o;
+
+        OverlayX = x;
+        OverlayY = y;
+        OverlayScale = s;
+        ProjectRevision++;
+        PushSnapshotToEngine();
+    }
+
+    public void CommitTransformFromInspector()
+    {
+        RestoreLiveDragOrigin();
+        Inspector.CommitTransform();
+        SyncPreviewOverlayFromSelection();
+    }
+
+    private void EnsureLiveDragOriginCaptured(Clip clip)
+    {
         if (!ReferenceEquals(_liveDragOriginClip, clip))
         {
             _liveDragOriginClip = clip;
@@ -898,7 +985,24 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
                 Opacity = clip.Transform.Opacity.Clone()
             };
         }
+    }
 
+    private void RestoreLiveDragOrigin()
+    {
+        if (_liveDragOriginClip is not null && _liveDragOriginTransform is not null)
+        {
+            _liveDragOriginClip.Transform = _liveDragOriginTransform;
+            _liveDragOriginClip = null;
+            _liveDragOriginTransform = null;
+        }
+    }
+
+    public void PreviewOverlayTransformLive(double normalizedX, double normalizedY, double normalizedScale)
+    {
+        Clip? clip = Inspector.SelectedClip;
+        if (clip is null) return;
+
+        EnsureLiveDragOriginCaptured(clip);
         clip.Transform ??= new Transform2D();
         long localUs = Math.Max(0, PlayheadUs - clip.StartUs);
         double x = Math.Clamp(normalizedX, 0.0, 1.0);
@@ -918,13 +1022,7 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
 
     public void CommitPreviewOverlayTransform(double normalizedX, double normalizedY, double normalizedScale)
     {
-        if (_liveDragOriginClip is not null && _liveDragOriginTransform is not null)
-        {
-            _liveDragOriginClip.Transform = _liveDragOriginTransform;
-            _liveDragOriginClip = null;
-            _liveDragOriginTransform = null;
-        }
-
+        RestoreLiveDragOrigin();
         Inspector.CommitPreviewOverlayTransform(normalizedX, normalizedY, normalizedScale);
         SyncPreviewOverlayFromSelection();
     }
@@ -1050,6 +1148,8 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
         }
     }
 
+    private CancellationTokenSource? _fastAutosaveCts;
+
     private void OnProjectMutated()
     {
         IsDirty = true;
@@ -1063,6 +1163,41 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
         Inspector.RefreshFromProject();
         UpdateDerivedProperties();
         PushSnapshotToEngine();
+        ScheduleFastAutosave();
+    }
+
+    private void ScheduleFastAutosave()
+    {
+        CancelFastAutosave();
+        if (string.IsNullOrWhiteSpace(ProjectDirectory) || !Directory.Exists(ProjectDirectory)) return;
+
+        CancellationTokenSource cts = new();
+        _fastAutosaveCts = cts;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(3), cts.Token);
+                if (!cts.IsCancellationRequested && IsDirty)
+                {
+                    _projectSaver.SaveAutosave(ProjectDirectory, Project);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // Superseded by newer edit or explicit Save.
+            }
+        });
+    }
+
+    private void CancelFastAutosave()
+    {
+        if (_fastAutosaveCts is not null)
+        {
+            _fastAutosaveCts.Cancel();
+            _fastAutosaveCts.Dispose();
+            _fastAutosaveCts = null;
+        }
     }
 
     private void OnCommandHistoryStateChanged(object? sender, EventArgs e)
@@ -1126,6 +1261,7 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
 
     public void Dispose()
     {
+        CancelFastAutosave();
         if (IsPlaying)
         {
             TryEngineCall(() => _engineBridge?.Stop());

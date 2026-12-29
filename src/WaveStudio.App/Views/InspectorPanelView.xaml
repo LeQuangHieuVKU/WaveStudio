@@ -73,73 +73,68 @@
                                                   Visibility="{Binding Inspector.HasTransformSection, Converter={StaticResource BoolToVis}}">
                     <StackPanel>
                         <controls:LabeledScrubSlider Label="Position X" Minimum="0" Maximum="1" Step="0.01" DecimalPlaces="2"
-                                                     Value="{Binding Inspector.PosX, Mode=TwoWay}" ValueCommitted="OnTransformCommitted" />
+                                                     Value="{Binding Inspector.PosX, Mode=TwoWay}" PreviewValueChanged="OnTransformPreviewChanged" ValueCommitted="OnTransformCommitted" />
                         <controls:LabeledScrubSlider Label="Position Y" Minimum="0" Maximum="1" Step="0.01" DecimalPlaces="2"
-                                                     Value="{Binding Inspector.PosY, Mode=TwoWay}" ValueCommitted="OnTransformCommitted" />
+                                                     Value="{Binding Inspector.PosY, Mode=TwoWay}" PreviewValueChanged="OnTransformPreviewChanged" ValueCommitted="OnTransformCommitted" />
                         <controls:LabeledScrubSlider Label="Scale" Minimum="5" Maximum="500" Step="1" DecimalPlaces="0" UnitSuffix="%"
-                                                     Value="{Binding Inspector.ScalePercent, Mode=TwoWay}" ValueCommitted="OnTransformCommitted" />
+                                                     Value="{Binding Inspector.ScalePercent, Mode=TwoWay}" PreviewValueChanged="OnTransformPreviewChanged" ValueCommitted="OnTransformCommitted" />
                         <controls:LabeledScrubSlider Label="Opacity" Minimum="0" Maximum="100" Step="1" DecimalPlaces="0" UnitSuffix="%"
-                                                     Value="{Binding Inspector.OpacityPercent, Mode=TwoWay}" ValueCommitted="OnTransformCommitted" />
-                        <!-- Keyframe Controls at Playhead -->
-                        <Border Background="{DynamicResource Surface.PanelElevated}"
-                                BorderBrush="{DynamicResource Border.Subtle}"
-                                BorderThickness="1"
-                                CornerRadius="{DynamicResource Radius.SM}"
-                                Padding="8,6"
-                                Margin="0,6,0,0">
-                            <StackPanel>
-                                <Grid Margin="0,0,0,6">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="{Binding Inspector.TransformKeyframeSummary}" Style="{DynamicResource Type.MonoSmall}" VerticalAlignment="Center" />
-                                    <ComboBox Grid.Column="1" Width="96" Height="22" MinHeight="22"
-                                              ItemsSource="{Binding Inspector.AvailableEasings}"
-                                              SelectedItem="{Binding Inspector.SelectedKeyframeEasing}" />
-                                </Grid>
-                                <WrapPanel>
-                                    <Button Style="{DynamicResource Button.Secondary}" Content="+/- X" Height="22" MinHeight="22" Padding="6,0" Margin="0,0,4,0" Command="{Binding Inspector.ToggleTransformKeyframeCommand}" CommandParameter="X" />
-                                    <Button Style="{DynamicResource Button.Secondary}" Content="+/- Y" Height="22" MinHeight="22" Padding="6,0" Margin="0,0,4,0" Command="{Binding Inspector.ToggleTransformKeyframeCommand}" CommandParameter="Y" />
-                                    <Button Style="{DynamicResource Button.Secondary}" Content="+/- Scale" Height="22" MinHeight="22" Padding="6,0" Margin="0,0,4,0" Command="{Binding Inspector.ToggleTransformKeyframeCommand}" CommandParameter="Scale" />
-                                    <Button Style="{DynamicResource Button.Secondary}" Content="+/- Opacity" Height="22" MinHeight="22" Padding="6,0" Margin="0,0,4,0" Command="{Binding Inspector.ToggleTransformKeyframeCommand}" CommandParameter="Opacity" />
-                                    <Button Style="{DynamicResource Button.Ghost}" Content="&lt; KF" Height="22" MinHeight="22" Padding="5,0" Margin="0,0,2,0" ToolTip="Jump to Previous Keyframe" Command="{Binding Inspector.JumpToPreviousKeyframeCommand}" />
-                                    <Button Style="{DynamicResource Button.Ghost}" Content="KF &gt;" Height="22" MinHeight="22" Padding="5,0" Margin="0,0,2,0" ToolTip="Jump to Next Keyframe" Command="{Binding Inspector.JumpToNextKeyframeCommand}" />
-                                    <Button Style="{DynamicResource Button.Ghost}" Content="Clear" Height="22" MinHeight="22" Padding="6,0" Command="{Binding Inspector.ClearTransformKeyframesCommand}" />
-                                </WrapPanel>
-                            </StackPanel>
-                        </Border>
-                        <!-- Universal Audio Modulation Link (Preview == Export) -->
-                        <Border Background="{DynamicResource Surface.PanelElevated}"
-                                BorderBrush="{DynamicResource Border.Subtle}"
-                                BorderThickness="1"
-                                CornerRadius="{DynamicResource Radius.SM}"
-                                Padding="8,6"
-                                Margin="0,6,0,0">
-                            <StackPanel>
-                                <TextBlock Text="AUDIO LINK (MODULATION)" Style="{DynamicResource Type.Section}" Margin="0,0,0,6" />
-                                <Grid Margin="0,0,0,6">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="86" />
-                                        <ColumnDefinition Width="6" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <ComboBox Grid.Column="0" Height="24" MinHeight="24"
-                                              ItemsSource="{Binding Inspector.AvailableModulationTargets}"
-                                              SelectedItem="{Binding Inspector.AudioModulationTarget}" />
-                                    <ComboBox Grid.Column="2" Height="24" MinHeight="24"
-                                              ItemsSource="{Binding Inspector.AvailableModulationSources}"
-                                              SelectedItem="{Binding Inspector.AudioModulationSource}" />
-                                </Grid>
-                                <controls:LabeledScrubSlider Label="Amount" Minimum="-1.5" Maximum="1.5" Step="0.05" DecimalPlaces="2"
-                                                             Value="{Binding Inspector.AudioModulationAmount, Mode=TwoWay}"
-                                                             ValueCommitted="OnAudioModulationCommitted" />
-                            </StackPanel>
-                        </Border>
+                                                     Value="{Binding Inspector.OpacityPercent, Mode=TwoWay}" PreviewValueChanged="OnTransformPreviewChanged" ValueCommitted="OnTransformCommitted" />
                         <StackPanel Visibility="{Binding Inspector.HasCropSection, Converter={StaticResource BoolToVis}}" Margin="0,6,0,0">
                             <TextBlock Text="Fit Mode" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
                             <ComboBox ItemsSource="{Binding Inspector.AvailableFitModes}" SelectedItem="{Binding Inspector.ClipFitMode}" />
                         </StackPanel>
+                    </StackPanel>
+                </controls:InspectorSectionControl>
+
+                <!-- ANIMATION KEYFRAMES (Collapsed by default to keep Transform uncluttered) -->
+                <controls:InspectorSectionControl Title="ANIMATION KEYFRAMES"
+                                                  IsExpanded="False"
+                                                  Visibility="{Binding Inspector.HasTransformSection, Converter={StaticResource BoolToVis}}">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{Binding Inspector.TransformKeyframeSummary}" Style="{DynamicResource Type.MonoSmall}" VerticalAlignment="Center" />
+                            <ComboBox Grid.Column="1" Width="108" Height="26" MinHeight="26"
+                                      ItemsSource="{Binding Inspector.AvailableEasings}"
+                                      SelectedItem="{Binding Inspector.SelectedKeyframeEasing}" />
+                        </Grid>
+                        <WrapPanel>
+                            <Button Style="{DynamicResource Button.Secondary}" Content="Key X" Height="24" MinHeight="24" Padding="8,0" Margin="0,0,4,4" Command="{Binding Inspector.ToggleTransformKeyframeCommand}" CommandParameter="X" />
+                            <Button Style="{DynamicResource Button.Secondary}" Content="Key Y" Height="24" MinHeight="24" Padding="8,0" Margin="0,0,4,4" Command="{Binding Inspector.ToggleTransformKeyframeCommand}" CommandParameter="Y" />
+                            <Button Style="{DynamicResource Button.Secondary}" Content="Key Scale" Height="24" MinHeight="24" Padding="8,0" Margin="0,0,4,4" Command="{Binding Inspector.ToggleTransformKeyframeCommand}" CommandParameter="Scale" />
+                            <Button Style="{DynamicResource Button.Secondary}" Content="Key Opacity" Height="24" MinHeight="24" Padding="8,0" Margin="0,0,4,4" Command="{Binding Inspector.ToggleTransformKeyframeCommand}" CommandParameter="Opacity" />
+                            <Button Style="{DynamicResource Button.Ghost}" Content="Prev" Height="24" MinHeight="24" Padding="7,0" Margin="0,0,4,4" ToolTip="Jump to Previous Keyframe" Command="{Binding Inspector.JumpToPreviousKeyframeCommand}" />
+                            <Button Style="{DynamicResource Button.Ghost}" Content="Next" Height="24" MinHeight="24" Padding="7,0" Margin="0,0,4,4" ToolTip="Jump to Next Keyframe" Command="{Binding Inspector.JumpToNextKeyframeCommand}" />
+                            <Button Style="{DynamicResource Button.Ghost}" Content="Clear" Height="24" MinHeight="24" Padding="7,0" Margin="0,0,0,4" Command="{Binding Inspector.ClearTransformKeyframesCommand}" />
+                        </WrapPanel>
+                    </StackPanel>
+                </controls:InspectorSectionControl>
+
+                <!-- UNIVERSAL AUDIO MODULATION LINK (Collapsed by default) -->
+                <controls:InspectorSectionControl Title="AUDIO LINK (MODULATION)"
+                                                  IsExpanded="False"
+                                                  Visibility="{Binding Inspector.HasTransformSection, Converter={StaticResource BoolToVis}}">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="90" />
+                                <ColumnDefinition Width="6" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <ComboBox Grid.Column="0" Height="26" MinHeight="26"
+                                      ItemsSource="{Binding Inspector.AvailableModulationTargets}"
+                                      SelectedItem="{Binding Inspector.AudioModulationTarget}" />
+                            <ComboBox Grid.Column="2" Height="26" MinHeight="26"
+                                      ItemsSource="{Binding Inspector.AvailableModulationSources}"
+                                      SelectedItem="{Binding Inspector.AudioModulationSource}" />
+                        </Grid>
+                        <controls:LabeledScrubSlider Label="Amount" Minimum="-1.5" Maximum="1.5" Step="0.05" DecimalPlaces="2"
+                                                     Value="{Binding Inspector.AudioModulationAmount, Mode=TwoWay}"
+                                                     ValueCommitted="OnAudioModulationCommitted" />
                     </StackPanel>
                 </controls:InspectorSectionControl>
 

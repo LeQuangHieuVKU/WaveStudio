@@ -11,11 +11,13 @@ public partial class InspectorPanelView : UserControl
         InitializeComponent();
     }
 
-    private InspectorShellViewModel? Inspector => (DataContext as StudioWorkspaceViewModel)?.Inspector;
+    private StudioWorkspaceViewModel? Workspace => DataContext as StudioWorkspaceViewModel;
+    private InspectorShellViewModel? Inspector => Workspace?.Inspector;
 
     private void OnProjectNameLostFocus(object sender, KeyboardFocusChangedEventArgs e) => Inspector?.CommitProjectName();
     private void OnTrackNameLostFocus(object sender, KeyboardFocusChangedEventArgs e) => Inspector?.CommitTrackName();
-    private void OnTransformCommitted(object? sender, double e) => Inspector?.CommitTransform();
+    private void OnTransformPreviewChanged(object? sender, double e) => Workspace?.PreviewTransformSlidersLive();
+    private void OnTransformCommitted(object? sender, double e) => Workspace?.CommitTransformFromInspector();
     private void OnAudioModulationCommitted(object? sender, double e) => Inspector?.CommitAudioModulation();
     private void OnPlaybackSpeedCommitted(object? sender, double e) => Inspector?.CommitPlaybackSpeed();
     private void OnVideoAudioCommitted(object? sender, double e) => Inspector?.CommitVideoAudio();

@@ -221,6 +221,7 @@ public sealed class PreviewOverlayCanvas : Canvas
         set => SetValue(EffectTargetBadgeTextProperty, value);
     }
 
+    public event EventHandler<Point>? CanvasClickRequested;
     public event EventHandler<PreviewTransformEventArgs>? TransformPreviewChanged;
     public event EventHandler<PreviewTransformEventArgs>? TransformCommitted;
 
@@ -404,16 +405,31 @@ public sealed class PreviewOverlayCanvas : Canvas
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonDown(e);
-        if (!HasSelection || IsSelectionLocked)
+        if (ActualWidth <= 0 || ActualHeight <= 0)
         {
             return;
         }
 
         Point pos = e.GetPosition(this);
-        DragHandle hit = HitTestSelection(pos);
+        DragHandle hit = (HasSelection && !IsSelectionLocked) ? HitTestSelection(pos) : DragHandle.None;
+
         if (hit == DragHandle.None)
         {
-            return;
+            // Direct click-to-select on Preview stage (selects topmost visible visual clip at point).
+            double nx = Math.Clamp(pos.X / ActualWidth, 0.0, 1.0);
+            double ny = Math.Clamp(pos.Y / ActualHeight, 0.0, 1.0);
+            CanvasClickRequested?.Invoke(this, new Point(nx, ny));
+
+            if (!HasSelection || IsSelectionLocked)
+            {
+                return;
+            }
+
+            hit = HitTestSelection(pos);
+            if (hit == DragHandle.None)
+            {
+                return;
+            }
         }
 
         _activeDrag = hit;

@@ -206,10 +206,10 @@ public sealed partial class AssetsPanelViewModel : ObservableObject
             "Images & GIF|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif|" +
             "Video|*.mp4;*.mov;*.mkv;*.webm";
 
-        string? picked = _filePicker.PickFile("Import Media Asset", filter);
-        if (!string.IsNullOrWhiteSpace(picked))
+        IReadOnlyList<string> picked = _filePicker.PickFiles("Import Media Assets", filter);
+        if (picked.Count > 0)
         {
-            await ImportFilesAsync([picked], addToTimeline: true);
+            await ImportFilesAsync(picked, addToTimeline: true);
         }
     }
 

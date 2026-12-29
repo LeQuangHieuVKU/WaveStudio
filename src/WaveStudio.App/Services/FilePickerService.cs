@@ -41,6 +41,24 @@ public sealed class FilePickerService : IFilePickerService
         return dialog.ShowDialog() == true ? dialog.FileName : null;
     }
 
+    public IReadOnlyList<string> PickFiles(string title, string filter, string? initialDirectory = null)
+    {
+        OpenFileDialog dialog = new()
+        {
+            Title = title,
+            Filter = filter,
+            CheckFileExists = true,
+            Multiselect = true
+        };
+
+        if (!string.IsNullOrWhiteSpace(initialDirectory) && Directory.Exists(initialDirectory))
+        {
+            dialog.InitialDirectory = initialDirectory;
+        }
+
+        return dialog.ShowDialog() == true ? dialog.FileNames : [];
+    }
+
     public string? PickSaveFile(string title, string filter, string? defaultFileName = null, string? initialDirectory = null)
     {
         SaveFileDialog dialog = new()
