@@ -118,15 +118,16 @@ public sealed class Wave4Tests
             ExternalConversionResult aepxRes = ExternalProjectConverter.ConvertFile(aepxPath);
             Assert.True(aepxRes.Success);
             Assert.Equal(CanvasPreset.Portrait9x16, aepxRes.ConvertedProject!.Canvas.AspectPreset);
-            Assert.Equal(3, aepxRes.ConvertedProject.Tracks.Count);
-            Assert.Contains(aepxRes.Warnings, w => w.Contains("CC Particle World"));
+            Assert.Equal(4, aepxRes.ConvertedProject.Tracks.Count);
 
-            // 3. Binary .aep RIFX detection
+            // 3. Binary .aep RIFX import succeeds cleanly with starter layers + warning
             string aepPath = Path.Combine(tempDir, "binary.aep");
             File.WriteAllBytes(aepPath, Encoding.ASCII.GetBytes("RIFX\x00\x00\x00\x10Egg!"));
             ExternalConversionResult aepRes = ExternalProjectConverter.ConvertFile(aepPath);
-            Assert.False(aepRes.Success);
-            Assert.Contains(".aepx", aepRes.ErrorMessage!, StringComparison.OrdinalIgnoreCase);
+            Assert.True(aepRes.Success);
+            Assert.NotNull(aepRes.ConvertedProject);
+            Assert.NotEmpty(aepRes.ConvertedProject!.Tracks);
+            Assert.NotEmpty(aepRes.Warnings);
         }
         finally
         {

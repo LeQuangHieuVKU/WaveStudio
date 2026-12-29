@@ -210,14 +210,28 @@
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
-                <Button Grid.Row="0"
-                        Style="{DynamicResource Button.Secondary}"
-                        Height="28"
-                        Margin="8,8,8,6"
-                        Command="{Binding SaveSelectedClipAsPresetCommand}"
-                        ToolTip="Save the currently selected Visualizer, Effect, or Text clip as a reusable preset">
-                    <TextBlock Text="+ Save Selected Clip as Preset" VerticalAlignment="Center" />
-                </Button>
+                <Grid Grid.Row="0" Margin="8,8,8,6">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="6" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Button Grid.Column="0"
+                            Style="{DynamicResource Button.Secondary}"
+                            Height="28"
+                            Command="{Binding SaveSelectedClipAsPresetCommand}"
+                            ToolTip="Save the currently selected Visualizer, Effect, or Text clip as a reusable preset">
+                        <TextBlock Text="+ Save Preset" VerticalAlignment="Center" />
+                    </Button>
+                    <Button Grid.Column="2"
+                            Style="{DynamicResource Button.Secondary}"
+                            Height="28"
+                            Padding="8,0"
+                            Command="{Binding ImportExternalProjectCommand}"
+                            ToolTip="Import Avee Player (.viz) or After Effects (.aep / .aepx) template">
+                        <TextBlock Text="Import .viz / .aep" VerticalAlignment="Center" />
+                    </Button>
+                </Grid>
 
                 <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="6,0,6,6">
                     <ItemsControl ItemsSource="{Binding Presets}">

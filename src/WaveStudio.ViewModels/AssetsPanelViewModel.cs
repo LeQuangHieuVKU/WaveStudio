@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.Input;
 using WaveStudio.Core.Abstractions;
 using WaveStudio.Core.Commands;
 using WaveStudio.Core.Common;
+using WaveStudio.Core.Import;
 using WaveStudio.Core.Media;
 using WaveStudio.Core.Models;
 using WaveStudio.Core.Timeline;
@@ -96,6 +97,7 @@ public sealed partial class AssetsPanelViewModel : ObservableObject
     private readonly Action _onProjectMutated;
     private readonly Action<MediaAsset> _onAddAssetToTimeline;
     private readonly Func<string?, Task> _onAudioAssetUpdated;
+    private readonly Func<string, Task>? _onImportExternalProject;
 
     private readonly List<AssetRowViewModel> _allRows = [];
 
@@ -111,7 +113,8 @@ public sealed partial class AssetsPanelViewModel : ObservableObject
         IToastService toastService,
         Action onProjectMutated,
         Action<MediaAsset> onAddAssetToTimeline,
-        Func<string?, Task> onAudioAssetUpdated)
+        Func<string?, Task> onAudioAssetUpdated,
+        Func<string, Task>? onImportExternalProject = null)
     {
         _project = project;
         _projectDir = projectDir;
@@ -125,6 +128,7 @@ public sealed partial class AssetsPanelViewModel : ObservableObject
         _onProjectMutated = onProjectMutated;
         _onAddAssetToTimeline = onAddAssetToTimeline;
         _onAudioAssetUpdated = onAudioAssetUpdated;
+        _onImportExternalProject = onImportExternalProject;
 
         Refresh();
     }
@@ -201,10 +205,11 @@ public sealed partial class AssetsPanelViewModel : ObservableObject
     public async Task ImportMediaAsync()
     {
         const string filter =
-            "All Supported Media|*.mp3;*.wav;*.flac;*.ogg;*.m4a;*.aac;*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif;*.mp4;*.mov;*.mkv;*.webm|" +
+            "All Supported Files|*.mp3;*.wav;*.flac;*.ogg;*.m4a;*.aac;*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif;*.mp4;*.mov;*.mkv;*.webm;*.viz;*.aep;*.aepx|" +
             "Audio|*.mp3;*.wav;*.flac;*.ogg;*.m4a;*.aac|" +
             "Images & GIF|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif|" +
-            "Video|*.mp4;*.mov;*.mkv;*.webm";
+            "Video|*.mp4;*.mov;*.mkv;*.webm|" +
+            "Visualizer / AE Templates (*.viz, *.aep, *.aepx)|*.viz;*.aep;*.aepx";
 
         IReadOnlyList<string> picked = _filePicker.PickFiles("Import Media Assets", filter);
         if (picked.Count > 0)
@@ -228,6 +233,12 @@ public sealed partial class AssetsPanelViewModel : ObservableObject
             }
 
             string fullPath = Path.GetFullPath(rawPath.Trim());
+            if (ExternalProjectConverter.IsExternalProjectFile(fullPath) && _onImportExternalProject is not null)
+            {
+                await _onImportExternalProject(fullPath);
+                continue;
+            }
+
             MediaAssetType? classified = MediaTypeClassifier.ClassifyExtension(fullPath);
             if (classified is null)
             {

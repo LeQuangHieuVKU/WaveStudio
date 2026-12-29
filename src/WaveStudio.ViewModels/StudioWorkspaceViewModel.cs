@@ -210,7 +210,8 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
             _toastService,
             OnProjectMutated,
             asset => Timeline.DropAssetAt(asset, null, PlayheadUs),
-            assetId => Timeline.RefreshAudioAnalysisAsync(assetId));
+            assetId => Timeline.RefreshAudioAnalysisAsync(assetId),
+            ImportExternalProjectFileAsync);
 
         _durationUs = Math.Max(project.ComputeEntireProjectDurationUs(), 30_000_000);
         ReloadPresets();
@@ -821,14 +822,25 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
     public async Task ImportExternalProjectAsync()
     {
         string? file = _filePicker.PickFile(
-            "Import VIZ or After Effects XML (.viz, .aepx, .aep)",
-            "Visualizer / AE Projects (*.viz;*.aepx;*.aep)|*.viz;*.aepx;*.aep|All Files (*.*)|*.*");
+            "Import VIZ or After Effects (.viz, .aep, .aepx)",
+            "Visualizer / AE Projects (*.viz;*.aep;*.aepx)|*.viz;*.aep;*.aepx|All Files (*.*)|*.*");
         if (string.IsNullOrWhiteSpace(file) || !File.Exists(file))
         {
             return;
         }
 
-        ExternalConversionResult result = ExternalProjectConverter.ConvertFile(file);
+        await ImportExternalProjectFileAsync(file);
+    }
+
+    public async Task ImportExternalProjectFileAsync(string file)
+    {
+        if (string.IsNullOrWhiteSpace(file) || !File.Exists(file))
+        {
+            return;
+        }
+
+        string extractDir = Path.Combine(ProjectDirectory, "Assets");
+        ExternalConversionResult result = ExternalProjectConverter.ConvertFile(file, extractAssetsDirectory: extractDir);
         if (!result.Success)
         {
             await _dialogService.ShowMessageAsync($"Import {result.SourceFormat}", result.ErrorMessage ?? "Could not convert file.");
@@ -842,10 +854,21 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
             return;
         }
 
+        HashSet<string> beforeClipIds = Project.Tracks.SelectMany(t => t.Clips).Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
         CommandHistory.Execute(mergeCmd);
         OnProjectMutated();
+        Assets.Refresh();
+
+        Clip? added = Project.Tracks.OrderByDescending(t => t.ZOrder)
+            .SelectMany(t => t.Clips)
+            .FirstOrDefault(c => !beforeClipIds.Contains(c.Id) && c.Type is TrackType.Visualizer or TrackType.Text or TrackType.Image);
+        if (added is not null)
+        {
+            Timeline.SelectClip(added.Id);
+        }
+
         string summary = $"{result.ConvertedItems.Count} item(s) imported" +
-                         (result.Warnings.Count > 0 ? $" ({result.Warnings.Count} warning(s))" : string.Empty);
+                         (result.Warnings.Count > 0 ? $" — {result.Warnings[0]}" : string.Empty);
         _toastService.ShowSuccess($"Imported {result.SourceFormat}", summary);
     }
 
