@@ -279,6 +279,44 @@ public sealed class ProjectHubViewModelTests
         vm.RevertThemePreview();
         Assert.Equal(AppTheme.Dark, theme.CurrentTheme);
     }
+
+    [Fact]
+    public void ProjectCardViewModel_HasThumbnail_ReflectsThumbnailFileOnDisk()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"ws_thumb_{Guid.NewGuid():N}");
+        string thumbPath = Path.Combine(tempDir, "Thumbnails", "project.png");
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(thumbPath)!);
+            DateTimeOffset now = DateTimeOffset.UtcNow;
+            ProjectIndexEntry entry = new(
+                ProjectId: "p_thumb",
+                Name: "Thumb Test",
+                FolderPath: tempDir,
+                ProjectJsonPath: Path.Combine(tempDir, "project.json"),
+                ThumbnailPath: thumbPath,
+                AspectPreset: CanvasPreset.Landscape16x9,
+                Fps: 60,
+                DurationUs: 10_000_000,
+                HasMissingMedia: false,
+                CreatedAtUtc: now,
+                UpdatedAtUtc: now,
+                LastOpenedAtUtc: now);
+
+            ProjectCardViewModel card = new(entry);
+            Assert.False(card.HasThumbnail);
+
+            File.WriteAllBytes(thumbPath, [137, 80, 78, 71]);
+            Assert.True(card.HasThumbnail);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
 }
 
 internal sealed class TestHubHarness

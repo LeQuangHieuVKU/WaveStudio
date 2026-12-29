@@ -224,12 +224,26 @@ pub fn build_export_providers(
         .as_deref()
         .and_then(|id| engines.get(id).cloned());
 
+    let has_visible_video = project_state.tracks.iter().any(|t| {
+        t.is_visible
+            && t.clips
+                .iter()
+                .any(|c| c.enabled && c.clip_type == TrackType::Video)
+    });
+    let ffmpeg_exe = if has_visible_video {
+        crate::ensure_ffmpeg_paths(handle, "ws_export_start")
+            .ok()
+            .map(|p| p.ffmpeg_exe)
+    } else {
+        None
+    };
+
     let media_provider = {
         let mut media_guard = handle
             .media_cache
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        media_guard.build_owned_export_provider(project_state, project_dir)
+        media_guard.build_owned_export_provider(project_state, project_dir, ffmpeg_exe)
     };
 
     ExportSceneProviders {

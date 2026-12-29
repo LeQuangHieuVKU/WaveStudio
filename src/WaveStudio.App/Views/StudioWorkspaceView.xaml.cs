@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -55,6 +56,7 @@ public partial class StudioWorkspaceView : UserControl
         {
             _boundWorkspace.Layout.PropertyChanged -= OnLayoutPropertyChanged;
             _boundWorkspace.PreviewInvalidated -= OnPreviewInvalidated;
+            _boundWorkspace.ProjectSaved -= OnProjectSaved;
         }
 
         _boundWorkspace = DataContext as StudioWorkspaceViewModel;
@@ -63,6 +65,7 @@ public partial class StudioWorkspaceView : UserControl
         {
             _boundWorkspace.Layout.PropertyChanged += OnLayoutPropertyChanged;
             _boundWorkspace.PreviewInvalidated += OnPreviewInvalidated;
+            _boundWorkspace.ProjectSaved += OnProjectSaved;
             SyncLayoutGrid();
             TriggerPreviewRender();
         }
@@ -197,8 +200,24 @@ public partial class StudioWorkspaceView : UserControl
         }
     }
 
+    private void OnProjectSaved(object? sender, EventArgs e)
+    {
+        if (_boundWorkspace is null)
+        {
+            return;
+        }
+
+        string thumbPath = Path.Combine(_boundWorkspace.ProjectDirectory, "Thumbnails", "project.png");
+        Dispatcher.InvokeAsync(() => _previewSurface.SaveSnapshotPng(thumbPath));
+    }
+
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        if (_boundWorkspace is not null)
+        {
+            _boundWorkspace.ProjectSaved -= OnProjectSaved;
+        }
+
         _playbackPollTimer.Stop();
         StopAndDisposeRenderLoop();
     }

@@ -1666,3 +1666,175 @@ fn live_ffmpeg_7_1_1_two_pass_export_1080p30_auto_and_720p60_libx264_cancel_and_
     ws_engine_destroy(engine);
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn video_background_renders_in_preview_and_matches_export_provider() {
+    let Some((ffmpeg_exe, ffprobe_exe)) = find_project_ffmpeg_pair() else {
+        eprintln!("[skip] live FFmpeg 7.1.1 not found in tools/ffmpeg or WAVESTUDIO_FFMPEG_DIR");
+        return;
+    };
+
+    let dir = make_temp_dir("video_bg_parity");
+    let mp4_path = dir.join("bg_green.mp4");
+    let gen_status = std::process::Command::new(&ffmpeg_exe)
+        .args([
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=0x22AA55:s=160x90:r=30:d=1",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-t",
+            "1",
+        ])
+        .arg(&mp4_path)
+        .status()
+        .expect("spawn ffmpeg to generate green test mp4");
+    assert!(gen_status.success(), "ffmpeg failed generating test video");
+
+    let project_json = serde_json::json!({
+        "schemaVersion": 1,
+        "projectId": "video-bg-parity",
+        "name": "Video BG Parity",
+        "canvas": { "aspectPreset": "Landscape16x9", "width": 160, "height": 90, "fps": 30 },
+        "workArea": { "startUs": 0, "endUs": 1_000_000 },
+        "primaryAudioAssetId": null,
+        "assets": [{
+            "id": "asset_vid",
+            "type": "Video",
+            "displayName": "bg_green.mp4",
+            "path": "bg_green.mp4",
+            "pathMode": "Relative",
+            "durationUs": 1_000_000,
+            "width": 160,
+            "height": 90,
+            "fps": 30.0
+        }],
+        "tracks": [{
+            "id": "t_video",
+            "name": "Video BG",
+            "type": "Video",
+            "zOrder": 10,
+            "isVisible": true,
+            "isMuted": true,
+            "isLocked": false,
+            "clips": [{
+                "id": "c_video",
+                "name": "BG",
+                "type": "Video",
+                "assetId": "asset_vid",
+                "enabled": true,
+                "startUs": 0,
+                "durationUs": 2_000_000,
+                "sourceInUs": 0,
+                "sourceOutUs": 1_000_000,
+                "timingBehavior": "FixedDuration",
+                "endBehavior": "Loop",
+                "fitMode": "Cover",
+                "playbackSpeed": 1.0,
+                "transform": {
+                    "x": { "value": 0.5 },
+                    "y": { "value": 0.5 },
+                    "scale": { "value": 1.0 },
+                    "opacity": { "value": 1.0 }
+                }
+            }]
+        }]
+    })
+    .to_string();
+
+    let engine = create_engine();
+    let c_ffmpeg = CString::new(ffmpeg_exe.to_string_lossy().as_bytes()).unwrap();
+    let c_ffprobe = CString::new(ffprobe_exe.to_string_lossy().as_bytes()).unwrap();
+    assert_eq!(
+        ws_engine_set_ffmpeg_paths(engine, c_ffmpeg.as_ptr(), c_ffprobe.as_ptr()),
+        WsStatus::Ok
+    );
+
+    let c_dir = CString::new(dir.to_string_lossy().as_bytes()).unwrap();
+    assert_eq!(
+        ws_engine_apply_project_snapshot(
+            engine,
+            1,
+            project_json.as_ptr() as *const c_char,
+            project_json.len() as u64,
+            c_dir.as_ptr(),
+        ),
+        WsStatus::Ok
+    );
+
+    let w = 160u32;
+    let h = 90u32;
+    let mut out_stride = w * 4;
+    let mut preview_rgba = vec![0u8; (out_stride * h) as usize];
+    let mut meta = WsFrameMetadata::default();
+    assert_eq!(
+        ws_preview_render_frame(
+            engine,
+            500_000,
+            w,
+            h,
+            0, // RGBA8
+            preview_rgba.as_mut_ptr(),
+            preview_rgba.len(),
+            &mut out_stride,
+            &mut meta,
+        ),
+        WsStatus::Ok
+    );
+
+    let cx = ((h / 2) * out_stride + (w / 2) * 4) as usize;
+    let (r, g, b) = (preview_rgba[cx], preview_rgba[cx + 1], preview_rgba[cx + 2]);
+    assert!(
+        g > r.saturating_add(40) && g > b.saturating_add(40),
+        "expected green video background pixel at center, got RGB=({r},{g},{b})"
+    );
+
+    let project_state = EngineProjectState::from_json_str(&project_json).unwrap();
+    let providers = build_export_providers(
+        unsafe { &*engine },
+        &project_state,
+        &dir.to_string_lossy(),
+    );
+    let mut compositor = wavestudio_render::UnifiedCompositor::new(
+        wavestudio_render::AdapterMode::WarpSoftware,
+    )
+    .unwrap();
+    let mut export_rgba = vec![0u8; (out_stride * h) as usize];
+    compositor
+        .render_export_frame(
+            &project_state,
+            500_000,
+            &wavestudio_render::FrameAudioState::default(),
+            &providers.media_provider,
+            w,
+            h,
+            &mut export_rgba,
+        )
+        .unwrap();
+
+    let preview_hash = blake3::hash(&preview_rgba);
+    let export_hash = blake3::hash(&export_rgba);
+    if preview_hash != export_hash {
+        let max_diff = preview_rgba
+            .iter()
+            .zip(export_rgba.iter())
+            .map(|(a, b)| a.abs_diff(*b))
+            .max()
+            .unwrap_or(0);
+        assert!(
+            max_diff <= 2,
+            "preview/export video background diverged: max_diff={max_diff}, preview={preview_hash}, export={export_hash}"
+        );
+    }
+
+    drop(providers);
+    ws_engine_destroy(engine);
+    let _ = fs::remove_dir_all(&dir);
+}

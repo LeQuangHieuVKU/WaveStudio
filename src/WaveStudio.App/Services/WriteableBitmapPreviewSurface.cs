@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -91,6 +92,38 @@ public sealed class WriteableBitmapPreviewSurface : IPreviewSurface
                 _bitmap.Unlock();
             }
         });
+    }
+
+    public bool SaveSnapshotPng(string targetPath)
+    {
+        if (_disposed || _bitmap is null || _bitmap.PixelWidth <= 0 || _bitmap.PixelHeight <= 0 || string.IsNullOrWhiteSpace(targetPath))
+        {
+            return false;
+        }
+
+        try
+        {
+            string? dir = Path.GetDirectoryName(targetPath);
+            if (!string.IsNullOrWhiteSpace(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+
+            string tmpPath = targetPath + ".tmp";
+            PngBitmapEncoder encoder = new();
+            encoder.Frames.Add(BitmapFrame.Create(_bitmap));
+            using (FileStream fs = File.Create(tmpPath))
+            {
+                encoder.Save(fs);
+            }
+
+            File.Move(tmpPath, targetPath, overwrite: true);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     public void Clear()

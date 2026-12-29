@@ -28,6 +28,32 @@
                 </Grid.ColumnDefinitions>
 
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <!-- + Add Element (1-click Visualizer / Effect / Text) -->
+                    <Button x:Name="AddElementButton"
+                            Style="{DynamicResource Button.Primary}"
+                            Height="24"
+                            MinHeight="24"
+                            Padding="8,0"
+                            Click="OnAddElementButtonClick"
+                            Margin="0,0,6,0">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Style="{DynamicResource Icon.14}" Width="11" Height="11" Data="{DynamicResource Icon.Plus}" Fill="{DynamicResource Text.OnAccent}" Margin="0,0,4,0" />
+                            <TextBlock Text="Element" Style="{DynamicResource Type.Caption}" Foreground="{DynamicResource Text.OnAccent}" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <Button.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem Header="Circle Visualizer" Command="{Binding Timeline.AddQuickClipCommand}" CommandParameter="Circle" />
+                                <MenuItem Header="Spectrum Visualizer" Command="{Binding Timeline.AddQuickClipCommand}" CommandParameter="Spectrum" />
+                                <MenuItem Header="Waveform Visualizer" Command="{Binding Timeline.AddQuickClipCommand}" CommandParameter="Waveform" />
+                                <Separator />
+                                <MenuItem Header="Bass Pulse Effect" Command="{Binding Timeline.AddQuickClipCommand}" CommandParameter="BassPulse" />
+                                <MenuItem Header="Beat Flash Effect" Command="{Binding Timeline.AddQuickClipCommand}" CommandParameter="BeatFlash" />
+                                <Separator />
+                                <MenuItem Header="Text &amp; Branding" Command="{Binding Timeline.AddQuickClipCommand}" CommandParameter="Text" />
+                            </ContextMenu>
+                        </Button.ContextMenu>
+                    </Button>
+
                     <!-- + Add Track Dropdown -->
                     <Button x:Name="AddTrackButton"
                             Style="{DynamicResource Button.Secondary}"

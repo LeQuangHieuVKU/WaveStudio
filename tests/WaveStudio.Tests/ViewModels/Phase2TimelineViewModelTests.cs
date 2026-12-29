@@ -148,6 +148,38 @@ public sealed class Phase2TimelineViewModelTests
         Assert.Equal(1, engine.StopCalls);
     }
 
+    [Theory]
+    [InlineData("Circle", TrackType.Visualizer)]
+    [InlineData("Spectrum", TrackType.Visualizer)]
+    [InlineData("Waveform", TrackType.Visualizer)]
+    [InlineData("BassPulse", TrackType.Effect)]
+    [InlineData("BeatFlash", TrackType.Effect)]
+    [InlineData("Text", TrackType.Text)]
+    public void Timeline_AddQuickClip_CreatesSelectsAndUndoesCleanly(string preset, TrackType expectedTrackType)
+    {
+        Project project = Project.CreateDefault("Quick Add");
+        using StudioWorkspaceViewModel ws = CreateWorkspace(project, new MockPhase2EngineBridge());
+        int initialTrackCount = project.Tracks.Count;
+
+        int expectedTracks = project.Tracks.Any(t => t.Type == expectedTrackType)
+            ? initialTrackCount
+            : initialTrackCount + 1;
+
+        ws.Timeline.AddQuickClip(preset);
+
+        Assert.Equal(expectedTracks, project.Tracks.Count);
+        Assert.NotNull(ws.Timeline.SelectedClipId);
+        (Track? track, Clip? clip) = ws.Timeline.FindClip(ws.Timeline.SelectedClipId);
+        Assert.NotNull(track);
+        Assert.NotNull(clip);
+        Assert.Equal(expectedTrackType, track!.Type);
+        Assert.Equal(expectedTrackType, clip!.Type);
+
+        // Undo removes the clip cleanly.
+        ws.Undo();
+        Assert.Null(ws.Timeline.FindClip(clip.Id).Clip);
+    }
+
     private static StudioWorkspaceViewModel CreateWorkspace(Project project, IEngineBridge engine) =>
         new(
             project,

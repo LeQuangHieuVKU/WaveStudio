@@ -10,6 +10,7 @@
         <views:InverseBoolToVisibilityConverter x:Key="InvBoolToVis" />
         <views:NullOrEmptyToVisibilityConverter x:Key="NullToVis" />
         <views:EnumEqualsConverter x:Key="EnumEquals" />
+        <views:FilePathToImageSourceConverter x:Key="PathToImage" />
     </UserControl.Resources>
 
     <Grid>
@@ -334,7 +335,11 @@
                                                       Data="{DynamicResource Icon.WaveStudioMark}"
                                                       Fill="{DynamicResource Border.Default}"
                                                       HorizontalAlignment="Center"
-                                                      VerticalAlignment="Center" />
+                                                      VerticalAlignment="Center"
+                                                      Visibility="{Binding HasThumbnail, Converter={StaticResource InvBoolToVis}}" />
+                                                <Image Source="{Binding ThumbnailPath, Converter={StaticResource PathToImage}}"
+                                                       Stretch="UniformToFill"
+                                                       Visibility="{Binding HasThumbnail, Converter={StaticResource BoolToVis}}" />
                                                 <Border Style="{DynamicResource Border.Badge}"
                                                         HorizontalAlignment="Left"
                                                         VerticalAlignment="Top"

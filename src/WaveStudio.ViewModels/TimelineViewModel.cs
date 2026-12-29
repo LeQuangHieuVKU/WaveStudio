@@ -243,6 +243,106 @@ public sealed partial class TimelineViewModel : ObservableObject
         SyncFromProject();
     }
 
+    [RelayCommand]
+    public void AddQuickClip(string preset)
+    {
+        if (string.IsNullOrWhiteSpace(preset))
+        {
+            return;
+        }
+
+        TrackType trackType;
+        string clipName;
+        VisualizerPayload? visualizer = null;
+        EffectPayload? effect = null;
+        TextPayload? text = null;
+        Transform2D? transform = new();
+
+        switch (preset.Trim().ToLowerInvariant())
+        {
+            case "circle":
+                trackType = TrackType.Visualizer;
+                clipName = "Circle Visualizer";
+                visualizer = new VisualizerPayload { Style = VisualizerStyle.Circle };
+                break;
+            case "spectrum":
+                trackType = TrackType.Visualizer;
+                clipName = "Spectrum Visualizer";
+                visualizer = new VisualizerPayload { Style = VisualizerStyle.Spectrum, BarCount = 48 };
+                break;
+            case "waveform":
+                trackType = TrackType.Visualizer;
+                clipName = "Waveform Visualizer";
+                visualizer = new VisualizerPayload { Style = VisualizerStyle.Waveform, LineThickness = 3.0, Amplitude = 0.85 };
+                break;
+            case "basspulse":
+                trackType = TrackType.Effect;
+                clipName = "Bass Pulse";
+                effect = EffectPayload.CreateBassPulse();
+                transform = null;
+                break;
+            case "beatflash":
+                trackType = TrackType.Effect;
+                clipName = "Beat Flash";
+                effect = EffectPayload.CreateBeatFlash();
+                transform = null;
+                break;
+            case "text":
+                trackType = TrackType.Text;
+                clipName = "Text";
+                text = new TextPayload { Content = "WaveStudio", FontSize = 64, Color = "#F3F4F6" };
+                break;
+            default:
+                return;
+        }
+
+        long startUs = Math.Max(0, PlayheadUs);
+        long rangeEndUs = WorkAreaEndUs > startUs ? WorkAreaEndUs : DurationUs;
+        long durationUs = trackType == TrackType.Effect
+            ? Math.Min(10_000_000, Math.Max(2_000_000, rangeEndUs - startUs))
+            : Math.Max(5_000_000, rangeEndUs - startUs);
+
+        Track? targetTrack = _project.Tracks
+            .Where(t => t.Type == trackType && !t.IsLocked)
+            .OrderByDescending(t => t.ZOrder)
+            .FirstOrDefault(t => TimelineEditingRules.CanPlaceClip(t, startUs, durationUs));
+
+        if (targetTrack is null)
+        {
+            AddTrack(trackType);
+            targetTrack = _project.Tracks
+                .Where(t => t.Type == trackType && !t.IsLocked)
+                .OrderByDescending(t => t.ZOrder)
+                .FirstOrDefault();
+            if (targetTrack is null)
+            {
+                return;
+            }
+        }
+
+        Clip clip = new()
+        {
+            Id = $"clip_{Guid.NewGuid():N}"[..18],
+            Name = clipName,
+            Type = trackType,
+            StartUs = startUs,
+            DurationUs = durationUs,
+            SourceInUs = 0,
+            SourceOutUs = durationUs,
+            TimingBehavior = TimingBehavior.FixedDuration,
+            EndBehavior = EndBehavior.HoldLastFrame,
+            Transform = transform,
+            Visualizer = visualizer,
+            Effect = effect,
+            Text = text
+        };
+
+        _commandHistory.Execute(new AddClipCommand(_project, targetTrack, clip));
+        _onProjectMutated();
+        SyncFromProject();
+        SelectClip(clip.Id);
+    }
+
     public Clip? DropAssetAt(MediaAsset asset, string? targetTrackId, long dropTimeUs)
     {
         ArgumentNullException.ThrowIfNull(asset);

@@ -2,6 +2,7 @@ pub mod adapters;
 pub mod color;
 mod text;
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::time::Instant;
 
@@ -129,11 +130,11 @@ impl FrameAudioState {
     }
 }
 
-/// Borrowed decoded RGBA8 media frame supplied by `FrameMediaProvider`.
+/// Borrowed or owned decoded RGBA8 media frame supplied by `FrameMediaProvider`.
 pub struct MediaFrameRef<'a> {
     pub width: u32,
     pub height: u32,
-    pub rgba: &'a [u8],
+    pub rgba: Cow<'a, [u8]>,
     pub content_key: u64,
 }
 

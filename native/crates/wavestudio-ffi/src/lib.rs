@@ -1673,11 +1673,29 @@ pub extern "C" fn ws_preview_render_frame(
 
         // Live UnifiedCompositor DX12/WARP render!
         let audio = evaluate_frame_audio_state(handle, &project, &project_dir, time_us);
+        let has_active_video = project.tracks.iter().any(|t| {
+            t.is_visible
+                && t.clips
+                    .iter()
+                    .any(|c| c.clip_type == TrackType::Video && c.is_active_at(time_us))
+        });
+        let ffmpeg_exe = if has_active_video {
+            ensure_ffmpeg_paths(handle, "ws_preview_render_frame")
+                .ok()
+                .map(|p| p.ffmpeg_exe)
+        } else {
+            None
+        };
         let mut media_guard = handle
             .media_cache
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let any_missing_media = media_guard.prepare_for_frame(&project, &project_dir, time_us);
+        let any_missing_media = media_guard.prepare_for_frame(
+            &project,
+            &project_dir,
+            time_us,
+            ffmpeg_exe.as_deref(),
+        );
         let media_view = media_guard.view_for_project(&project, &project_dir);
 
         let adapter_mode = {

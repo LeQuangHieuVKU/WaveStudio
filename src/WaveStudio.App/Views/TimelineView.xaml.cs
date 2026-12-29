@@ -99,6 +99,17 @@ public partial class TimelineView : UserControl
         HorizontalScrollBar.Maximum = Math.Max(0.0, totalWidth - viewportW);
     }
 
+    private void OnAddElementButtonClick(object sender, RoutedEventArgs e)
+    {
+        if (AddElementButton.ContextMenu is not null)
+        {
+            AddElementButton.ContextMenu.PlacementTarget = AddElementButton;
+            AddElementButton.ContextMenu.Placement = PlacementMode.Bottom;
+            AddElementButton.ContextMenu.DataContext = DataContext;
+            AddElementButton.ContextMenu.IsOpen = true;
+        }
+    }
+
     private void OnAddTrackButtonClick(object sender, RoutedEventArgs e)
     {
         if (AddTrackButton.ContextMenu is not null)

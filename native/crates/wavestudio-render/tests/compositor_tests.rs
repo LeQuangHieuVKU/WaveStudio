@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use wavestudio_core::{
@@ -176,7 +177,7 @@ impl FrameMediaProvider for InMemoryMediaProvider {
         Some(MediaFrameRef {
             width: *w,
             height: *h,
-            rgba: rgba.as_slice(),
+            rgba: Cow::Borrowed(rgba.as_slice()),
             content_key: 1,
         })
     }
