@@ -302,6 +302,32 @@ public static class CreatorPresetLibrary
         return preset;
     }
 
+    public static bool DeleteCustomPreset(string presetId, string? customPresetsPath = null)
+    {
+        if (string.IsNullOrWhiteSpace(presetId))
+        {
+            return false;
+        }
+
+        string path = customPresetsPath ?? DefaultUserPresetsPath;
+        if (!File.Exists(path))
+        {
+            return false;
+        }
+
+        List<CreatorPreset> existing = LoadAll(path).Where(p => !p.IsBuiltIn).ToList();
+        int removed = existing.RemoveAll(p => string.Equals(p.Id, presetId, StringComparison.Ordinal));
+        if (removed == 0)
+        {
+            return false;
+        }
+
+        string tmp = $"{path}.tmp";
+        File.WriteAllText(tmp, JsonSerializer.Serialize(existing, JsonOptions));
+        File.Move(tmp, path, overwrite: true);
+        return true;
+    }
+
     public static IUndoableCommand BuildApplyCommand(Project project, CreatorPreset preset, long playheadUs)
     {
         ArgumentNullException.ThrowIfNull(project);

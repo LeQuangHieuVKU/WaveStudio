@@ -125,7 +125,7 @@
                         <ComboBox ItemsSource="{Binding AudioBitrates}" SelectedItem="{Binding AudioBitrateKbps}" ItemStringFormat="{}{0} kbps" />
                     </StackPanel>
                     <StackPanel Grid.Column="4">
-                        <TextBlock Text="H.264 Encoder" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                        <TextBlock Text="Video Encoder" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
                         <ComboBox ItemsSource="{Binding EncoderChoices}" SelectedItem="{Binding SelectedEncoder}" />
                     </StackPanel>
                 </Grid>
@@ -218,7 +218,7 @@
                 <TextBlock Text="Rendering Frames" Style="{DynamicResource Type.Label}" Margin="0,4,0,4" />
                 <ProgressBar Minimum="0" Maximum="100" Value="{Binding RenderProgressPercent}" Height="8" Margin="0,0,0,10" />
 
-                <TextBlock Text="Encoding MP4 (H.264 + AAC)" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                <TextBlock Text="{Binding EncodingStageBarLabel}" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
                 <ProgressBar Minimum="0" Maximum="100" Value="{Binding EncodeProgressPercent}" Height="8" Margin="0,0,0,10" />
 
                 <TextBlock Text="{Binding EtaDisplay, StringFormat='Estimated Time Remaining: {0}'}" Style="{DynamicResource Type.MonoSmall}" Margin="0,0,0,16" />
@@ -237,7 +237,7 @@
                     <StackPanel>
                         <TextBlock Text="Hardware Encoder Failed" Style="{DynamicResource Type.Heading}" Foreground="{DynamicResource Status.Warning}" Margin="0,0,0,6" />
                         <TextBlock Text="{Binding ErrorMessage}" Style="{DynamicResource Type.Body}" TextWrapping="Wrap" Margin="0,0,0,8" />
-                        <TextBlock Text="WaveStudio will NOT silently downgrade your export settings. You can retry with CPU libx264 preserving identical resolution, FPS, and quality."
+                        <TextBlock Text="{Binding CpuFallbackPromptText}"
                                    Style="{DynamicResource Type.Caption}"
                                    TextWrapping="Wrap" />
                     </StackPanel>

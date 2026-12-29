@@ -284,25 +284,87 @@ pub(crate) fn evaluate_audio_engine_state_at(
     }
 }
 
+/// Evaluates the deterministic Dual Audio Bus (`AudioBusKind::Analysis`) at `time_us` across
+/// all active Audio clips AND Video clips with `video_audio_enabled && include_in_analysis_mix`.
+/// Shared by BOTH `ws_preview_render_frame` and `export_ffi::ProjectExportAudioEvaluator` so
+/// `Preview(T) == Export(T)` holds identically even when reacting to Video Background audio.
+pub(crate) fn evaluate_analysis_bus_state_at(
+    clips: &[AudioMixClip],
+    engines: &HashMap<String, Arc<Mutex<LongFormAudioEngine>>>,
+    primary_fallback: Option<&Arc<Mutex<LongFormAudioEngine>>>,
+    time_us: TimeUs,
+) -> FrameAudioState {
+    let mut combined = FrameAudioState::default();
+    let mut any_clip_contributed = false;
+
+    for clip in clips {
+        if !clip.is_active_on_bus(AudioBusKind::Analysis) {
+            continue;
+        }
+        if time_us < clip.start_us || time_us >= clip.start_us.saturating_add(clip.duration_us) {
+            continue;
+        }
+        let Some(audio_arc) = engines.get(&clip.asset_id) else {
+            continue;
+        };
+        let Some(src_time_us) = wavestudio_core::compute_source_time_us(
+            time_us,
+            clip.start_us,
+            clip.duration_us,
+            clip.source_in_us,
+            clip.source_out_us,
+            clip.playback_speed,
+            clip.end_behavior,
+        ) else {
+            continue;
+        };
+
+        let part = {
+            let mut guard = audio_arc.lock().unwrap_or_else(|e| e.into_inner());
+            evaluate_audio_engine_state_at(&mut guard, src_time_us)
+        };
+        let gain = clip.volume.clamp(0.0, 2.0);
+        combined.bass = (combined.bass + part.bass * gain).clamp(0.0, 1.0);
+        combined.mid = (combined.mid + part.mid * gain).clamp(0.0, 1.0);
+        combined.treble = (combined.treble + part.treble * gain).clamp(0.0, 1.0);
+        for i in 0..128 {
+            combined.spectrum_bins[i] =
+                (combined.spectrum_bins[i] + part.spectrum_bins[i] * gain).clamp(0.0, 1.0);
+            combined.waveform_samples[i] =
+                (combined.waveform_samples[i] + part.waveform_samples[i] * gain).clamp(-1.0, 1.0);
+        }
+        if combined.beat_timestamps_us.is_empty() && !part.beat_timestamps_us.is_empty() {
+            let offset = clip.start_us.saturating_sub(clip.source_in_us);
+            combined.beat_timestamps_us = part
+                .beat_timestamps_us
+                .into_iter()
+                .map(|b| b.saturating_add(offset))
+                .collect();
+        }
+        any_clip_contributed = true;
+    }
+
+    if any_clip_contributed {
+        return combined;
+    }
+
+    if let Some(audio_arc) = primary_fallback {
+        let mut guard = audio_arc.lock().unwrap_or_else(|e| e.into_inner());
+        return evaluate_audio_engine_state_at(&mut guard, time_us);
+    }
+
+    FrameAudioState::default()
+}
+
 fn evaluate_frame_audio_state(
     handle: &WsEngineHandle,
     state: &EngineProjectState,
     project_dir: &str,
     time_us: TimeUs,
 ) -> FrameAudioState {
-    if let Some(primary_id) = state.primary_audio_asset_id.as_deref() {
-        if let Some(asset) = state.assets.iter().find(|a| a.id == primary_id) {
-            let resolved = resolve_asset_path(asset, project_dir);
-            if let Ok(audio_arc) = get_or_open_audio_engine(handle, primary_id, &resolved, project_dir)
-            {
-                let mut guard = audio_arc.lock().unwrap_or_else(|e| e.into_inner());
-                return evaluate_audio_engine_state_at(&mut guard, time_us);
-            }
-        }
-    }
-
-    // Deterministic silent/default state when no audio asset is loaded yet
-    FrameAudioState::default()
+    let clips = AudioMixClip::from_project_state(state);
+    let (sources, primary_audio) = export_ffi::open_project_audio_sources(handle, state, project_dir);
+    evaluate_analysis_bus_state_at(&clips, &sources.engines, primary_audio.as_ref(), time_us)
 }
 
 fn ensure_compositor<'a>(

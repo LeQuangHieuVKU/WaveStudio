@@ -27,7 +27,7 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <StackPanel Grid.Column="0">
-                <TextBlock Text="Local AI Composition Assistant" Style="{DynamicResource Type.H2}" />
+                <TextBlock Text="Local AI Composition Assistant" Style="{DynamicResource Type.Heading}" />
                 <TextBlock Text="{Binding AudioSummaryText}" Style="{DynamicResource Type.Caption}" Margin="0,4,0,0" />
             </StackPanel>
             <Border Grid.Column="1"
@@ -97,7 +97,7 @@
                     </Grid.RowDefinitions>
                     <TextBlock Grid.Row="0"
                                Text="PROPOSED TIMELINE ACTIONS"
-                               Style="{DynamicResource Type.SectionHeader}"
+                               Style="{DynamicResource Type.Section}"
                                Margin="0,0,0,8" />
                     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
                         <ItemsControl ItemsSource="{Binding SelectedActions}">

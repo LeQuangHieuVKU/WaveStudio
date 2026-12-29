@@ -16,6 +16,7 @@ public partial class TimelineView : UserControl
     {
         InitializeComponent();
         DataContextChanged += OnDataContextChanged;
+        Unloaded += OnUnloaded;
         SizeChanged += (_, _) => UpdateScrollExtents();
     }
 
@@ -24,13 +25,32 @@ public partial class TimelineView : UserControl
         if (_workspace is not null)
         {
             _workspace.Timeline.TimelineVisualsInvalidated -= OnTimelineVisualsInvalidated;
+            _workspace.Timeline.PropertyChanged -= OnTimelinePropertyChanged;
         }
 
         _workspace = DataContext as StudioWorkspaceViewModel;
         if (_workspace is not null)
         {
             _workspace.Timeline.TimelineVisualsInvalidated += OnTimelineVisualsInvalidated;
+            _workspace.Timeline.PropertyChanged += OnTimelinePropertyChanged;
             RebuildLaneItems();
+        }
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        if (_workspace is not null)
+        {
+            _workspace.Timeline.TimelineVisualsInvalidated -= OnTimelineVisualsInvalidated;
+            _workspace.Timeline.PropertyChanged -= OnTimelinePropertyChanged;
+        }
+    }
+
+    private void OnTimelinePropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(TimelineViewModel.ZoomPercent) or nameof(TimelineViewModel.DurationUs))
+        {
+            Dispatcher.InvokeAsync(UpdateScrollExtents);
         }
     }
 

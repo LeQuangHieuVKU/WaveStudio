@@ -37,6 +37,10 @@ public sealed class Wave2And3Tests
 
             List<CreatorPreset> reloaded = CreatorPresetLibrary.LoadAll(tempPresets);
             Assert.Contains(reloaded, p => p.Id == saved.Id && p.Name == "My Custom Outro" && p.Transform!.Opacity.Keyframes.Count == 4);
+
+            Assert.True(CreatorPresetLibrary.DeleteCustomPreset(saved.Id, tempPresets));
+            Assert.DoesNotContain(CreatorPresetLibrary.LoadAll(tempPresets), p => p.Id == saved.Id);
+            Assert.False(CreatorPresetLibrary.DeleteCustomPreset("builtin-neon-circle", tempPresets));
         }
         finally
         {
@@ -118,6 +122,8 @@ public sealed class Wave2And3Tests
 
         Assert.Equal(ExportEncoderChoice.HevcQsv, vm.SelectedEncoder);
         Assert.Contains("H.265/HEVC", vm.CodecSummaryDisplay);
+        Assert.Contains("H.265/HEVC", vm.EncodingStageBarLabel);
+        Assert.Contains("libx265", vm.CpuFallbackPromptText);
         Assert.True(vm.CanStartExport);
 
         // Switching to probed-unavailable hevc_nvenc must block export

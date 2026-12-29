@@ -5,7 +5,7 @@ use std::ptr;
 use std::sync::{Arc, Mutex};
 
 use serde::Deserialize;
-use wavestudio_audio::{AudioError, AudioSourceReader, LongFormAudioEngine};
+use wavestudio_audio::{AudioError, AudioMixClip, AudioSourceReader, LongFormAudioEngine};
 use wavestudio_core::{EngineProjectState, TimeUs, TrackType};
 use wavestudio_export::{
     AudioBitrateKbps, EncoderChoice, ExportAudioFrameEvaluator, ExportConfig, ExportJobHandle,
@@ -128,7 +128,7 @@ fn parse_range(payload: &FfiExportConfigPayload) -> ExportRange {
 /// instances (Project Audio + any enabled Video Audio clips). Falls back to deterministic
 /// silence ONLY when no audio engine exists for the requested asset ID.
 pub struct ProjectExportAudioSources {
-    engines: HashMap<String, Arc<Mutex<LongFormAudioEngine>>>,
+    pub(crate) engines: HashMap<String, Arc<Mutex<LongFormAudioEngine>>>,
 }
 
 impl AudioSourceReader for ProjectExportAudioSources {
@@ -148,18 +148,21 @@ impl AudioSourceReader for ProjectExportAudioSources {
 }
 
 /// Deterministic audio-analysis evaluator for offline export sharing the exact same
-/// `evaluate_audio_engine_state_at` computation as `ws_preview_render_frame`.
+/// `evaluate_analysis_bus_state_at` computation as `ws_preview_render_frame`.
 pub struct ProjectExportAudioEvaluator {
+    clips: Vec<AudioMixClip>,
+    engines: HashMap<String, Arc<Mutex<LongFormAudioEngine>>>,
     primary_audio: Option<Arc<Mutex<LongFormAudioEngine>>>,
 }
 
 impl ExportAudioFrameEvaluator for ProjectExportAudioEvaluator {
     fn evaluate_at(&mut self, time_us: TimeUs) -> FrameAudioState {
-        if let Some(ref audio_arc) = self.primary_audio {
-            let mut guard = audio_arc.lock().unwrap_or_else(|e| e.into_inner());
-            return crate::evaluate_audio_engine_state_at(&mut guard, time_us);
-        }
-        FrameAudioState::default()
+        crate::evaluate_analysis_bus_state_at(
+            &self.clips,
+            &self.engines,
+            self.primary_audio.as_ref(),
+            time_us,
+        )
     }
 }
 
@@ -267,10 +270,17 @@ pub fn build_export_providers(
         media_guard.build_owned_export_provider(project_state, project_dir, ffmpeg_exe)
     };
 
+    let analysis_engines = audio_sources.engines.clone();
+    let analysis_clips = AudioMixClip::from_project_state(project_state);
+
     ExportSceneProviders {
         audio_sources,
         media_provider,
-        audio_evaluator: ProjectExportAudioEvaluator { primary_audio },
+        audio_evaluator: ProjectExportAudioEvaluator {
+            clips: analysis_clips,
+            engines: analysis_engines,
+            primary_audio,
+        },
     }
 }
 

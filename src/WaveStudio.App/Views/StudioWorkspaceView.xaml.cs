@@ -58,6 +58,7 @@ public partial class StudioWorkspaceView : UserControl
             _boundWorkspace.PropertyChanged -= OnWorkspacePropertyChanged;
             _boundWorkspace.PreviewInvalidated -= OnPreviewInvalidated;
             _boundWorkspace.ProjectSaved -= OnProjectSaved;
+            _boundWorkspace.FitCanvasRequested -= OnFitCanvasRequested;
         }
 
         _boundWorkspace = DataContext as StudioWorkspaceViewModel;
@@ -68,6 +69,7 @@ public partial class StudioWorkspaceView : UserControl
             _boundWorkspace.PropertyChanged += OnWorkspacePropertyChanged;
             _boundWorkspace.PreviewInvalidated += OnPreviewInvalidated;
             _boundWorkspace.ProjectSaved += OnProjectSaved;
+            _boundWorkspace.FitCanvasRequested += OnFitCanvasRequested;
             SyncLayoutGrid();
             ApplyPreviewZoom();
             SyncHardwareEncoderBadges();
@@ -219,6 +221,16 @@ public partial class StudioWorkspaceView : UserControl
         }
     }
 
+    private void OnFitCanvasRequested(object? sender, EventArgs e)
+    {
+        Dispatcher.InvokeAsync(() =>
+        {
+            ApplyPreviewZoom();
+            PreviewScrollViewer.ScrollToHorizontalOffset(0);
+            PreviewScrollViewer.ScrollToVerticalOffset(0);
+        });
+    }
+
     private void ApplyPreviewZoom()
     {
         if (_boundWorkspace is null)
@@ -280,6 +292,7 @@ public partial class StudioWorkspaceView : UserControl
             _boundWorkspace.PropertyChanged -= OnWorkspacePropertyChanged;
             _boundWorkspace.PreviewInvalidated -= OnPreviewInvalidated;
             _boundWorkspace.ProjectSaved -= OnProjectSaved;
+            _boundWorkspace.FitCanvasRequested -= OnFitCanvasRequested;
         }
 
         _playbackPollTimer.Stop();

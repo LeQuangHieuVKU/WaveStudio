@@ -375,6 +375,7 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
     {
         Timeline.PlayheadUs = value;
         Inspector.UpdatePlayheadUs(value);
+        SyncPreviewOverlayFromSelection();
     }
 
     partial void OnSelectedTrackChanged(TrackRowViewModel? value)
@@ -712,11 +713,29 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
     }
 
     [RelayCommand]
+    public void DeletePreset(CreatorPreset? preset)
+    {
+        if (preset is null || preset.IsBuiltIn)
+        {
+            return;
+        }
+
+        if (CreatorPresetLibrary.DeleteCustomPreset(preset.Id))
+        {
+            Presets.Remove(preset);
+            _toastService.ShowInfo("Preset Deleted", $"Removed '{preset.Name}'.");
+        }
+    }
+
+    [RelayCommand]
     public async Task OpenAiAssistantAsync()
     {
         AiAudioProfile profile = LocalAiAssistant.BuildLocalProfile(
             Project,
-            Timeline.BeatTimestampsUs);
+            Timeline.BeatTimestampsUs,
+            Timeline.BassEnergy,
+            Timeline.MidEnergy,
+            Timeline.TrebleEnergy);
         AiAssistantDialogViewModel vm = new(Project, profile);
         bool approved = await _dialogService.ShowAiAssistantDialogAsync(vm);
         if (!approved || !vm.IsApproved || vm.SelectedProposal is null)
@@ -879,10 +898,11 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
         HasOverlaySelection = hasSpatialOverlay;
         if (hasSpatialOverlay && clip is not null)
         {
+            long localUs = Math.Max(0, PlayheadUs - clip.StartUs);
             OverlaySelectionLabel = clip.Name;
-            OverlayX = clip.Transform?.X.Value ?? 0.5;
-            OverlayY = clip.Transform?.Y.Value ?? 0.5;
-            OverlayScale = clip.Transform?.Scale.Value ?? 1.0;
+            OverlayX = clip.Transform?.X.EvaluateAt(localUs) ?? 0.5;
+            OverlayY = clip.Transform?.Y.EvaluateAt(localUs) ?? 0.5;
+            OverlayScale = clip.Transform?.Scale.EvaluateAt(localUs) ?? 1.0;
             (OverlayBaseWidth, OverlayBaseHeight) = clip.Type switch
             {
                 TrackType.Image or TrackType.Gif or TrackType.Video => (0.92, 0.92),

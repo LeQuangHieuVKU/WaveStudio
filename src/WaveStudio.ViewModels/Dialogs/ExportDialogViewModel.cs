@@ -191,16 +191,16 @@ public sealed partial class ExportDialogViewModel : ObservableObject, IDisposabl
     public bool IsFailedPhase => Phase == ExportDialogPhase.Failed;
     public bool IsCustomCrf => QualityMode == ExportQualityMode.CustomCrf;
     public bool IsCustomBitrate => QualityMode == ExportQualityMode.CustomBitrate;
-    public string CodecSummaryDisplay
-    {
-        get
-        {
-            string videoCodec = SelectedEncoder is ExportEncoderChoice.HevcNvenc or ExportEncoderChoice.HevcQsv or ExportEncoderChoice.HevcAmf or ExportEncoderChoice.Libx265
-                ? "H.265/HEVC"
-                : "H.264";
-            return $"MP4 ({videoCodec} + AAC {AudioBitrateKbps} kbps)";
-        }
-    }
+    private bool IsHevcSelected => SelectedEncoder is ExportEncoderChoice.HevcNvenc or ExportEncoderChoice.HevcQsv or ExportEncoderChoice.HevcAmf or ExportEncoderChoice.Libx265;
+
+    public string CodecSummaryDisplay =>
+        $"MP4 ({(IsHevcSelected ? "H.265/HEVC" : "H.264")} + AAC {AudioBitrateKbps} kbps)";
+
+    public string EncodingStageBarLabel => $"Encoding {CodecSummaryDisplay}";
+
+    public string CpuFallbackPromptText => IsHevcSelected
+        ? "WaveStudio will NOT silently downgrade your export settings. You can retry with CPU libx265 preserving identical resolution, FPS, and quality."
+        : "WaveStudio will NOT silently downgrade your export settings. You can retry with CPU libx264 preserving identical resolution, FPS, and quality.";
 
     public event EventHandler<bool>? RequestClose;
 
@@ -209,9 +209,20 @@ public sealed partial class ExportDialogViewModel : ObservableObject, IDisposabl
     partial void OnQualityModeChanged(ExportQualityMode value) => RefreshPreflight();
     partial void OnCustomCrfChanged(int value) => RefreshPreflight();
     partial void OnCustomBitrateKbpsChanged(int value) => RefreshPreflight();
-    partial void OnAudioBitrateKbpsChanged(int value) { OnPropertyChanged(nameof(CodecSummaryDisplay)); RefreshPreflight(); }
+    partial void OnAudioBitrateKbpsChanged(int value)
+    {
+        OnPropertyChanged(nameof(CodecSummaryDisplay));
+        OnPropertyChanged(nameof(EncodingStageBarLabel));
+        RefreshPreflight();
+    }
     partial void OnRangeModeChanged(ExportRangeMode value) => RefreshPreflight();
-    partial void OnSelectedEncoderChanged(ExportEncoderChoice value) { OnPropertyChanged(nameof(CodecSummaryDisplay)); RefreshPreflight(); }
+    partial void OnSelectedEncoderChanged(ExportEncoderChoice value)
+    {
+        OnPropertyChanged(nameof(CodecSummaryDisplay));
+        OnPropertyChanged(nameof(EncodingStageBarLabel));
+        OnPropertyChanged(nameof(CpuFallbackPromptText));
+        RefreshPreflight();
+    }
     partial void OnOutputPathChanged(string value) => RefreshPreflight();
 
     public ExportSettings BuildSettings(ExportEncoderChoice? encoderOverride = null, string? reuseAudioPath = null) =>
@@ -311,9 +322,10 @@ public sealed partial class ExportDialogViewModel : ObservableObject, IDisposabl
     [RelayCommand]
     public async Task RetryWithCpuFallbackAsync()
     {
-        // Spec 1.6 Flow 5: Explicit user-approved CPU retry preserving IDENTICAL resolution, FPS, and quality!
-        SelectedEncoder = ExportEncoderChoice.Libx264;
-        await StartExportCoreAsync(ExportEncoderChoice.Libx264, _preservedTempAudioPath);
+        // Spec 1.6 Flow 5: Explicit user-approved CPU retry preserving IDENTICAL resolution, FPS, codec family, and quality!
+        ExportEncoderChoice cpuFallback = IsHevcSelected ? ExportEncoderChoice.Libx265 : ExportEncoderChoice.Libx264;
+        SelectedEncoder = cpuFallback;
+        await StartExportCoreAsync(cpuFallback, _preservedTempAudioPath);
     }
 
     private async Task StartExportCoreAsync(ExportEncoderChoice encoder, string? reuseAudioPath)
@@ -498,7 +510,9 @@ public sealed partial class ExportDialogViewModel : ObservableObject, IDisposabl
     {
         ErrorMessage = string.IsNullOrWhiteSpace(message) ? $"Export failed ({status})." : message;
         bool isHardwareFailure = status is WsStatus.EncoderFailed or WsStatus.EncoderUnavailable &&
-                                 encoderAttempted is ExportEncoderChoice.Auto or ExportEncoderChoice.Nvenc or ExportEncoderChoice.Qsv or ExportEncoderChoice.Amf or ExportEncoderChoice.H264MfHw;
+                                 encoderAttempted is ExportEncoderChoice.Auto
+                                     or ExportEncoderChoice.Nvenc or ExportEncoderChoice.Qsv or ExportEncoderChoice.Amf or ExportEncoderChoice.H264MfHw
+                                     or ExportEncoderChoice.HevcNvenc or ExportEncoderChoice.HevcQsv or ExportEncoderChoice.HevcAmf;
 
         Phase = isHardwareFailure
             ? ExportDialogPhase.HardwareFallbackPrompt

@@ -9,6 +9,7 @@
              SnapsToDevicePixels="True">
     <UserControl.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
+        <views:InverseBoolToVisibilityConverter x:Key="InvBoolToVis" />
         <views:EnumEqualsConverter x:Key="EnumEquals" />
     </UserControl.Resources>
 
@@ -249,15 +250,23 @@
                                                        TextWrapping="Wrap"
                                                        Margin="0,3,0,0" />
                                         </StackPanel>
-                                        <Button Grid.Column="1"
-                                                Style="{DynamicResource Button.Secondary}"
-                                                Content="Apply"
-                                                Height="24"
-                                                MinHeight="24"
-                                                Padding="8,0"
-                                                VerticalAlignment="Center"
-                                                Command="{Binding DataContext.ApplyPresetCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                CommandParameter="{Binding}" />
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Button Style="{DynamicResource Button.Secondary}"
+                                                    Content="Apply"
+                                                    Height="24"
+                                                    MinHeight="24"
+                                                    Padding="8,0"
+                                                    Command="{Binding DataContext.ApplyPresetCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    CommandParameter="{Binding}" />
+                                            <Button Style="{DynamicResource Button.IconCompact}"
+                                                    Margin="4,0,0,0"
+                                                    ToolTip="Delete Custom Preset"
+                                                    Visibility="{Binding IsBuiltIn, Converter={StaticResource InvBoolToVis}}"
+                                                    Command="{Binding DataContext.DeletePresetCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    CommandParameter="{Binding}">
+                                                <Path Style="{DynamicResource Icon.14}" Width="11" Height="11" Data="{DynamicResource Icon.Trash}" />
+                                            </Button>
+                                        </StackPanel>
                                     </Grid>
                                 </Border>
                             </DataTemplate>
