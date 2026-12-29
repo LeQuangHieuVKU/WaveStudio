@@ -11,7 +11,7 @@ use wavestudio_export::{
     AudioBitrateKbps, EncoderChoice, ExportAudioFrameEvaluator, ExportConfig, ExportJobHandle,
     ExportQuality, ExportRange, FfmpegProcessFactory,
 };
-use wavestudio_media::ffmpeg_locate::locate_and_validate_ffmpeg;
+use wavestudio_media::encoder_probe::{probe_encoders, recommend_encoder, EncoderMode};
 use wavestudio_render::FrameAudioState;
 
 use crate::abi::{WsEngineHandle, WsExportJobHandle, WsExportProgress, WsStatus};
@@ -239,6 +239,44 @@ pub fn build_export_providers(
     }
 }
 
+fn resolve_auto_encoder(handle: &WsEngineHandle, ffmpeg_exe: &std::path::Path) -> EncoderChoice {
+    let cached = {
+        let guard = handle
+            .last_encoder_probe
+            .read()
+            .unwrap_or_else(|e| e.into_inner());
+        guard.clone()
+    };
+
+    let results = match cached {
+        Some(r) => r,
+        None => {
+            let probed = probe_encoders(ffmpeg_exe);
+            let mut guard = handle
+                .last_encoder_probe
+                .write()
+                .unwrap_or_else(|e| e.into_inner());
+            *guard = Some(probed.clone());
+            probed
+        }
+    };
+
+    match recommend_encoder(&results) {
+        Some(r) if r.codec_name == "h264_nvenc" => EncoderChoice::H264Nvenc,
+        Some(r) if r.codec_name == "h264_qsv" => EncoderChoice::H264Qsv,
+        Some(r) if r.codec_name == "h264_amf" => EncoderChoice::H264Amf,
+        Some(r) if r.codec_name == "h264_mf" && r.mode == EncoderMode::Hardware => {
+            EncoderChoice::H264MfHw
+        }
+        Some(r) if r.codec_name == "libx264" => EncoderChoice::Libx264,
+        Some(r) if r.codec_name == "h264_mf" && r.mode == EncoderMode::Software => {
+            EncoderChoice::H264MfSw
+        }
+        Some(r) if r.codec_name == "libopenh264" => EncoderChoice::Libopenh264,
+        _ => EncoderChoice::Libx264,
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn ws_export_start(
     engine: *mut WsEngineHandle,
@@ -299,28 +337,10 @@ pub extern "C" fn ws_export_start(
 
         let handle = unsafe { &*engine };
 
-        // Ensure FFmpeg is configured or discoverable before starting export.
-        let ffmpeg_exe = {
-            let guard = handle
-                .ffmpeg_paths
-                .read()
-                .unwrap_or_else(|e| e.into_inner());
-            if let Some(ref paths) = *guard {
-                paths.ffmpeg_exe.clone()
-            } else {
-                drop(guard);
-                match locate_and_validate_ffmpeg(None) {
-                    Ok(paths) => paths.ffmpeg_exe,
-                    Err(err) => {
-                        let status = match err.ws_status_code() {
-                            10 => WsStatus::FfmpegNotFound,
-                            11 => WsStatus::FfmpegInvalid,
-                            _ => WsStatus::FfmpegNotFound,
-                        };
-                        return fail(status, "ws_export_start", err.to_string());
-                    }
-                }
-            }
+        // Ensure FFmpeg is configured or auto-discovered & cached before starting export.
+        let ffmpeg_exe = match crate::ensure_ffmpeg_paths(handle, "ws_export_start") {
+            Ok(paths) => paths.ffmpeg_exe,
+            Err(status) => return status,
         };
 
         let (project_state, project_dir) = {
@@ -351,6 +371,13 @@ pub extern "C" fn ws_export_start(
             .filter(|s| !s.trim().is_empty())
             .map(PathBuf::from);
 
+        let requested_encoder = parse_encoder(payload.encoder.as_deref());
+        let resolved_encoder = if requested_encoder == EncoderChoice::Auto {
+            resolve_auto_encoder(handle, &ffmpeg_exe)
+        } else {
+            requested_encoder
+        };
+
         let export_cfg = ExportConfig {
             job_id: payload.job_id.clone().unwrap_or_else(|| "export".to_owned()),
             range: parse_range(&payload),
@@ -365,7 +392,7 @@ pub extern "C" fn ws_export_start(
             } else {
                 AudioBitrateKbps::Kbps192
             },
-            encoder: parse_encoder(payload.encoder.as_deref()),
+            encoder: resolved_encoder,
             output_mp4_path: PathBuf::from(output_path),
             cache_dir,
             reuse_temp_m4a_path: reuse_m4a,

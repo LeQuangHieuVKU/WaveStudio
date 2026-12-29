@@ -299,3 +299,27 @@ fn probe_single(ffmpeg: &Path, spec: EncoderProbeSpec, is_listed: bool) -> Encod
         },
     }
 }
+
+/// Selects the highest-priority available H.264 encoder per Spec Section 12.2:
+/// `h264_nvenc -> h264_qsv -> h264_amf -> h264_mf (HW) -> libx264 -> h264_mf (SW) -> libopenh264`.
+pub fn recommend_encoder(results: &[EncoderProbeResult]) -> Option<&EncoderProbeResult> {
+    const PRIORITY: &[(&str, EncoderMode)] = &[
+        ("h264_nvenc", EncoderMode::Hardware),
+        ("h264_qsv", EncoderMode::Hardware),
+        ("h264_amf", EncoderMode::Hardware),
+        ("h264_mf", EncoderMode::Hardware),
+        ("libx264", EncoderMode::Software),
+        ("h264_mf", EncoderMode::Software),
+        ("libopenh264", EncoderMode::Software),
+    ];
+
+    for &(codec, mode) in PRIORITY {
+        if let Some(hit) = results
+            .iter()
+            .find(|r| r.available && r.codec_name == codec && r.mode == mode)
+        {
+            return Some(hit);
+        }
+    }
+    results.iter().find(|r| r.available)
+}

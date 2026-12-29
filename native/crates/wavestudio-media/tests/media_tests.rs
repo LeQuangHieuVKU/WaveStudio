@@ -10,10 +10,12 @@ use image::{Delay, Frame, ImageBuffer, Rgba};
 use wavestudio_audio::write_synthetic_wav_pcm16;
 use wavestudio_core::{AssetType, EndBehavior};
 use wavestudio_media::encoder_probe::{
-    build_probe_args, classify_probe_failure, default_probe_specs, EncoderMode,
+    build_probe_args, classify_probe_failure, default_probe_specs, probe_encoders,
+    recommend_encoder, EncoderMode,
 };
 use wavestudio_media::ffmpeg_locate::{
     locate_and_validate_ffmpeg_with_sources, parse_version_output, validate_capabilities,
+    FfmpegVersion,
 };
 use wavestudio_media::image_gif::{decode_animated_gif, decode_still_image};
 use wavestudio_media::job_object::{is_process_alive, run_command_with_timeout, ManagedChild};
@@ -376,4 +378,77 @@ fn media_validator_verifies_audio_image_gif_relink_mismatch_and_duration_warning
     assert!((vid.fps.unwrap() - 59.94005994).abs() < 1e-4);
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+fn find_project_ffmpeg_dir() -> Option<PathBuf> {
+    if let Ok(env_dir) = std::env::var("WAVESTUDIO_FFMPEG_DIR") {
+        let p = PathBuf::from(env_dir);
+        if p.join("ffmpeg.exe").is_file() && p.join("ffprobe.exe").is_file() {
+            return Some(p);
+        }
+    }
+    let repo_tools = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("..")
+        .join("tools")
+        .join("ffmpeg");
+    if repo_tools.join("ffmpeg.exe").is_file() && repo_tools.join("ffprobe.exe").is_file() {
+        return Some(repo_tools);
+    }
+    None
+}
+
+#[test]
+fn live_ffmpeg_7_1_1_discovery_capabilities_and_7_spec_encoder_probe() {
+    let Some(ffmpeg_dir) = find_project_ffmpeg_dir() else {
+        eprintln!("[skip] live FFmpeg 7.1.1 not found in tools/ffmpeg or WAVESTUDIO_FFMPEG_DIR");
+        return;
+    };
+
+    let paths = locate_and_validate_ffmpeg_with_sources(Some(&ffmpeg_dir), None, None)
+        .expect("bundled project tools/ffmpeg must validate cleanly");
+
+    println!(
+        "[live-ffmpeg] discovered={} version={} ffprobe={} pinned_7_1={} warnings={:?}",
+        paths.ffmpeg_exe.display(),
+        paths.ffmpeg_version,
+        paths.ffprobe_version,
+        paths.is_pinned_dev_reference,
+        paths.warnings
+    );
+
+    assert_eq!(
+        paths.ffmpeg_version,
+        FfmpegVersion {
+            major: 7,
+            minor: 1,
+            patch: 1
+        }
+    );
+    assert_eq!(paths.ffprobe_version, paths.ffmpeg_version);
+    assert!(paths.is_pinned_dev_reference);
+    assert!(paths.warnings.is_empty());
+    assert!(paths.capabilities.has_mp4_muxer);
+    assert!(paths.capabilities.has_rawvideo_decoder);
+    assert!(paths.capabilities.has_aac_encoder);
+    assert!(!paths.capabilities.h264_encoders.is_empty());
+
+    let results = probe_encoders(&paths.ffmpeg_exe);
+    assert_eq!(results.len(), 7);
+    println!("[live-ffmpeg] 7-spec encoder probe results:");
+    for r in &results {
+        println!(
+            "  - {:<12} {:<8?} listed={:<5} available={:<5} {:>4}ms reason={:?}",
+            r.codec_name, r.mode, r.listed_in_ffmpeg, r.available, r.probe_duration_ms, r.failure_reason
+        );
+    }
+
+    let rec = recommend_encoder(&results)
+        .expect("at least one H.264 encoder must be available on live FFmpeg 7.1.1");
+    println!(
+        "[live-ffmpeg] recommended_encoder={} ({:?})",
+        rec.codec_name, rec.mode
+    );
+    assert!(rec.available);
 }

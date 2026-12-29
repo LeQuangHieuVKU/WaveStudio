@@ -19,7 +19,9 @@ use wavestudio_core::{
     compute_aspect_fitted_rect, AssetType, EffectConfig, EngineProjectState, TimeUs, TrackType,
 };
 use wavestudio_media::encoder_probe::{probe_encoders, EncoderMode};
-use wavestudio_media::ffmpeg_locate::{locate_and_validate_ffmpeg, validate_explicit_paths};
+use wavestudio_media::ffmpeg_locate::{
+    locate_and_validate_ffmpeg, validate_explicit_paths, FfmpegPaths,
+};
 use wavestudio_media::validator::{classify_media_extension, MediaValidator};
 use wavestudio_render::{
     evaluate_bass_pulse_scale, evaluate_beat_flash_alpha, list_dx12_adapters, AdapterMode,
@@ -846,6 +848,41 @@ pub extern "C" fn ws_engine_set_ffmpeg_paths(
     })
 }
 
+/// Returns configured FFmpeg paths or lazily discovers & caches bundled/env FFmpeg paths.
+pub(crate) fn ensure_ffmpeg_paths(
+    handle: &WsEngineHandle,
+    target: &str,
+) -> Result<FfmpegPaths, WsStatus> {
+    {
+        let guard = handle
+            .ffmpeg_paths
+            .read()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(ref p) = *guard {
+            return Ok(p.clone());
+        }
+    }
+
+    match locate_and_validate_ffmpeg(None) {
+        Ok(paths) => {
+            let mut guard = handle
+                .ffmpeg_paths
+                .write()
+                .unwrap_or_else(|e| e.into_inner());
+            *guard = Some(paths.clone());
+            Ok(paths)
+        }
+        Err(err) => {
+            let status = match err.ws_status_code() {
+                10 => WsStatus::FfmpegNotFound,
+                11 => WsStatus::FfmpegInvalid,
+                _ => WsStatus::FfmpegNotFound,
+            };
+            Err(fail(status, target, err.to_string()))
+        }
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn ws_engine_probe_encoders(
     engine: *mut WsEngineHandle,
@@ -868,27 +905,9 @@ pub extern "C" fn ws_engine_probe_encoders(
         }
 
         let handle = unsafe { &*engine };
-        let paths = {
-            let guard = handle
-                .ffmpeg_paths
-                .read()
-                .unwrap_or_else(|e| e.into_inner());
-            guard.clone()
-        };
-
-        let resolved = match paths {
-            Some(p) => p,
-            None => match locate_and_validate_ffmpeg(None) {
-                Ok(p) => p,
-                Err(err) => {
-                    let status = match err.ws_status_code() {
-                        10 => WsStatus::FfmpegNotFound,
-                        11 => WsStatus::FfmpegInvalid,
-                        _ => WsStatus::FfmpegNotFound,
-                    };
-                    return fail(status, "ws_engine_probe_encoders", err.to_string());
-                }
-            },
+        let resolved = match ensure_ffmpeg_paths(handle, "ws_engine_probe_encoders") {
+            Ok(p) => p,
+            Err(status) => return status,
         };
 
         let results = probe_encoders(&resolved.ffmpeg_exe);
@@ -987,17 +1006,26 @@ pub extern "C" fn ws_engine_probe_media(
         };
 
         let handle = unsafe { &*engine };
+        let path = Path::new(file_path_str);
+        let exists = path.is_file();
+        let detected = classify_media_extension(path);
+
         let ffprobe_exe = {
             let guard = handle
                 .ffmpeg_paths
                 .read()
                 .unwrap_or_else(|e| e.into_inner());
             guard.as_ref().map(|p| p.ffprobe_exe.clone())
-        };
-
-        let path = Path::new(file_path_str);
-        let exists = path.is_file();
-        let detected = classify_media_extension(path);
+        }
+        .or_else(|| {
+            if detected == Some(AssetType::Video) {
+                ensure_ffmpeg_paths(handle, "ws_engine_probe_media")
+                    .ok()
+                    .map(|p| p.ffprobe_exe)
+            } else {
+                None
+            }
+        });
 
         let (status, dto) = match MediaValidator::validate(
             path,
