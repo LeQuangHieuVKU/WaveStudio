@@ -50,6 +50,13 @@ public sealed class Wave2And3Tests
         // Single undo restores original project cleanly
         history.Undo();
         Assert.DoesNotContain(project.Tracks.SelectMany(t => t.Clips), c => c.Name == outro.Name);
+
+        // Regression test: applying two full-track visualizer presets back-to-back must create a new track instead of throwing overlap!
+        CreatorPreset ring = CreatorPresetLibrary.BuiltIn.First(p => p.Id == "builtin-neon-circle");
+        CreatorPreset bars = CreatorPresetLibrary.BuiltIn.First(p => p.Id == "builtin-minimal-bars");
+        history.Execute(CreatorPresetLibrary.BuildApplyCommand(project, ring, 0));
+        history.Execute(CreatorPresetLibrary.BuildApplyCommand(project, bars, 0));
+        Assert.Equal(2, project.Tracks.Count(t => t.Type == TrackType.Visualizer && t.Clips.Count == 1));
     }
 
     [Fact]
@@ -85,16 +92,19 @@ public sealed class Wave2And3Tests
         AiProposal badBounds = new("bad-id", "Bad", "Bad", [new AiProposalAction(AiProposalActionKind.AddBrandingOrIntro, "Bad", badPreset)]);
         Assert.False(AiProposalValidator.Validate(badBounds, project).IsValid);
 
-        // Execute approved proposal and verify 1-step Undo removes all added clips
+        // Execute ALL generated AI proposals (including multi-effect Glow+Vignette & Branding Kit) and verify 1-step Undo removes all added clips
         CommandHistory history = new();
-        int beforeClips = project.Tracks.SelectMany(t => t.Clips).Count();
-        IUndoableCommand? approvedCmd = LocalAiAssistant.BuildApprovedCommand(project, proposals[0]);
-        Assert.NotNull(approvedCmd);
-        history.Execute(approvedCmd!);
-        Assert.True(project.Tracks.SelectMany(t => t.Clips).Count() >= beforeClips + 2);
+        foreach (AiProposal proposal in proposals)
+        {
+            int beforeClips = project.Tracks.SelectMany(t => t.Clips).Count();
+            IUndoableCommand? approvedCmd = LocalAiAssistant.BuildApprovedCommand(project, proposal);
+            Assert.NotNull(approvedCmd);
+            history.Execute(approvedCmd!);
+            Assert.True(project.Tracks.SelectMany(t => t.Clips).Count() >= beforeClips + proposal.Actions.Count);
 
-        history.Undo();
-        Assert.Equal(beforeClips, project.Tracks.SelectMany(t => t.Clips).Count());
+            history.Undo();
+            Assert.Equal(beforeClips, project.Tracks.SelectMany(t => t.Clips).Count());
+        }
     }
 
     [Fact]

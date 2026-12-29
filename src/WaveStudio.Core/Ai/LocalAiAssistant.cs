@@ -315,9 +315,12 @@ public static class LocalAiAssistant
         }
 
         List<IUndoableCommand> steps = [];
+        HashSet<string> reservedTrackIds = new(StringComparer.Ordinal);
+        int zOffset = 0;
         foreach (AiProposalAction action in proposal.Actions)
         {
-            steps.Add(CreatorPresetLibrary.BuildApplyCommand(project, action.Preset, playheadUs));
+            steps.Add(CreatorPresetLibrary.BuildApplyCommand(project, action.Preset, playheadUs, reservedTrackIds, zOffset));
+            zOffset += 10;
         }
 
         return new CompositeUndoableCommand($"AI Apply: {proposal.Title}", steps);

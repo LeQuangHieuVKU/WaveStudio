@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using WaveStudio.Core.Commands;
 using WaveStudio.Core.Models;
+using WaveStudio.Core.Timeline;
 
 namespace WaveStudio.Core.Presets;
 
@@ -328,7 +329,12 @@ public static class CreatorPresetLibrary
         return true;
     }
 
-    public static IUndoableCommand BuildApplyCommand(Project project, CreatorPreset preset, long playheadUs)
+    public static IUndoableCommand BuildApplyCommand(
+        Project project,
+        CreatorPreset preset,
+        long playheadUs,
+        HashSet<string>? reservedTrackIds = null,
+        int zOrderOffset = 0)
     {
         ArgumentNullException.ThrowIfNull(project);
         ArgumentNullException.ThrowIfNull(preset);
@@ -343,19 +349,26 @@ public static class CreatorPresetLibrary
                 : Math.Max(0, playheadUs);
 
         List<IUndoableCommand> ops = [];
-        Track? targetTrack = project.Tracks.FirstOrDefault(t => t.Type == preset.TrackType && !t.IsLocked);
+        Track? targetTrack = project.Tracks
+            .Where(t => t.Type == preset.TrackType && !t.IsLocked)
+            .Where(t => reservedTrackIds is null || !reservedTrackIds.Contains(t.Id))
+            .OrderByDescending(t => t.ZOrder)
+            .FirstOrDefault(t => TimelineEditingRules.CanPlaceClip(t, startUs, durationUs));
+
         if (targetTrack is null)
         {
-            int nextZ = project.Tracks.Count == 0 ? 0 : project.Tracks.Max(t => t.ZOrder) + 1;
+            int baseZ = project.Tracks.Count == 0 ? 10 : project.Tracks.Max(t => t.ZOrder) + 10;
             targetTrack = new Track
             {
                 Id = $"trk_{Guid.NewGuid():N}",
-                Name = preset.Category == PresetCategory.IntroOutro ? "Intro / Outro" : preset.TrackType.ToString(),
+                Name = preset.Name,
                 Type = preset.TrackType,
-                ZOrder = nextZ
+                ZOrder = baseZ + zOrderOffset
             };
             ops.Add(new AddTrackCommand(project, targetTrack));
         }
+
+        reservedTrackIds?.Add(targetTrack.Id);
 
         Clip clip = new()
         {
