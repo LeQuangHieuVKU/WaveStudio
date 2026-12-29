@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Xml.Linq;
 using WaveStudio.Core.Commands;
+using WaveStudio.Core.Media;
 using WaveStudio.Core.Models;
 
 namespace WaveStudio.Core.Import;
@@ -18,14 +19,17 @@ public sealed record ExternalConversionResult(
     string? ErrorMessage = null);
 
 /// <summary>
-/// Pure stdlib importer/converter for:
-/// - Avee Player (.viz): GZIP-compressed JSON, plain UTF-8 JSON, ZIP packages (JSON/XML + embedded images), and legacy XML.
-/// - Adobe After Effects (.aep binary RIFX container AND .aepx real Adobe XML / simplified XML).
+/// Ground-truth pure stdlib importer/converter for:
+/// 1. Avee Player (.viz): ZIP packages with scene.json + extensionless PNG/JPG/GIF/WEBP assets
+///    (detected by magic bytes), composition graph flattening (`compositions[0]` -> `composition:N`),
+///    wrapped `{ "v": ... }` property extraction (position, scale, colorFrom/colorTo ARGB, barWidth,
+///    AudioProvider linking, beat modulation, ColorCorrection, Particles, Text), plus GZIP/plain JSON &amp; XML.
+/// 2. Adobe After Effects (.aep binary RIFX &amp; .aepx Adobe XML): structured RIFX tree walker skipping
+///    internal camera/marker stubs (`SLay`/`CLay`/`SecL`), parsing `LIST:Item` (`cdta`, `Pin /Als2/alas` footage),
+///    `LIST:Layr` (`ADBE Effect Parade`, `btdk` text), and Adobe `.aepx` XML.
 /// </summary>
 public static class ExternalProjectConverter
 {
-    private static readonly string[] SupportedImageExtensions = [".png", ".jpg", ".jpeg", ".webp", ".bmp"];
-
     public static bool IsExternalProjectFile(string? filePath)
     {
         if (string.IsNullOrWhiteSpace(filePath)) return false;
@@ -62,9 +66,9 @@ public static class ExternalProjectConverter
                 return ConvertAepBinaryRifx(bytes, baseName);
             }
 
-            // 2. Unwrap ZIP or GZIP container (Avee Player .viz packages)
-            List<string> extractedImages = [];
-            string payloadText = ExtractTextPayload(bytes, baseName, extractAssetsDirectory, extractedImages);
+            // 2. Unwrap ZIP or GZIP container (Avee Player .viz packages — magic-byte asset extraction)
+            Dictionary<string, ExtractedVizAsset> extractedAssets = new(StringComparer.OrdinalIgnoreCase);
+            string payloadText = ExtractTextPayload(bytes, baseName, extractAssetsDirectory, extractedAssets);
             if (string.IsNullOrWhiteSpace(payloadText))
             {
                 return new ExternalConversionResult(
@@ -78,10 +82,10 @@ public static class ExternalProjectConverter
 
             string trimmed = payloadText.TrimStart();
 
-            // 3. Avee Player JSON (.viz modern format: GZIP JSON, plain JSON, or ZIP->JSON)
+            // 3. Avee Player JSON (.viz modern format: ZIP->scene.json, GZIP JSON, or plain JSON)
             if (trimmed.StartsWith('{') || trimmed.StartsWith('['))
             {
-                return ConvertVizJson(trimmed, baseName, extractedImages);
+                return ConvertVizJson(trimmed, baseName, extractedAssets);
             }
 
             // 4. XML payload (.aepx Adobe XML or Avee Player XML)
@@ -93,22 +97,22 @@ public static class ExternalProjectConverter
 
                 return isAepx
                     ? ConvertAepxXml(trimmed, baseName)
-                    : ConvertVizXml(trimmed, baseName, extractedImages);
+                    : ConvertVizXml(trimmed, baseName, extractedAssets);
             }
 
-            // 5. Try to locate embedded XML or JSON if file had a binary prefix header
+            // 5. Fallback scan if binary prefix precedes JSON/XML
             int jsonIdx = payloadText.IndexOf('{');
             int xmlIdx = payloadText.IndexOf('<');
             if (jsonIdx >= 0 && (xmlIdx < 0 || jsonIdx < xmlIdx))
             {
-                return ConvertVizJson(payloadText[jsonIdx..], baseName, extractedImages);
+                return ConvertVizJson(payloadText[jsonIdx..], baseName, extractedAssets);
             }
             if (xmlIdx >= 0)
             {
                 string xmlSlice = payloadText[xmlIdx..];
                 return ext == ".aepx" || xmlSlice.Contains("AfterEffectsProject", StringComparison.OrdinalIgnoreCase)
                     ? ConvertAepxXml(xmlSlice, baseName)
-                    : ConvertVizXml(xmlSlice, baseName, extractedImages);
+                    : ConvertVizXml(xmlSlice, baseName, extractedAssets);
             }
 
             return new ExternalConversionResult(false, ext, null, [], [], "Unrecognized file structure (expected .viz JSON/XML/ZIP/GZIP or .aep/.aepx).");
@@ -120,12 +124,25 @@ public static class ExternalProjectConverter
     }
 
     // =========================================================================
-    // 1. AVEE PLAYER (.viz) JSON PARSER (GZIP / Plain JSON / ZIP->JSON)
+    // 1. AVEE PLAYER (.viz) FULL COMPOSITION GRAPH + PROPERTY JSON PARSER
     // =========================================================================
-    public static ExternalConversionResult ConvertVizJson(
+    private sealed record ExtractedVizAsset(string ZipEntryName, string ExtractedPath, MediaAssetType MediaType);
+
+    private sealed record AveeAudioProviderSpec(
+        bool IsWaveform,
+        int SampleOutCount,
+        int LowerHz,
+        int HigherHz,
+        bool Mirrored,
+        double Smooth);
+
+    public static ExternalConversionResult ConvertVizJson(string jsonContent, string projectName) =>
+        ConvertVizJson(jsonContent, projectName, null);
+
+    private static ExternalConversionResult ConvertVizJson(
         string jsonContent,
         string projectName,
-        IReadOnlyList<string>? extractedImages = null)
+        Dictionary<string, ExtractedVizAsset>? extractedAssets)
     {
         using JsonDocument doc = JsonDocument.Parse(jsonContent, new JsonDocumentOptions
         {
@@ -138,86 +155,571 @@ public static class ExternalProjectConverter
 
         List<string> converted = [];
         List<string> warnings = [];
-        int z = 0;
         long durationUs = 30_000_000;
+        int z = 0;
 
-        AttachExtractedImages(project, ref z, durationUs, extractedImages, converted);
-        WalkVizJsonElement(doc.RootElement, project, ref z, durationUs, projectName, converted, warnings, hasExtractedImages: (extractedImages?.Count ?? 0) > 0);
+        Dictionary<string, MediaAsset> createdAssetsByEntry = new(StringComparer.OrdinalIgnoreCase);
+        bool addedGlow = false;
+        bool addedBassPulse = false;
 
-        if (converted.Count == 0)
+        if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+            doc.RootElement.TryGetProperty("compositions", out JsonElement compsEl) &&
+            compsEl.ValueKind == JsonValueKind.Array &&
+            compsEl.GetArrayLength() > 0)
         {
-            // Even a minimal valid Avee JSON without explicit Bars/Text gets a starter visualizer rather than failing hard
-            AddTrackWithClip(project, ref z, TrackType.Visualizer, "VIZ Spectrum", CreateVizClip("VIZ Spectrum", VisualizerStyle.Spectrum, "#38BDF8", 64, durationUs));
-            converted.Add("Fallback -> Spectrum Visualizer");
-            warnings.Add("No standard Avee Bars/Particles/Text nodes were found; added a default Spectrum visualizer.");
-        }
-
-        return new ExternalConversionResult(true, "Avee Player (.viz JSON)", project, converted, warnings);
-    }
-
-    private static void WalkVizJsonElement(
-        JsonElement el,
-        Project project,
-        ref int z,
-        long durationUs,
-        string projectName,
-        List<string> converted,
-        List<string> warnings,
-        bool hasExtractedImages)
-    {
-        if (el.ValueKind == JsonValueKind.Array)
-        {
-            foreach (JsonElement item in el.EnumerateArray())
+            List<JsonElement> compositions = [];
+            foreach (JsonElement c in compsEl.EnumerateArray())
             {
-                WalkVizJsonElement(item, project, ref z, durationUs, projectName, converted, warnings, hasExtractedImages);
+                compositions.Add(c);
             }
-            return;
-        }
 
-        if (el.ValueKind != JsonValueKind.Object)
-        {
-            return;
-        }
+            // 1. Collect AudioProvider configs (usually in compositions[0], 1-based indexed by Bars.audioProviderIndex)
+            List<AveeAudioProviderSpec> audioProviders = CollectAveeAudioProviders(compositions);
 
-        string? typeName = ReadJsonString(el, "type", "Type", "t", "objType", "elementType", "class", "name");
-        if (!string.IsNullOrWhiteSpace(typeName))
-        {
-            string color = ReadJsonColor(el, "#38BDF8");
-            int barCount = ReadJsonInt(el, ["barCount", "barsCount", "numBars", "count", "BarCount"], 64);
-            string? shape = ReadJsonString(el, "shape", "Shape", "shapePath", "pathType");
-            string? textVal = ReadJsonString(el, "text", "Text", "customText", "title");
-
-            MapVizElement(
-                typeName,
-                shape,
-                color,
-                barCount,
-                textVal,
+            // 2. Flatten composition graph starting from compositions[0] (master output) in exact bottom-to-top Z-order
+            HashSet<int> visitedComps = [];
+            HashSet<int> expandedComps = [];
+            FlattenAveeComposition(
+                compositions,
+                compIndex: 0,
+                visitedComps,
+                expandedComps,
+                audioProviders,
+                extractedAssets,
+                createdAssetsByEntry,
                 project,
                 ref z,
                 durationUs,
                 projectName,
                 converted,
                 warnings,
-                hasExtractedImages);
+                ref addedGlow,
+                ref addedBassPulse,
+                parentFilter: null);
+
+            // 3. Also recover any unreferenced compositions that hold Bars / Particles / Text / local Images
+            for (int ci = 1; ci < compositions.Count; ci++)
+            {
+                if (expandedComps.Contains(ci)) continue;
+                FlattenAveeComposition(
+                    compositions,
+                    ci,
+                    visitedComps,
+                    expandedComps,
+                    audioProviders,
+                    extractedAssets,
+                    createdAssetsByEntry,
+                    project,
+                    ref z,
+                    durationUs,
+                    projectName,
+                    converted,
+                    warnings,
+                    ref addedGlow,
+                    ref addedBassPulse,
+                    parentFilter: null);
+            }
+        }
+        else
+        {
+            // Flat / simplified Avee JSON format (e.g. { "elements": [ ... ] })
+            List<AveeAudioProviderSpec> defaultProviders = [];
+            WalkGenericVizJson(
+                doc.RootElement,
+                defaultProviders,
+                extractedAssets,
+                createdAssetsByEntry,
+                project,
+                ref z,
+                durationUs,
+                projectName,
+                converted,
+                warnings,
+                ref addedGlow,
+                ref addedBassPulse);
         }
 
-        foreach (JsonProperty prop in el.EnumerateObject())
+        // Attach any remaining extracted zip images that weren't referenced by an explicit Image element
+        if (extractedAssets is not null)
         {
-            if (prop.Value.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
+            foreach (ExtractedVizAsset ea in extractedAssets.Values)
             {
-                WalkVizJsonElement(prop.Value, project, ref z, durationUs, projectName, converted, warnings, hasExtractedImages);
+                if (createdAssetsByEntry.ContainsKey(ea.ZipEntryName)) continue;
+                MediaAsset asset = GetOrCreateVizAsset(project, createdAssetsByEntry, ea);
+                TrackType trackType = ea.MediaType == MediaAssetType.Gif ? TrackType.Gif : TrackType.Image;
+                AddTrackWithClip(project, ref z, trackType, $"VIZ {asset.DisplayName}", new Clip
+                {
+                    Id = $"clp_{Guid.NewGuid():N}",
+                    Name = asset.DisplayName,
+                    Type = trackType,
+                    AssetId = asset.Id,
+                    DurationUs = durationUs,
+                    SourceOutUs = durationUs,
+                    TimingBehavior = TimingBehavior.FullTrack,
+                    EndBehavior = trackType == TrackType.Gif ? EndBehavior.Loop : EndBehavior.HoldLastFrame,
+                    FitMode = FitMode.Contain,
+                    Transform = new Transform2D()
+                });
+                converted.Add($"Embedded {trackType} -> '{asset.DisplayName}'");
+            }
+        }
+
+        if (project.Tracks.Count == 0)
+        {
+            AddTrackWithClip(project, ref z, TrackType.Visualizer, "VIZ Spectrum", CreateVizClip("VIZ Spectrum", VisualizerStyle.Spectrum, "#38BDF8", "#FFFFFF", 64, durationUs));
+            converted.Add("Fallback -> Spectrum Visualizer");
+            warnings.Add("No visual elements found; added default Spectrum visualizer.");
+        }
+
+        return new ExternalConversionResult(true, "Avee Player (.viz)", project, converted, warnings);
+    }
+
+    private static List<AveeAudioProviderSpec> CollectAveeAudioProviders(List<JsonElement> compositions)
+    {
+        List<AveeAudioProviderSpec> list = [];
+        foreach (JsonElement comp in compositions)
+        {
+            if (!comp.TryGetProperty("elements", out JsonElement elems) || elems.ValueKind != JsonValueKind.Array)
+                continue;
+            foreach (JsonElement el in elems.EnumerateArray())
+            {
+                string? ot = ReadAveeString(el, "objType") ?? ReadAveeString(el, "v");
+                if (!string.Equals(ot, "AudioProvider", StringComparison.OrdinalIgnoreCase)) continue;
+                string sp = ReadAveeString(el, "sampleProvider") ?? "Spectrum2";
+                bool isWave = sp.Contains("Waveform", StringComparison.OrdinalIgnoreCase);
+                int count = Math.Clamp(ReadAveeInt(el, "sampleOutCount", 64), 8, 256);
+                int low = Math.Clamp((int)Math.Round(ReadAveeDouble(el, "lowerHz", 30.0)), 20, 10000);
+                int high = Math.Clamp((int)Math.Round(ReadAveeDouble(el, "higherHz", 12000.0)), Math.Max(low + 20, 100), 22000);
+                bool mirror = ReadAveeInt(el, "mirrorSamples", 0) != 0;
+                double smooth = Math.Clamp(ReadAveeDouble(el, "smooth", 0.5) / 4.0, 0.05, 0.92);
+                list.Add(new AveeAudioProviderSpec(isWave, count, low, high, mirror, smooth));
+            }
+        }
+        return list;
+    }
+
+    private static void FlattenAveeComposition(
+        List<JsonElement> compositions,
+        int compIndex,
+        HashSet<int> activeStack,
+        HashSet<int> expandedComps,
+        List<AveeAudioProviderSpec> audioProviders,
+        Dictionary<string, ExtractedVizAsset>? extractedAssets,
+        Dictionary<string, MediaAsset> createdAssetsByEntry,
+        Project project,
+        ref int z,
+        long durationUs,
+        string projectName,
+        List<string> converted,
+        List<string> warnings,
+        ref bool addedGlow,
+        ref bool addedBassPulse,
+        ImageFilterSettings? parentFilter)
+    {
+        // Expand each Avee pre-composition AT MOST ONCE in painter's order (avoids duplicating Bars/Images referenced by multiple Blur/MotionBlur passes)
+        if (compIndex < 0 || compIndex >= compositions.Count || !expandedComps.Add(compIndex))
+        {
+            return;
+        }
+        activeStack.Add(compIndex);
+
+        try
+        {
+            JsonElement comp = compositions[compIndex];
+            if (!comp.TryGetProperty("elements", out JsonElement elems) || elems.ValueKind != JsonValueKind.Array)
+            {
+                return;
+            }
+
+            foreach (JsonElement el in elems.EnumerateArray())
+            {
+                string ot = ReadAveeString(el, "objType") ?? ReadAveeString(el, "type") ?? ReadAveeString(el, "v") ?? string.Empty;
+                if (string.IsNullOrWhiteSpace(ot) || ot.Equals("AudioProvider", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                bool visible = ReadAveeInt(el, "visible", 1) != 0;
+                string tag = CleanLabel(ReadAveeString(el, "tag"));
+                string elemName = !string.IsNullOrWhiteSpace(tag) ? tag : CleanLabel(ReadAveeString(el, "_name"));
+
+                // Check if this element references a child pre-composition (`composition:N` or `sourceCompositionIndex`)
+                string? customImage = ReadAveeString(el, "customImage");
+                string? targetImage = ReadAveeString(el, "TargetImage");
+                int? refCompIdx = ParseCompositionRef(customImage) ?? ParseCompositionRef(targetImage);
+                if (refCompIdx is null && el.TryGetProperty("sourceCompositionIndex", out _))
+                {
+                    int idx = ReadAveeInt(el, "sourceCompositionIndex", -1);
+                    if (idx > 0 && idx < compositions.Count) refCompIdx = idx;
+                }
+
+                // Extract ColorCorrection filter to apply to referenced composition's images
+                ImageFilterSettings? nextFilter = parentFilter;
+                if (ot.Equals("ColorCorrection", StringComparison.OrdinalIgnoreCase))
+                {
+                    nextFilter = ExtractAveeColorCorrection(el);
+                }
+
+                if (refCompIdx is int childIdx && childIdx != compIndex)
+                {
+                    FlattenAveeComposition(
+                        compositions,
+                        childIdx,
+                        activeStack,
+                        expandedComps,
+                        audioProviders,
+                        extractedAssets,
+                        createdAssetsByEntry,
+                        project,
+                        ref z,
+                        durationUs,
+                        projectName,
+                        converted,
+                        warnings,
+                        ref addedGlow,
+                        ref addedBassPulse,
+                        nextFilter);
+                }
+
+                if (!visible)
+                {
+                    continue;
+                }
+
+                EmitAveeElement(
+                    el,
+                    ot,
+                    elemName,
+                    customImage,
+                    audioProviders,
+                    extractedAssets,
+                    createdAssetsByEntry,
+                    project,
+                    ref z,
+                    durationUs,
+                    projectName,
+                    converted,
+                    warnings,
+                    ref addedGlow,
+                    ref addedBassPulse,
+                    parentFilter);
+            }
+        }
+        finally
+        {
+            activeStack.Remove(compIndex);
+        }
+    }
+
+    private static void WalkGenericVizJson(
+        JsonElement node,
+        List<AveeAudioProviderSpec> audioProviders,
+        Dictionary<string, ExtractedVizAsset>? extractedAssets,
+        Dictionary<string, MediaAsset> createdAssetsByEntry,
+        Project project,
+        ref int z,
+        long durationUs,
+        string projectName,
+        List<string> converted,
+        List<string> warnings,
+        ref bool addedGlow,
+        ref bool addedBassPulse)
+    {
+        if (node.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement item in node.EnumerateArray())
+            {
+                WalkGenericVizJson(item, audioProviders, extractedAssets, createdAssetsByEntry, project, ref z, durationUs, projectName, converted, warnings, ref addedGlow, ref addedBassPulse);
+            }
+            return;
+        }
+
+        if (node.ValueKind != JsonValueKind.Object) return;
+
+        string? ot = ReadAveeString(node, "objType") ?? ReadAveeString(node, "type") ?? ReadAveeString(node, "Type") ?? ReadAveeString(node, "t");
+        if (!string.IsNullOrWhiteSpace(ot) && !ot.Equals("AppDesign", StringComparison.OrdinalIgnoreCase) && !ot.Equals("AudioProvider", StringComparison.OrdinalIgnoreCase))
+        {
+            string tag = CleanLabel(ReadAveeString(node, "tag"));
+            string name = !string.IsNullOrWhiteSpace(tag) ? tag : CleanLabel(ReadAveeString(node, "_name"));
+            string? customImage = ReadAveeString(node, "customImage");
+            EmitAveeElement(node, ot, name, customImage, audioProviders, extractedAssets, createdAssetsByEntry, project, ref z, durationUs, projectName, converted, warnings, ref addedGlow, ref addedBassPulse, null);
+        }
+
+        foreach (JsonProperty prop in node.EnumerateObject())
+        {
+            if (prop.Value.ValueKind is JsonValueKind.Object or JsonValueKind.Array &&
+                !prop.Name.Equals("Segment1", StringComparison.OrdinalIgnoreCase) &&
+                !prop.Name.Equals("Segment2", StringComparison.OrdinalIgnoreCase) &&
+                !prop.Name.Equals("ShapePath", StringComparison.OrdinalIgnoreCase))
+            {
+                WalkGenericVizJson(prop.Value, audioProviders, extractedAssets, createdAssetsByEntry, project, ref z, durationUs, projectName, converted, warnings, ref addedGlow, ref addedBassPulse);
             }
         }
     }
 
+    private static void EmitAveeElement(
+        JsonElement el,
+        string ot,
+        string elemName,
+        string? customImage,
+        List<AveeAudioProviderSpec> audioProviders,
+        Dictionary<string, ExtractedVizAsset>? extractedAssets,
+        Dictionary<string, MediaAsset> createdAssetsByEntry,
+        Project project,
+        ref int z,
+        long durationUs,
+        string projectName,
+        List<string> converted,
+        List<string> warnings,
+        ref bool addedGlow,
+        ref bool addedBassPulse,
+        ImageFilterSettings? inheritedFilter)
+    {
+        (double px, double py) = ReadAveeVec2(el, "position", 0.5, 0.5);
+        (double sx, double sy) = ReadAveeVec2(el, "scale", 1.0, 1.0);
+        double normScale = ComputeUniformScale(sx, sy);
+        bool hasBeatScale = HasAveeBeatMeasure(el, "measureScale");
+        bool hasBeatShake = HasAveeBeatMeasure(el, "MeasurePos");
+
+        if (ot.Equals("Image", StringComparison.OrdinalIgnoreCase) || ot.Equals("ImageElement", StringComparison.OrdinalIgnoreCase))
+        {
+            if (string.IsNullOrWhiteSpace(customImage) ||
+                customImage.StartsWith("composition:", StringComparison.OrdinalIgnoreCase) ||
+                customImage.StartsWith("internalres:", StringComparison.OrdinalIgnoreCase))
+            {
+                // Pre-comp already expanded, or internal Avee placeholder texture — skip noise
+                return;
+            }
+
+            string localKey = customImage.StartsWith("local:", StringComparison.OrdinalIgnoreCase)
+                ? customImage["local:".Length..].Trim()
+                : customImage.Trim();
+
+            if (extractedAssets is not null && extractedAssets.TryGetValue(localKey, out ExtractedVizAsset? found))
+            {
+                MediaAsset asset = GetOrCreateVizAsset(project, createdAssetsByEntry, found);
+                TrackType trackType = found.MediaType == MediaAssetType.Gif ? TrackType.Gif : TrackType.Image;
+                string trackLabel = !string.IsNullOrWhiteSpace(elemName) ? elemName : asset.DisplayName;
+
+                bool cropToFit = ReadAveeInt(el, "keepAspectRatioAndCropToFit", 0) != 0;
+                bool isFullScreenBg = Math.Abs(px - 0.5) < 0.05 && Math.Abs(py - 0.5) < 0.05 && normScale >= 0.95;
+                FitMode fit = (cropToFit || isFullScreenBg) ? FitMode.Cover : FitMode.Contain;
+
+                Transform2D tr = BuildTransform(px, py, normScale, hasBeatScale);
+                AddTrackWithClip(project, ref z, trackType, trackLabel, new Clip
+                {
+                    Id = $"clp_{Guid.NewGuid():N}",
+                    Name = trackLabel,
+                    Type = trackType,
+                    AssetId = asset.Id,
+                    DurationUs = durationUs,
+                    SourceOutUs = durationUs,
+                    TimingBehavior = TimingBehavior.FullTrack,
+                    EndBehavior = trackType == TrackType.Gif ? EndBehavior.Loop : EndBehavior.HoldLastFrame,
+                    FitMode = fit,
+                    Transform = tr,
+                    ImageFilter = inheritedFilter
+                });
+                converted.Add($"{trackType} '{trackLabel}' ({Path.GetFileName(found.ExtractedPath)})");
+            }
+            return;
+        }
+
+        if (ot.Contains("Bars", StringComparison.OrdinalIgnoreCase) ||
+            ot.Contains("Spectrum", StringComparison.OrdinalIgnoreCase) ||
+            ot.Contains("Wave", StringComparison.OrdinalIgnoreCase))
+        {
+            string shapePath = ReadAveeString(el, "ShapePath") ?? ReadAveeString(el, "shape") ?? "HorizontalLine";
+            string seg1Type = ReadAveeString(el, "Segment1") ?? "Bars";
+
+            int apIdx = ReadAveeInt(el, "audioProviderIndex", 1) - 1;
+            AveeAudioProviderSpec? ap = apIdx >= 0 && apIdx < audioProviders.Count
+                ? audioProviders[apIdx]
+                : audioProviders.FirstOrDefault();
+
+            bool isCircle = shapePath.Contains("Circle", StringComparison.OrdinalIgnoreCase) ||
+                            shapePath.Contains("Radial", StringComparison.OrdinalIgnoreCase) ||
+                            ot.Contains("Radial", StringComparison.OrdinalIgnoreCase) ||
+                            ot.Contains("Circle", StringComparison.OrdinalIgnoreCase);
+            bool isWave = !isCircle && (
+                ot.Contains("Wave", StringComparison.OrdinalIgnoreCase) ||
+                seg1Type.Equals("Line", StringComparison.OrdinalIgnoreCase) ||
+                (ap?.IsWaveform ?? false));
+
+            VisualizerStyle style = isCircle
+                ? VisualizerStyle.Circle
+                : isWave
+                    ? VisualizerStyle.Waveform
+                    : VisualizerStyle.Spectrum;
+
+            // Colors live inside Segment1 { colorFrom: { v: -1 }, colorTo: { v: -1 } } or on the element itself
+            string primary = ReadAveeNestedColor(el, "Segment1", "colorFrom")
+                ?? ReadAveeNestedColor(el, "Segment1", "color")
+                ?? ReadAveeColor(el, "colorFrom", "color", "primaryColor")
+                ?? "#38BDF8";
+            string secondary = ReadAveeNestedColor(el, "Segment1", "colorTo")
+                ?? ReadAveeColor(el, "colorTo", "secondaryColor")
+                ?? primary;
+
+            int barCount = ReadAveeInt(el, "barCount", ap?.SampleOutCount ?? 64);
+            double barWidthNorm = ReadAveeNestedDouble(el, "Segment1", "barWidth", 0.65);
+            double barThickness = Math.Clamp(barWidthNorm * 6.0, 2.0, 14.0);
+            double heightScale = Math.Abs(ReadAveeDouble(el, "heightScale", 1.2));
+            double intensity = Math.Clamp(heightScale * 0.55, 0.35, 2.4);
+
+            string label = !string.IsNullOrWhiteSpace(elemName) && !elemName.Equals("Bars/Segments", StringComparison.OrdinalIgnoreCase)
+                ? elemName
+                : style switch
+                {
+                    VisualizerStyle.Circle => "VIZ Circle",
+                    VisualizerStyle.Waveform => "VIZ Waveform",
+                    _ => "VIZ Spectrum"
+                };
+
+            Clip clip = new()
+            {
+                Id = $"clp_{Guid.NewGuid():N}",
+                Name = label,
+                Type = TrackType.Visualizer,
+                DurationUs = durationUs,
+                SourceOutUs = durationUs,
+                TimingBehavior = TimingBehavior.FullTrack,
+                Transform = BuildTransform(px, py, Math.Clamp(normScale, 0.2, 2.0), hasBeatScale),
+                Visualizer = new VisualizerPayload
+                {
+                    Style = style,
+                    PrimaryColor = primary,
+                    SecondaryColor = secondary,
+                    Size = Math.Clamp(normScale * 0.55, 0.18, 1.2),
+                    BarCount = Math.Clamp(barCount, 8, 256),
+                    BarThickness = barThickness,
+                    CornerRadius = seg1Type.Contains("Round", StringComparison.OrdinalIgnoreCase) ? 4.0 : 2.0,
+                    Mirrored = ap?.Mirrored ?? false,
+                    FrequencyMinHz = ap?.LowerHz ?? 30,
+                    FrequencyMaxHz = ap?.HigherHz ?? 12000,
+                    Smoothing = ap?.Smooth ?? 0.4,
+                    Intensity = ModulatedFloat.From(intensity),
+                    Sensitivity = ModulatedFloat.From(1.15)
+                }
+            };
+
+            AddTrackWithClip(project, ref z, TrackType.Visualizer, label, clip);
+            converted.Add($"Bars ({shapePath}/{seg1Type}) -> {style} Visualizer");
+            return;
+        }
+
+        if (ot.Contains("Particle", StringComparison.OrdinalIgnoreCase))
+        {
+            string color = ReadAveeColor(el, "color", "colorFrom") ?? "#FDE047";
+            string label = !string.IsNullOrWhiteSpace(elemName) ? elemName : "VIZ Particles";
+            Clip clip = CreateVizClip(label, VisualizerStyle.Particles, color, color, 64, durationUs);
+            clip.Transform = BuildTransform(px, py, Math.Clamp(normScale, 0.3, 2.0), hasBeatScale);
+            AddTrackWithClip(project, ref z, TrackType.Visualizer, label, clip);
+            converted.Add($"Particles -> '{label}'");
+            return;
+        }
+
+        if (ot.Equals("Text", StringComparison.OrdinalIgnoreCase) || ot.Equals("TextElement", StringComparison.OrdinalIgnoreCase))
+        {
+            string rawText = ReadAveeString(el, "text") ?? ReadAveeString(el, "customText") ?? string.Empty;
+            string cleanText = ResolveAveeTextPlaceholders(rawText, projectName);
+            string color = ReadAveeColor(el, "color") ?? "#FFFFFF";
+            double fontSize = Math.Clamp(ReadAveeDouble(el, "fontSize", 42.0), 14.0, 140.0);
+            string label = !string.IsNullOrWhiteSpace(elemName) && !elemName.Equals("Text", StringComparison.OrdinalIgnoreCase)
+                ? elemName
+                : (cleanText.Length > 24 ? cleanText[..24] : cleanText);
+
+            AddTrackWithClip(project, ref z, TrackType.Text, label, new Clip
+            {
+                Id = $"clp_{Guid.NewGuid():N}",
+                Name = label,
+                Type = TrackType.Text,
+                DurationUs = durationUs,
+                SourceOutUs = durationUs,
+                TimingBehavior = TimingBehavior.FullTrack,
+                Transform = BuildTransform(px, py, Math.Clamp(normScale, 0.3, 2.0), hasBeatScale),
+                Text = new TextPayload
+                {
+                    Content = cleanText,
+                    FontSize = fontSize,
+                    Color = color
+                }
+            });
+            converted.Add($"Text -> '{cleanText}'");
+            return;
+        }
+
+        // Deduplicated tasteful Glow for BlurEffect / MotionBlurEffect / Bloom (never stack 18 Glows!)
+        if (!addedGlow && (
+            ot.Contains("Bloom", StringComparison.OrdinalIgnoreCase) ||
+            ot.Contains("BlurEffect", StringComparison.OrdinalIgnoreCase) ||
+            ot.Contains("MotionBlur", StringComparison.OrdinalIgnoreCase) ||
+            ot.Contains("Glow", StringComparison.OrdinalIgnoreCase)))
+        {
+            addedGlow = true;
+            EffectPayload glow = EffectPayload.CreateGlow();
+            glow.RadiusPx = Math.Clamp(ReadAveeDouble(el, "blurRadius", 5.0) * 2.0, 2.0, 16.0);
+            glow.Intensity = ModulatedFloat.From(0.65);
+            AddTrackWithClip(project, ref z, TrackType.Effect, "VIZ Glow", new Clip
+            {
+                Id = $"clp_{Guid.NewGuid():N}",
+                Name = "VIZ Glow",
+                Type = TrackType.Effect,
+                DurationUs = durationUs,
+                SourceOutUs = durationUs,
+                TimingBehavior = TimingBehavior.FullTrack,
+                Effect = glow
+            });
+            converted.Add($"{ot} -> Glow Effect");
+            return;
+        }
+
+        if (!addedBassPulse && (hasBeatShake || ot.Contains("Shake", StringComparison.OrdinalIgnoreCase) || ot.Contains("BassPulse", StringComparison.OrdinalIgnoreCase)))
+        {
+            addedBassPulse = true;
+            AddTrackWithClip(project, ref z, TrackType.Effect, "VIZ Bass Pulse", new Clip
+            {
+                Id = $"clp_{Guid.NewGuid():N}",
+                Name = "VIZ Bass Pulse",
+                Type = TrackType.Effect,
+                DurationUs = durationUs,
+                SourceOutUs = durationUs,
+                TimingBehavior = TimingBehavior.FullTrack,
+                Effect = EffectPayload.CreateBassPulse()
+            });
+            converted.Add($"{ot} -> Bass Pulse Effect");
+        }
+        else if (ot.Contains("Vignette", StringComparison.OrdinalIgnoreCase))
+        {
+            AddTrackWithClip(project, ref z, TrackType.Effect, "VIZ Vignette", new Clip
+            {
+                Id = $"clp_{Guid.NewGuid():N}",
+                Name = "VIZ Vignette",
+                Type = TrackType.Effect,
+                DurationUs = durationUs,
+                SourceOutUs = durationUs,
+                TimingBehavior = TimingBehavior.FullTrack,
+                Effect = EffectPayload.CreateVignette()
+            });
+            converted.Add($"{ot} -> Vignette Effect");
+        }
+        else if (ot is "LiquifyEffect" or "MirrorEffect" or "BulgePinchEffect" or "CurveEffect")
+        {
+            string msg = $"Avee-specific shader '{ot}' is not natively emulated (base layers preserved).";
+            if (!warnings.Contains(msg)) warnings.Add(msg);
+        }
+    }
+
     // =========================================================================
-    // 2. AVEE PLAYER (.viz) XML PARSER
+    // 2. AVEE PLAYER (.viz) LEGACY XML PARSER
     // =========================================================================
-    public static ExternalConversionResult ConvertVizXml(
+    public static ExternalConversionResult ConvertVizXml(string xmlContent, string projectName) =>
+        ConvertVizXml(xmlContent, projectName, null);
+
+    private static ExternalConversionResult ConvertVizXml(
         string xmlContent,
         string projectName,
-        IReadOnlyList<string>? extractedImages = null)
+        Dictionary<string, ExtractedVizAsset>? extractedAssets)
     {
         XDocument doc = XDocument.Parse(xmlContent);
         Project project = Project.CreateDefault(projectName, CanvasPreset.Landscape16x9, 60);
@@ -228,7 +730,29 @@ public static class ExternalProjectConverter
         long durationUs = 30_000_000;
         int z = 0;
 
-        AttachExtractedImages(project, ref z, durationUs, extractedImages, converted);
+        Dictionary<string, MediaAsset> createdAssetsByEntry = new(StringComparer.OrdinalIgnoreCase);
+        if (extractedAssets is not null)
+        {
+            foreach (ExtractedVizAsset ea in extractedAssets.Values)
+            {
+                MediaAsset asset = GetOrCreateVizAsset(project, createdAssetsByEntry, ea);
+                TrackType tt = ea.MediaType == MediaAssetType.Gif ? TrackType.Gif : TrackType.Image;
+                AddTrackWithClip(project, ref z, tt, $"VIZ {asset.DisplayName}", new Clip
+                {
+                    Id = $"clp_{Guid.NewGuid():N}",
+                    Name = asset.DisplayName,
+                    Type = tt,
+                    AssetId = asset.Id,
+                    DurationUs = durationUs,
+                    SourceOutUs = durationUs,
+                    TimingBehavior = TimingBehavior.FullTrack,
+                    EndBehavior = tt == TrackType.Gif ? EndBehavior.Loop : EndBehavior.HoldLastFrame,
+                    FitMode = FitMode.Cover,
+                    Transform = new Transform2D()
+                });
+                converted.Add($"Embedded {tt} -> '{asset.DisplayName}'");
+            }
+        }
 
         foreach (XElement el in doc.Descendants())
         {
@@ -248,19 +772,87 @@ public static class ExternalProjectConverter
                 textVal = el.Value.Trim();
             }
 
-            MapVizElement(
-                typeAttr,
-                shape,
-                color,
-                barCount,
-                textVal,
-                project,
-                ref z,
-                durationUs,
-                projectName,
-                converted,
-                warnings,
-                hasExtractedImages: (extractedImages?.Count ?? 0) > 0);
+            if (typeAttr.Contains("Bars", StringComparison.OrdinalIgnoreCase) ||
+                typeAttr.Contains("Spectrum", StringComparison.OrdinalIgnoreCase) ||
+                typeAttr.Contains("Wave", StringComparison.OrdinalIgnoreCase))
+            {
+                bool isWave = typeAttr.Contains("Wave", StringComparison.OrdinalIgnoreCase);
+                bool radial = !isWave && (
+                    typeAttr.Contains("Radial", StringComparison.OrdinalIgnoreCase) ||
+                    typeAttr.Contains("Circle", StringComparison.OrdinalIgnoreCase) ||
+                    (shape?.Contains("Circle", StringComparison.OrdinalIgnoreCase) ?? false));
+                VisualizerStyle style = isWave ? VisualizerStyle.Waveform : radial ? VisualizerStyle.Circle : VisualizerStyle.Spectrum;
+                string label = style == VisualizerStyle.Circle ? "VIZ Circle" : style == VisualizerStyle.Waveform ? "VIZ Waveform" : "VIZ Spectrum";
+                AddTrackWithClip(project, ref z, TrackType.Visualizer, label, CreateVizClip(label, style, color, color, barCount, durationUs));
+                converted.Add($"{typeAttr} -> {style} Visualizer");
+            }
+            else if (typeAttr.Contains("Particle", StringComparison.OrdinalIgnoreCase))
+            {
+                AddTrackWithClip(project, ref z, TrackType.Visualizer, "VIZ Particles", CreateVizClip("VIZ Particles", VisualizerStyle.Particles, color == "#38BDF8" ? "#FDE047" : color, "#FDE047", 64, durationUs));
+                converted.Add($"{typeAttr} -> Particles Visualizer");
+            }
+            else if (typeAttr.Equals("TextElement", StringComparison.OrdinalIgnoreCase) || typeAttr.Equals("Text", StringComparison.OrdinalIgnoreCase))
+            {
+                string text = string.IsNullOrWhiteSpace(textVal) ? projectName : textVal.Trim();
+                AddTrackWithClip(project, ref z, TrackType.Text, "VIZ Text", new Clip
+                {
+                    Id = $"clp_{Guid.NewGuid():N}",
+                    Name = text.Length > 24 ? text[..24] : text,
+                    Type = TrackType.Text,
+                    DurationUs = durationUs,
+                    SourceOutUs = durationUs,
+                    TimingBehavior = TimingBehavior.FullTrack,
+                    Transform = new Transform2D(),
+                    Text = new TextPayload { Content = text, Color = color == "#38BDF8" ? "#FFFFFF" : color }
+                });
+                converted.Add($"TextElement -> Text '{text}'");
+            }
+            else if (typeAttr.Contains("Bloom", StringComparison.OrdinalIgnoreCase) || typeAttr.Contains("BlurEffect", StringComparison.OrdinalIgnoreCase) || typeAttr.Contains("Glow", StringComparison.OrdinalIgnoreCase))
+            {
+                AddTrackWithClip(project, ref z, TrackType.Effect, "VIZ Glow", new Clip
+                {
+                    Id = $"clp_{Guid.NewGuid():N}",
+                    Name = "VIZ Glow",
+                    Type = TrackType.Effect,
+                    DurationUs = durationUs,
+                    SourceOutUs = durationUs,
+                    TimingBehavior = TimingBehavior.FullTrack,
+                    Effect = EffectPayload.CreateGlow()
+                });
+                converted.Add($"{typeAttr} -> Glow Effect");
+            }
+            else if (typeAttr.Contains("Vignette", StringComparison.OrdinalIgnoreCase))
+            {
+                AddTrackWithClip(project, ref z, TrackType.Effect, "VIZ Vignette", new Clip
+                {
+                    Id = $"clp_{Guid.NewGuid():N}",
+                    Name = "VIZ Vignette",
+                    Type = TrackType.Effect,
+                    DurationUs = durationUs,
+                    SourceOutUs = durationUs,
+                    TimingBehavior = TimingBehavior.FullTrack,
+                    Effect = EffectPayload.CreateVignette()
+                });
+                converted.Add($"{typeAttr} -> Vignette Effect");
+            }
+            else if (typeAttr.Contains("Shake", StringComparison.OrdinalIgnoreCase) || typeAttr.Contains("BassPulse", StringComparison.OrdinalIgnoreCase))
+            {
+                AddTrackWithClip(project, ref z, TrackType.Effect, "VIZ Bass Pulse", new Clip
+                {
+                    Id = $"clp_{Guid.NewGuid():N}",
+                    Name = "VIZ Bass Pulse",
+                    Type = TrackType.Effect,
+                    DurationUs = durationUs,
+                    SourceOutUs = durationUs,
+                    TimingBehavior = TimingBehavior.FullTrack,
+                    Effect = EffectPayload.CreateBassPulse()
+                });
+                converted.Add($"{typeAttr} -> Bass Pulse Effect");
+            }
+            else if (typeAttr.Equals("ImageElement", StringComparison.OrdinalIgnoreCase) && (extractedAssets?.Count ?? 0) == 0)
+            {
+                warnings.Add("ImageElement detected: relink or drop your background image onto the Image track.");
+            }
         }
 
         if (converted.Count == 0)
@@ -271,131 +863,11 @@ public static class ExternalProjectConverter
         return new ExternalConversionResult(true, "Avee Player (.viz)", project, converted, warnings);
     }
 
-    private static void MapVizElement(
-        string typeAttr,
-        string? shape,
-        string color,
-        int barCount,
-        string? textVal,
-        Project project,
-        ref int z,
-        long durationUs,
-        string projectName,
-        List<string> converted,
-        List<string> warnings,
-        bool hasExtractedImages)
-    {
-        if (typeAttr.Contains("Bars", StringComparison.OrdinalIgnoreCase) ||
-            typeAttr.Contains("Spectrum", StringComparison.OrdinalIgnoreCase) ||
-            typeAttr.Contains("Wave", StringComparison.OrdinalIgnoreCase))
-        {
-            bool isWaveform = typeAttr.Contains("Wave", StringComparison.OrdinalIgnoreCase);
-            bool radial = !isWaveform && (
-                typeAttr.Contains("Radial", StringComparison.OrdinalIgnoreCase) ||
-                typeAttr.Contains("Circle", StringComparison.OrdinalIgnoreCase) ||
-                (shape?.Contains("Circle", StringComparison.OrdinalIgnoreCase) ?? false) ||
-                (shape?.Contains("Radial", StringComparison.OrdinalIgnoreCase) ?? false));
-
-            VisualizerStyle style = isWaveform
-                ? VisualizerStyle.Waveform
-                : radial
-                    ? VisualizerStyle.Circle
-                    : VisualizerStyle.Spectrum;
-
-            string label = style switch
-            {
-                VisualizerStyle.Circle => "VIZ Circle",
-                VisualizerStyle.Waveform => "VIZ Waveform",
-                _ => "VIZ Spectrum"
-            };
-            AddTrackWithClip(project, ref z, TrackType.Visualizer, label, CreateVizClip(label, style, color, barCount, durationUs));
-            converted.Add($"{typeAttr} -> {style} Visualizer");
-        }
-        else if (typeAttr.Contains("Particle", StringComparison.OrdinalIgnoreCase))
-        {
-            string pColor = color == "#38BDF8" ? "#FDE047" : color;
-            AddTrackWithClip(project, ref z, TrackType.Visualizer, "VIZ Particles", CreateVizClip("VIZ Particles", VisualizerStyle.Particles, pColor, 64, durationUs));
-            converted.Add($"{typeAttr} -> Particles Visualizer");
-        }
-        else if (typeAttr.Equals("TextElement", StringComparison.OrdinalIgnoreCase) ||
-                 typeAttr.Equals("Text", StringComparison.OrdinalIgnoreCase))
-        {
-            string text = string.IsNullOrWhiteSpace(textVal) ? projectName : textVal.Trim();
-            string tColor = color == "#38BDF8" ? "#FFFFFF" : color;
-            AddTrackWithClip(project, ref z, TrackType.Text, "VIZ Text", new Clip
-            {
-                Id = $"clp_{Guid.NewGuid():N}",
-                Name = text.Length > 24 ? text[..24] : text,
-                Type = TrackType.Text,
-                DurationUs = durationUs,
-                SourceOutUs = durationUs,
-                TimingBehavior = TimingBehavior.FullTrack,
-                Transform = new Transform2D(),
-                Text = new TextPayload { Content = text, Color = tColor }
-            });
-            converted.Add($"TextElement -> Text '{text}'");
-        }
-        else if (typeAttr.Contains("Bloom", StringComparison.OrdinalIgnoreCase) ||
-                 typeAttr.Contains("BlurEffect", StringComparison.OrdinalIgnoreCase) ||
-                 typeAttr.Contains("MotionBlur", StringComparison.OrdinalIgnoreCase) ||
-                 typeAttr.Contains("Glow", StringComparison.OrdinalIgnoreCase))
-        {
-            AddTrackWithClip(project, ref z, TrackType.Effect, "VIZ Glow", new Clip
-            {
-                Id = $"clp_{Guid.NewGuid():N}",
-                Name = "VIZ Glow",
-                Type = TrackType.Effect,
-                DurationUs = durationUs,
-                SourceOutUs = durationUs,
-                TimingBehavior = TimingBehavior.FullTrack,
-                Effect = EffectPayload.CreateGlow()
-            });
-            converted.Add($"{typeAttr} -> Glow Effect");
-        }
-        else if (typeAttr.Contains("Vignette", StringComparison.OrdinalIgnoreCase))
-        {
-            AddTrackWithClip(project, ref z, TrackType.Effect, "VIZ Vignette", new Clip
-            {
-                Id = $"clp_{Guid.NewGuid():N}",
-                Name = "VIZ Vignette",
-                Type = TrackType.Effect,
-                DurationUs = durationUs,
-                SourceOutUs = durationUs,
-                TimingBehavior = TimingBehavior.FullTrack,
-                Effect = EffectPayload.CreateVignette()
-            });
-            converted.Add($"{typeAttr} -> Vignette Effect");
-        }
-        else if (typeAttr.Contains("Shake", StringComparison.OrdinalIgnoreCase) ||
-                 typeAttr.Contains("BassPulse", StringComparison.OrdinalIgnoreCase) ||
-                 typeAttr.Contains("BeatFlash", StringComparison.OrdinalIgnoreCase))
-        {
-            bool isFlash = typeAttr.Contains("Flash", StringComparison.OrdinalIgnoreCase);
-            AddTrackWithClip(project, ref z, TrackType.Effect, isFlash ? "VIZ Beat Flash" : "VIZ Bass Pulse", new Clip
-            {
-                Id = $"clp_{Guid.NewGuid():N}",
-                Name = isFlash ? "VIZ Beat Flash" : "VIZ Bass Pulse",
-                Type = TrackType.Effect,
-                DurationUs = durationUs,
-                SourceOutUs = durationUs,
-                TimingBehavior = TimingBehavior.FullTrack,
-                Effect = isFlash ? EffectPayload.CreateBeatFlash() : EffectPayload.CreateBassPulse()
-            });
-            converted.Add($"{typeAttr} -> {(isFlash ? "Beat Flash" : "Bass Pulse")} Effect");
-        }
-        else if (typeAttr.Equals("ImageElement", StringComparison.OrdinalIgnoreCase) ||
-                 typeAttr.Equals("Image", StringComparison.OrdinalIgnoreCase))
-        {
-            if (!hasExtractedImages)
-            {
-                warnings.Add("ImageElement detected: drop or relink your background image onto the Image track.");
-            }
-        }
-    }
-
     // =========================================================================
-    // 3. ADOBE AFTER EFFECTS BINARY (.aep RIFX) PARSER
+    // 3. ADOBE AFTER EFFECTS BINARY (.aep RIFX) STRUCTURED TREE PARSER
     // =========================================================================
+    private sealed record RifxNode(string FourCc, string? ListType, int PayloadStart, int PayloadLength, List<RifxNode>? Children);
+
     public static ExternalConversionResult ConvertAepBinaryRifx(byte[] bytes, string projectName)
     {
         if (bytes.Length < 4 || Encoding.ASCII.GetString(bytes, 0, 4) != "RIFX")
@@ -408,49 +880,19 @@ public static class ExternalProjectConverter
         int fps = 60;
         bool foundCompDims = false;
 
-        HashSet<string> matchNames = new(StringComparer.OrdinalIgnoreCase);
-        List<string> textCandidates = [];
-        HashSet<string> seenEffects = new(StringComparer.OrdinalIgnoreCase);
+        List<string> compNames = [];
+        List<string> footagePaths = [];
+        HashSet<string> effectMatchNames = new(StringComparer.OrdinalIgnoreCase);
+        List<string> textLayers = [];
 
         if (bytes.Length >= 12)
         {
-            WalkRifxChunks(bytes, 12, bytes.Length, (fourCc, start, len) =>
-        {
-            if (fourCc == "cdta" && !foundCompDims && TryParseAeCdta(bytes.AsSpan(start, len), out int w, out int h, out int f))
-            {
-                width = w;
-                height = h;
-                fps = f;
-                foundCompDims = true;
-            }
-            else if (fourCc is "tdmn" or "tdsn" or "Utf8" or "utf8" or "fnam")
-            {
-                string s = CleanAsciiOrUtf8(bytes.AsSpan(start, len));
-                if (!string.IsNullOrWhiteSpace(s))
-                {
-                    if (fourCc == "tdmn" || s.StartsWith("ADBE ", StringComparison.Ordinal) || s.StartsWith("CC ", StringComparison.Ordinal))
-                    {
-                        matchNames.Add(s);
-                    }
-                    else if (IsUsefulAeLayerName(s) && textCandidates.Count < 6 && !textCandidates.Contains(s, StringComparer.OrdinalIgnoreCase))
-                    {
-                        textCandidates.Add(s);
-                    }
-                }
-            }
-            else if (fourCc == "btdk")
-            {
-                string? extracted = ExtractTextFromAeBtdk(bytes.AsSpan(start, len));
-                if (!string.IsNullOrWhiteSpace(extracted) && !textCandidates.Contains(extracted, StringComparer.OrdinalIgnoreCase))
-                {
-                    textCandidates.Insert(0, extracted);
-                }
-            }
-            });
+            List<RifxNode> root = ParseRifxTree(bytes, 12, bytes.Length);
+            WalkAepItems(root, bytes, ref width, ref height, ref fps, ref foundCompDims, compNames, footagePaths, effectMatchNames, textLayers);
         }
 
-        // Also scan ASCII strings for well-known AE effect signatures in case they live inside nested custom chunks
-        ScanAeEffectTokens(bytes, matchNames);
+        // Also scan for explicit AE audio/visualizer match-names in case stored inside expression/plugin blocks
+        ScanAeEffectTokens(bytes, effectMatchNames);
 
         return BuildAeConvertedProject(
             "After Effects (.aep)",
@@ -458,10 +900,183 @@ public static class ExternalProjectConverter
             width,
             height,
             fps,
-            matchNames,
-            textCandidates,
-            seenEffects,
+            compNames,
+            footagePaths,
+            effectMatchNames,
+            textLayers,
             isBinaryAep: true);
+    }
+
+    private static List<RifxNode> ParseRifxTree(byte[] data, int start, int end, int depth = 0)
+    {
+        List<RifxNode> nodes = [];
+        if (depth > 18) return nodes;
+        int pos = start;
+        while (pos + 8 <= end)
+        {
+            string fcc = Encoding.ASCII.GetString(data, pos, 4);
+            uint szU32 = BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(pos + 4, 4));
+            if (szU32 > (uint)(end - pos - 8)) break;
+            int sz = (int)szU32;
+            int pStart = pos + 8;
+
+            if ((fcc == "LIST" || fcc == "RIFX") && sz >= 4)
+            {
+                string ltype = Encoding.ASCII.GetString(data, pStart, 4);
+                List<RifxNode> children = ParseRifxTree(data, pStart + 4, pStart + sz, depth + 1);
+                nodes.Add(new RifxNode(fcc, ltype, pStart + 4, sz - 4, children));
+            }
+            else
+            {
+                nodes.Add(new RifxNode(fcc, null, pStart, sz, null));
+            }
+
+            pos = pStart + sz + (sz & 1);
+        }
+        return nodes;
+    }
+
+    private static void WalkAepItems(
+        List<RifxNode> nodes,
+        byte[] bytes,
+        ref int width,
+        ref int height,
+        ref int fps,
+        ref bool foundCompDims,
+        List<string> compNames,
+        List<string> footagePaths,
+        HashSet<string> effectMatchNames,
+        List<string> textLayers)
+    {
+        foreach (RifxNode node in nodes)
+        {
+            if (node.ListType == "Item" && node.Children is not null)
+            {
+                string itemName = GetDirectUtf8(node.Children, bytes);
+                RifxNode? cdta = node.Children.FirstOrDefault(c => c.FourCc == "cdta");
+                if (cdta is not null)
+                {
+                    if (!string.IsNullOrWhiteSpace(itemName)) compNames.Add(itemName);
+                    if (!foundCompDims && TryParseAeCdta(bytes.AsSpan(cdta.PayloadStart, cdta.PayloadLength), out int w, out int h, out int f))
+                    {
+                        width = w;
+                        height = h;
+                        fps = f;
+                        foundCompDims = true;
+                    }
+                }
+
+                // Footage reference: LIST:Pin -> LIST:Als2 -> alas (JSON with "fullpath")
+                RifxNode? pin = node.Children.FirstOrDefault(c => c.ListType == "Pin ");
+                if (pin?.Children is not null)
+                {
+                    string? fpath = ExtractAeFootageFullPath(pin.Children, bytes);
+                    if (!string.IsNullOrWhiteSpace(fpath) && !footagePaths.Any(p => p.Equals(fpath, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        footagePaths.Add(fpath);
+                    }
+                }
+
+                // ONLY inspect real timeline layers (`LIST:Layr`), explicitly IGNORING AE internal camera/marker lists (`SLay`, `CLay`, `DLay`, `SecL`)!
+                foreach (RifxNode layr in node.Children.Where(c => c.ListType == "Layr" && c.Children is not null))
+                {
+                    InspectAepLayer(layr.Children!, bytes, effectMatchNames, textLayers, inEffectParade: false);
+                }
+
+                WalkAepItems(node.Children, bytes, ref width, ref height, ref fps, ref foundCompDims, compNames, footagePaths, effectMatchNames, textLayers);
+            }
+            else if (node.Children is not null && node.ListType is not ("SLay" or "CLay" or "DLay" or "SecL"))
+            {
+                WalkAepItems(node.Children, bytes, ref width, ref height, ref fps, ref foundCompDims, compNames, footagePaths, effectMatchNames, textLayers);
+            }
+            else if (node.FourCc == "cdta" && !foundCompDims && TryParseAeCdta(bytes.AsSpan(node.PayloadStart, node.PayloadLength), out int rw, out int rh, out int rf))
+            {
+                width = rw;
+                height = rh;
+                fps = rf;
+                foundCompDims = true;
+            }
+            else if (node.FourCc == "btdk")
+            {
+                string? txt = ExtractTextFromAeBtdk(bytes.AsSpan(node.PayloadStart, node.PayloadLength));
+                if (!string.IsNullOrWhiteSpace(txt) && !textLayers.Any(t => t.Equals(txt, StringComparison.OrdinalIgnoreCase)))
+                {
+                    textLayers.Add(txt);
+                }
+            }
+        }
+    }
+
+    private static void InspectAepLayer(
+        List<RifxNode> nodes,
+        byte[] bytes,
+        HashSet<string> effectMatchNames,
+        List<string> textLayers,
+        bool inEffectParade)
+    {
+        bool paradeActive = inEffectParade;
+        foreach (RifxNode n in nodes)
+        {
+            if (n.FourCc == "tdmn")
+            {
+                string mn = CleanAsciiOrUtf8(bytes.AsSpan(n.PayloadStart, n.PayloadLength));
+                if (mn == "ADBE Effect Parade")
+                {
+                    paradeActive = true;
+                }
+                else if (mn == "ADBE Group End")
+                {
+                    paradeActive = inEffectParade;
+                }
+                else if (paradeActive && !string.IsNullOrWhiteSpace(mn) && !IsAeSchemaStubMatchName(mn))
+                {
+                    effectMatchNames.Add(mn);
+                }
+            }
+            else if (n.FourCc == "btdk")
+            {
+                string? txt = ExtractTextFromAeBtdk(bytes.AsSpan(n.PayloadStart, n.PayloadLength));
+                if (!string.IsNullOrWhiteSpace(txt) && !textLayers.Any(t => t.Equals(txt, StringComparison.OrdinalIgnoreCase)))
+                {
+                    textLayers.Add(txt);
+                }
+            }
+            else if (n.Children is not null)
+            {
+                bool childIsParade = paradeActive || (n.ListType == "tdgp" && n.Children.Any(c =>
+                    c.FourCc == "tdmn" && CleanAsciiOrUtf8(bytes.AsSpan(c.PayloadStart, c.PayloadLength)) == "ADBE Effect Parade"));
+                InspectAepLayer(n.Children, bytes, effectMatchNames, textLayers, childIsParade);
+            }
+        }
+    }
+
+    private static string? ExtractAeFootageFullPath(List<RifxNode> pinChildren, byte[] bytes)
+    {
+        foreach (RifxNode child in pinChildren)
+        {
+            if (child.FourCc == "alas")
+            {
+                string raw = CleanAsciiOrUtf8(bytes.AsSpan(child.PayloadStart, child.PayloadLength));
+                if (raw.StartsWith('{'))
+                {
+                    try
+                    {
+                        using JsonDocument jd = JsonDocument.Parse(raw);
+                        if (jd.RootElement.TryGetProperty("fullpath", out JsonElement fp) && fp.ValueKind == JsonValueKind.String)
+                        {
+                            return fp.GetString();
+                        }
+                    }
+                    catch (JsonException) { }
+                }
+            }
+            else if (child.Children is not null)
+            {
+                string? nested = ExtractAeFootageFullPath(child.Children, bytes);
+                if (!string.IsNullOrWhiteSpace(nested)) return nested;
+            }
+        }
+        return null;
     }
 
     // =========================================================================
@@ -474,7 +1089,6 @@ public static class ExternalProjectConverter
         int height = ReadFirstInt(doc, ["height", "Height"], 1080);
         int fps = ReadFirstInt(doc, ["fps", "frameRate", "FrameRate"], 60) >= 45 ? 60 : 30;
 
-        // Parse real Adobe AE <cdta bdata="..."/> hex composition header if present
         foreach (XElement cdta in doc.Descendants().Where(e => e.Name.LocalName.Equals("cdta", StringComparison.OrdinalIgnoreCase)))
         {
             string? bdata = (string?)cdta.Attribute("bdata");
@@ -490,7 +1104,7 @@ public static class ExternalProjectConverter
 
         HashSet<string> matchNames = new(StringComparer.OrdinalIgnoreCase);
         List<string> textLayers = [];
-        HashSet<string> seenEffects = new(StringComparer.OrdinalIgnoreCase);
+        List<string> footagePaths = [];
 
         foreach (XElement el in doc.Descendants())
         {
@@ -499,7 +1113,7 @@ public static class ExternalProjectConverter
                 local.Equals("text", StringComparison.OrdinalIgnoreCase))
             {
                 string text = (string?)el.Attribute("text") ?? (string?)el.Attribute("name") ?? el.Value.Trim();
-                if (!string.IsNullOrWhiteSpace(text) && !textLayers.Contains(text, StringComparer.OrdinalIgnoreCase))
+                if (!string.IsNullOrWhiteSpace(text) && !textLayers.Any(t => t.Equals(text, StringComparison.OrdinalIgnoreCase)))
                 {
                     textLayers.Add(text);
                 }
@@ -507,34 +1121,12 @@ public static class ExternalProjectConverter
             else if (local.Equals("Effect", StringComparison.OrdinalIgnoreCase))
             {
                 string fxName = (string?)el.Attribute("name") ?? el.Value.Trim();
-                if (!string.IsNullOrWhiteSpace(fxName))
-                {
-                    matchNames.Add(fxName);
-                }
+                if (!string.IsNullOrWhiteSpace(fxName)) matchNames.Add(fxName);
             }
             else if (local.Equals("tdmn", StringComparison.OrdinalIgnoreCase))
             {
                 string val = el.Value.Trim();
-                if (!string.IsNullOrWhiteSpace(val)) matchNames.Add(val);
-            }
-            else if (local.Equals("tdsn", StringComparison.OrdinalIgnoreCase))
-            {
-                string val = el.Value.Trim();
-                if (!string.IsNullOrWhiteSpace(val))
-                {
-                    if (val.Contains("Spectrum", StringComparison.OrdinalIgnoreCase) ||
-                        val.Contains("Waveform", StringComparison.OrdinalIgnoreCase) ||
-                        val.Contains("Glow", StringComparison.OrdinalIgnoreCase) ||
-                        val.Contains("Particle", StringComparison.OrdinalIgnoreCase) ||
-                        val.Contains("Vignette", StringComparison.OrdinalIgnoreCase))
-                    {
-                        matchNames.Add(val);
-                    }
-                    else if (IsUsefulAeLayerName(val) && textLayers.Count < 4 && !textLayers.Contains(val, StringComparer.OrdinalIgnoreCase))
-                    {
-                        textLayers.Add(val);
-                    }
-                }
+                if (!string.IsNullOrWhiteSpace(val) && !IsAeSchemaStubMatchName(val)) matchNames.Add(val);
             }
             else if (local.Equals("btdk", StringComparison.OrdinalIgnoreCase))
             {
@@ -542,10 +1134,18 @@ public static class ExternalProjectConverter
                 if (!string.IsNullOrWhiteSpace(bdata) && TryParseHexBytes(bdata, out byte[] raw))
                 {
                     string? extracted = ExtractTextFromAeBtdk(raw);
-                    if (!string.IsNullOrWhiteSpace(extracted) && !textLayers.Contains(extracted, StringComparer.OrdinalIgnoreCase))
+                    if (!string.IsNullOrWhiteSpace(extracted) && !textLayers.Any(t => t.Equals(extracted, StringComparison.OrdinalIgnoreCase)))
                     {
-                        textLayers.Insert(0, extracted);
+                        textLayers.Add(extracted);
                     }
+                }
+            }
+            else if (local.Equals("fileReference", StringComparison.OrdinalIgnoreCase))
+            {
+                string? fp = (string?)el.Attribute("fullpath");
+                if (!string.IsNullOrWhiteSpace(fp) && !footagePaths.Any(p => p.Equals(fp, StringComparison.OrdinalIgnoreCase)))
+                {
+                    footagePaths.Add(fp);
                 }
             }
         }
@@ -556,9 +1156,10 @@ public static class ExternalProjectConverter
             width,
             height,
             fps,
+            [],
+            footagePaths,
             matchNames,
             textLayers,
-            seenEffects,
             isBinaryAep: false);
     }
 
@@ -568,9 +1169,10 @@ public static class ExternalProjectConverter
         int width,
         int height,
         int fps,
+        List<string> compNames,
+        List<string> footagePaths,
         HashSet<string> matchNames,
         List<string> textLayers,
-        HashSet<string> seenEffects,
         bool isBinaryAep)
     {
         CanvasPreset preset = width == height
@@ -585,41 +1187,87 @@ public static class ExternalProjectConverter
 
         List<string> converted = [$"Composition canvas -> {preset} ({width}x{height}) @ {normalizedFps} FPS"];
         List<string> warnings = [];
+        HashSet<string> seenEffects = new(StringComparer.OrdinalIgnoreCase);
         long durationUs = 30_000_000;
         int z = 0;
 
+        if (compNames.Count > 0)
+        {
+            converted.Add($"Compositions detected: {string.Join(", ", compNames.Take(6))}");
+        }
+
+        // 1. Linked footage from AE project (`alas` fullpath or `<fileReference>`) — supports 1-click Relink if moved PC!
+        foreach (string fp in footagePaths.Take(5))
+        {
+            MediaAssetType? classified = MediaTypeClassifier.ClassifyExtension(fp);
+            if (classified is null) continue;
+            string displayName = Path.GetFileName(fp);
+            MediaAsset asset = new()
+            {
+                Id = $"asset_{Guid.NewGuid():N}"[..18],
+                DisplayName = displayName,
+                Type = classified.Value,
+                PathMode = AssetPathMode.Absolute,
+                Path = fp
+            };
+            project.Assets.Add(asset);
+
+            TrackType trackType = classified.Value switch
+            {
+                MediaAssetType.Audio => TrackType.Audio,
+                MediaAssetType.Video => TrackType.Video,
+                MediaAssetType.Gif => TrackType.Gif,
+                _ => TrackType.Image
+            };
+            AddTrackWithClip(project, ref z, trackType, $"AE {displayName}", new Clip
+            {
+                Id = $"clp_{Guid.NewGuid():N}",
+                Name = displayName,
+                Type = trackType,
+                AssetId = asset.Id,
+                DurationUs = durationUs,
+                SourceOutUs = durationUs,
+                TimingBehavior = TimingBehavior.FullTrack,
+                EndBehavior = trackType is TrackType.Video or TrackType.Gif ? EndBehavior.Loop : EndBehavior.HoldLastFrame,
+                FitMode = trackType is TrackType.Image or TrackType.Gif or TrackType.Video ? FitMode.Cover : null,
+                VideoAudio = trackType == TrackType.Video ? new VideoAudioSettings { Enabled = false, Volume = 1.0, IncludeInAnalysisMix = false } : null,
+                Transform = trackType == TrackType.Audio ? null : new Transform2D()
+            });
+            converted.Add($"AE Footage -> '{displayName}'");
+            if (!File.Exists(fp))
+            {
+                warnings.Add($"AE footage '{displayName}' not found at '{fp}' — use Relink Media in Assets.");
+            }
+        }
+
+        // 2. Real AE effects
         foreach (string fx in matchNames)
         {
-            if (fx.Contains("AudSpect", StringComparison.OrdinalIgnoreCase) ||
-                fx.Contains("Audio Spectrum", StringComparison.OrdinalIgnoreCase))
+            if (fx.Contains("AudSpect", StringComparison.OrdinalIgnoreCase) || fx.Contains("Audio Spectrum", StringComparison.OrdinalIgnoreCase))
             {
                 if (seenEffects.Add("spectrum"))
                 {
-                    AddTrackWithClip(project, ref z, TrackType.Visualizer, "AE Spectrum", CreateVizClip("AE Spectrum", VisualizerStyle.Spectrum, "#38BDF8", 64, durationUs));
+                    AddTrackWithClip(project, ref z, TrackType.Visualizer, "AE Spectrum", CreateVizClip("AE Spectrum", VisualizerStyle.Spectrum, "#38BDF8", "#FFFFFF", 64, durationUs));
                     converted.Add($"Effect '{fx}' -> Spectrum Visualizer");
                 }
             }
-            else if (fx.Contains("AudWave", StringComparison.OrdinalIgnoreCase) ||
-                     fx.Contains("Audio Waveform", StringComparison.OrdinalIgnoreCase))
+            else if (fx.Contains("AudWave", StringComparison.OrdinalIgnoreCase) || fx.Contains("Audio Waveform", StringComparison.OrdinalIgnoreCase))
             {
                 if (seenEffects.Add("waveform"))
                 {
-                    AddTrackWithClip(project, ref z, TrackType.Visualizer, "AE Waveform", CreateVizClip("AE Waveform", VisualizerStyle.Waveform, "#38BDF8", 64, durationUs));
+                    AddTrackWithClip(project, ref z, TrackType.Visualizer, "AE Waveform", CreateVizClip("AE Waveform", VisualizerStyle.Waveform, "#38BDF8", "#FFFFFF", 64, durationUs));
                     converted.Add($"Effect '{fx}' -> Waveform Visualizer");
                 }
             }
-            else if (fx.Contains("Particle", StringComparison.OrdinalIgnoreCase) ||
-                     fx.Contains("Particular", StringComparison.OrdinalIgnoreCase))
+            else if (fx.Contains("Particle", StringComparison.OrdinalIgnoreCase) || fx.Contains("Particular", StringComparison.OrdinalIgnoreCase))
             {
                 if (seenEffects.Add("particles"))
                 {
-                    AddTrackWithClip(project, ref z, TrackType.Visualizer, "AE Particles", CreateVizClip("AE Particles", VisualizerStyle.Particles, "#FDE047", 64, durationUs));
+                    AddTrackWithClip(project, ref z, TrackType.Visualizer, "AE Particles", CreateVizClip("AE Particles", VisualizerStyle.Particles, "#FDE047", "#FDE047", 64, durationUs));
                     converted.Add($"Effect '{fx}' -> Particles Visualizer");
                 }
             }
-            else if (fx.Contains("ADBE Glo2", StringComparison.OrdinalIgnoreCase) ||
-                     fx.Contains("Glow", StringComparison.OrdinalIgnoreCase) ||
-                     fx.Contains("Optical Glow", StringComparison.OrdinalIgnoreCase))
+            else if (fx.Contains("ADBE Glo2", StringComparison.OrdinalIgnoreCase) || fx.Contains("Glow", StringComparison.OrdinalIgnoreCase))
             {
                 if (seenEffects.Add("glow"))
                 {
@@ -653,9 +1301,7 @@ public static class ExternalProjectConverter
                     converted.Add($"Effect '{fx}' -> Vignette Effect");
                 }
             }
-            else if (fx.Contains("Wiggle", StringComparison.OrdinalIgnoreCase) ||
-                     fx.Contains("Shake", StringComparison.OrdinalIgnoreCase) ||
-                     fx.Contains("Twitch", StringComparison.OrdinalIgnoreCase))
+            else if (fx.Contains("Wiggle", StringComparison.OrdinalIgnoreCase) || fx.Contains("Shake", StringComparison.OrdinalIgnoreCase) || fx.Contains("Twitch", StringComparison.OrdinalIgnoreCase))
             {
                 if (seenEffects.Add("pulse"))
                 {
@@ -678,6 +1324,7 @@ public static class ExternalProjectConverter
             }
         }
 
+        // 3. Real AE Text layers (from btdk or TextLayer)
         foreach (string txt in textLayers.Take(5))
         {
             AddTrackWithClip(project, ref z, TrackType.Text, "AE Text", new Clip
@@ -694,33 +1341,22 @@ public static class ExternalProjectConverter
             converted.Add($"Text -> '{txt}'");
         }
 
-        // If the AE project had no directly mappable AE audio/text effects (e.g. custom 3rd-party plugins),
-        // still import a usable template title + visualizer so the user is never blocked with a dead error!
-        if (project.Tracks.Count == 0)
+        // 4. If AE project only had empty comps or unsupported 3rd-party plugins, add clean starter visualizer so timeline is immediately usable
+        if (!project.Tracks.Any(t => t.Type == TrackType.Visualizer) && (project.Tracks.Count == 0 || compNames.Any(n => n.Contains("sóng", StringComparison.OrdinalIgnoreCase))))
         {
-            AddTrackWithClip(project, ref z, TrackType.Visualizer, "AE Spectrum", CreateVizClip("AE Spectrum", VisualizerStyle.Spectrum, "#38BDF8", 64, durationUs));
-            AddTrackWithClip(project, ref z, TrackType.Text, "AE Title", new Clip
+            AddTrackWithClip(project, ref z, TrackType.Visualizer, "AE Spectrum", CreateVizClip("AE Spectrum", VisualizerStyle.Spectrum, "#38BDF8", "#FFFFFF", 64, durationUs));
+            converted.Add("Starter Spectrum Visualizer for AE Composition");
+            if (isBinaryAep && matchNames.Count == 0)
             {
-                Id = $"clp_{Guid.NewGuid():N}",
-                Name = projectName,
-                Type = TrackType.Text,
-                DurationUs = durationUs,
-                SourceOutUs = durationUs,
-                TimingBehavior = TimingBehavior.FullTrack,
-                Transform = new Transform2D { Y = ModulatedFloat.From(0.82) },
-                Text = new TextPayload { Content = projectName, Color = "#FFFFFF" }
-            });
-            converted.Add("Starter Visualizer + Title from AE Composition");
-            warnings.Add(isBinaryAep
-                ? "Binary .aep uses proprietary AE plugins/expressions; imported composition dimensions and starter layers."
-                : "No built-in AE Audio Spectrum/Waveform/Text effects matched; imported composition dimensions and starter layers.");
+                warnings.Add("AE project contains no built-in Audio Spectrum/Waveform effects (may use pre-rendered footage or 3rd-party AE plugins).");
+            }
         }
 
         return new ExternalConversionResult(true, sourceFormat, project, converted, warnings);
     }
 
     /// <summary>
-    /// Builds a single undoable command that merges converted tracks (and any extracted .viz image assets) into an active project.
+    /// Builds a single undoable command that merges converted tracks and extracted/linked assets into an active project.
     /// </summary>
     public static IUndoableCommand? BuildMergeTracksCommand(Project targetProject, ExternalConversionResult conversion)
     {
@@ -763,9 +1399,150 @@ public static class ExternalProjectConverter
     }
 
     // =========================================================================
-    // HELPERS: Container Unwrapping, RIFX Walker, JSON/XML Extraction
+    // HELPERS: Magic-Byte Asset Extraction, Avee { "v": ... } Readers, RIFX Helpers
     // =========================================================================
-    private static Clip CreateVizClip(string name, VisualizerStyle style, string color, int barCount, long durationUs) => new()
+    private static MediaAsset GetOrCreateVizAsset(
+        Project project,
+        Dictionary<string, MediaAsset> map,
+        ExtractedVizAsset ea)
+    {
+        if (map.TryGetValue(ea.ZipEntryName, out MediaAsset? existing))
+        {
+            return existing;
+        }
+
+        MediaAsset asset = new()
+        {
+            Id = $"asset_{Guid.NewGuid():N}"[..18],
+            DisplayName = Path.GetFileName(ea.ExtractedPath),
+            Type = ea.MediaType,
+            PathMode = AssetPathMode.Absolute,
+            Path = ea.ExtractedPath
+        };
+        project.Assets.Add(asset);
+        map[ea.ZipEntryName] = asset;
+        return asset;
+    }
+
+    private static string ExtractTextPayload(
+        byte[] bytes,
+        string baseName,
+        string? extractAssetsDirectory,
+        Dictionary<string, ExtractedVizAsset> extractedAssets)
+    {
+        // A. GZIP header (0x1F 0x8B)
+        if (bytes.Length >= 2 && bytes[0] == 0x1F && bytes[1] == 0x8B)
+        {
+            using MemoryStream ms = new(bytes);
+            using GZipStream gz = new(ms, CompressionMode.Decompress);
+            using StreamReader sr = new(gz, Encoding.UTF8);
+            return sr.ReadToEnd().TrimStart('\uFEFF');
+        }
+
+        // B. ZIP header ('PK\x03\x04') — ALL modern Avee Player .viz packages!
+        if (bytes.Length >= 4 && bytes[0] == 0x50 && bytes[1] == 0x4B)
+        {
+            using MemoryStream ms = new(bytes);
+            using ZipArchive archive = new(ms, ZipArchiveMode.Read);
+
+            string? targetDir = null;
+            if (!string.IsNullOrWhiteSpace(extractAssetsDirectory))
+            {
+                string safeFolder = string.Join("_", baseName.Split(Path.GetInvalidFileNameChars(), StringSplitOptions.RemoveEmptyEntries));
+                targetDir = Path.Combine(extractAssetsDirectory, $"ImportedViz_{(string.IsNullOrWhiteSpace(safeFolder) ? "pkg" : safeFolder)}");
+            }
+
+            ZipArchiveEntry? sceneEntry = null;
+            foreach (ZipArchiveEntry entry in archive.Entries)
+            {
+                if (entry.Length == 0) continue;
+
+                // Prioritize `scene.json` explicitly (some Avee packages also include secondary `visualizer_v318.json`)
+                if (entry.Name.Equals("scene.json", StringComparison.OrdinalIgnoreCase))
+                {
+                    sceneEntry = entry;
+                    continue;
+                }
+
+                // Read entry bytes to detect magic header (Avee stores PNG/JPG/GIF/WEBP WITHOUT file extensions!)
+                using MemoryStream ems = new();
+                using (Stream es = entry.Open()) es.CopyTo(ems);
+                byte[] eb = ems.ToArray();
+
+                if (TryDetectImageMagic(eb, out string imgExt, out MediaAssetType mediaType))
+                {
+                    if (targetDir is not null)
+                    {
+                        Directory.CreateDirectory(targetDir);
+                        string safeBase = string.Join("_", Path.GetFileNameWithoutExtension(entry.Name)
+                            .Split(Path.GetInvalidFileNameChars(), StringSplitOptions.RemoveEmptyEntries)).Trim();
+                        if (string.IsNullOrWhiteSpace(safeBase)) safeBase = $"asset_{extractedAssets.Count + 1}";
+                        string outPath = Path.Combine(targetDir, safeBase + imgExt);
+                        File.WriteAllBytes(outPath, eb);
+                        extractedAssets[entry.Name] = new ExtractedVizAsset(entry.Name, outPath, mediaType);
+                    }
+                }
+                else if (sceneEntry is null && (
+                    entry.Name.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ||
+                    entry.Name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase) ||
+                    entry.Name.EndsWith(".viz", StringComparison.OrdinalIgnoreCase) ||
+                    entry.Name.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)))
+                {
+                    sceneEntry = entry;
+                }
+            }
+
+            if (sceneEntry is null) return string.Empty;
+
+            using MemoryStream entryMs = new();
+            using (Stream s = sceneEntry.Open()) s.CopyTo(entryMs);
+            byte[] inner = entryMs.ToArray();
+            if (inner.Length >= 2 && inner[0] == 0x1F && inner[1] == 0x8B)
+            {
+                using MemoryStream gzMs = new(inner);
+                using GZipStream gz = new(gzMs, CompressionMode.Decompress);
+                using StreamReader sr = new(gz, Encoding.UTF8);
+                return sr.ReadToEnd().TrimStart('\uFEFF');
+            }
+            return Encoding.UTF8.GetString(inner).TrimStart('\uFEFF');
+        }
+
+        return Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF');
+    }
+
+    private static bool TryDetectImageMagic(byte[] b, out string ext, out MediaAssetType mediaType)
+    {
+        if (b.Length >= 8 && b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47)
+        {
+            ext = ".png";
+            mediaType = MediaAssetType.Image;
+            return true;
+        }
+        if (b.Length >= 3 && b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF)
+        {
+            ext = ".jpg";
+            mediaType = MediaAssetType.Image;
+            return true;
+        }
+        if (b.Length >= 6 && b[0] == 0x47 && b[1] == 0x49 && b[2] == 0x46 && b[3] == 0x38)
+        {
+            ext = ".gif";
+            mediaType = MediaAssetType.Gif;
+            return true;
+        }
+        if (b.Length >= 12 && b[0] == 0x52 && b[1] == 0x49 && b[2] == 0x46 && b[3] == 0x46 &&
+            b[8] == 0x57 && b[9] == 0x45 && b[10] == 0x42 && b[11] == 0x50)
+        {
+            ext = ".webp";
+            mediaType = MediaAssetType.Image;
+            return true;
+        }
+        ext = string.Empty;
+        mediaType = MediaAssetType.Image;
+        return false;
+    }
+
+    private static Clip CreateVizClip(string name, VisualizerStyle style, string primary, string secondary, int barCount, long durationUs) => new()
     {
         Id = $"clp_{Guid.NewGuid():N}",
         Name = name,
@@ -777,45 +1554,32 @@ public static class ExternalProjectConverter
         Visualizer = new VisualizerPayload
         {
             Style = style,
-            PrimaryColor = color,
+            PrimaryColor = primary,
+            SecondaryColor = secondary,
             BarCount = Math.Clamp(barCount, 8, 256)
         }
     };
 
-    private static void AttachExtractedImages(
-        Project project,
-        ref int z,
-        long durationUs,
-        IReadOnlyList<string>? extractedImages,
-        List<string> converted)
+    private static Transform2D BuildTransform(double x, double y, double scale, bool beatModulateScale)
     {
-        if (extractedImages is null || extractedImages.Count == 0) return;
-        foreach (string imgPath in extractedImages.Take(3))
+        ModulatedFloat scaleProp = ModulatedFloat.From(Math.Clamp(scale, 0.05, 4.0));
+        if (beatModulateScale)
         {
-            MediaAsset asset = new()
+            scaleProp.Modulations.Add(new FloatModulation
             {
-                Id = $"asset_{Guid.NewGuid():N}"[..18],
-                DisplayName = Path.GetFileName(imgPath),
-                Type = MediaAssetType.Image,
-                PathMode = AssetPathMode.Absolute,
-                Path = imgPath
-            };
-            project.Assets.Add(asset);
-            AddTrackWithClip(project, ref z, TrackType.Image, $"VIZ {asset.DisplayName}", new Clip
-            {
-                Id = $"clp_{Guid.NewGuid():N}",
-                Name = asset.DisplayName,
-                Type = TrackType.Image,
-                AssetId = asset.Id,
-                DurationUs = durationUs,
-                SourceOutUs = durationUs,
-                TimingBehavior = TimingBehavior.FullTrack,
-                EndBehavior = EndBehavior.HoldLastFrame,
-                FitMode = FitMode.Cover,
-                Transform = new Transform2D()
+                Source = AudioModulationSource.Beat,
+                Amount = 0.08,
+                Min = 0.05,
+                Max = 4.0
             });
-            converted.Add($"Embedded Image -> '{asset.DisplayName}'");
         }
+        return new Transform2D
+        {
+            X = ModulatedFloat.From(Math.Clamp(x, 0.0, 1.0)),
+            Y = ModulatedFloat.From(Math.Clamp(y, 0.0, 1.0)),
+            Scale = scaleProp,
+            Opacity = ModulatedFloat.From(1.0)
+        };
     }
 
     private static void AddTrackWithClip(Project project, ref int z, TrackType type, string name, Clip clip)
@@ -831,100 +1595,190 @@ public static class ExternalProjectConverter
         project.Tracks.Add(track);
     }
 
-    private static string ExtractTextPayload(
-        byte[] bytes,
-        string baseName,
-        string? extractAssetsDirectory,
-        List<string> extractedImages)
+    // Avee wraps almost every field in `{ "v": <value>, "t": "...", "o": ... }` — unwrap transparently!
+    private static bool TryGetAveeValue(JsonElement obj, string propName, out JsonElement val)
     {
-        // A. GZIP header (0x1F 0x8B) — standard modern Avee Player .viz format!
-        if (bytes.Length >= 2 && bytes[0] == 0x1F && bytes[1] == 0x8B)
+        if (obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(propName, out JsonElement raw))
         {
-            using MemoryStream ms = new(bytes);
-            using GZipStream gz = new(ms, CompressionMode.Decompress);
-            using StreamReader sr = new(gz, Encoding.UTF8);
-            return sr.ReadToEnd().TrimStart('\uFEFF');
-        }
-
-        // B. ZIP header ('PK\x03\x04') — packaged .viz with JSON/XML + embedded PNG/JPG
-        if (bytes.Length >= 4 && bytes[0] == 0x50 && bytes[1] == 0x4B)
-        {
-            using MemoryStream ms = new(bytes);
-            using ZipArchive archive = new(ms, ZipArchiveMode.Read);
-
-            if (!string.IsNullOrWhiteSpace(extractAssetsDirectory))
+            if (raw.ValueKind == JsonValueKind.Object && raw.TryGetProperty("v", out JsonElement inner))
             {
-                string safeFolder = string.Join("_", baseName.Split(Path.GetInvalidFileNameChars(), StringSplitOptions.RemoveEmptyEntries));
-                string targetDir = Path.Combine(extractAssetsDirectory, $"ImportedViz_{(string.IsNullOrWhiteSpace(safeFolder) ? "pkg" : safeFolder)}");
-                foreach (ZipArchiveEntry imgEntry in archive.Entries)
-                {
-                    string ext = Path.GetExtension(imgEntry.Name).ToLowerInvariant();
-                    if (imgEntry.Length > 0 && SupportedImageExtensions.Contains(ext))
-                    {
-                        Directory.CreateDirectory(targetDir);
-                        string outPath = Path.Combine(targetDir, Path.GetFileName(imgEntry.Name));
-                        imgEntry.ExtractToFile(outPath, overwrite: true);
-                        extractedImages.Add(outPath);
-                    }
-                }
+                val = inner;
+                return true;
             }
-
-            // Prefer .json / .xml / .viz / .txt; fall back to first non-image text entry
-            ZipArchiveEntry? dataEntry = archive.Entries.FirstOrDefault(e =>
-                    e.Length > 0 && (
-                        e.Name.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ||
-                        e.Name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase) ||
-                        e.Name.EndsWith(".viz", StringComparison.OrdinalIgnoreCase) ||
-                        e.Name.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)))
-                ?? archive.Entries.FirstOrDefault(e =>
-                    e.Length > 0 && !SupportedImageExtensions.Contains(Path.GetExtension(e.Name).ToLowerInvariant()));
-
-            if (dataEntry is null) return string.Empty;
-
-            using MemoryStream entryMs = new();
-            using (Stream s = dataEntry.Open()) s.CopyTo(entryMs);
-            byte[] inner = entryMs.ToArray();
-            if (inner.Length >= 2 && inner[0] == 0x1F && inner[1] == 0x8B)
-            {
-                using MemoryStream gzMs = new(inner);
-                using GZipStream gz = new(gzMs, CompressionMode.Decompress);
-                using StreamReader sr = new(gz, Encoding.UTF8);
-                return sr.ReadToEnd().TrimStart('\uFEFF');
-            }
-            return Encoding.UTF8.GetString(inner).TrimStart('\uFEFF');
+            val = raw;
+            return true;
         }
-
-        return Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF');
+        val = default;
+        return false;
     }
 
-    private static void WalkRifxChunks(byte[] data, int start, int end, Action<string, int, int> onChunk, int depth = 0)
+    private static string? ReadAveeString(JsonElement obj, string propName)
     {
-        if (depth > 16) return;
-        int pos = start;
-        while (pos + 8 <= end)
+        if (TryGetAveeValue(obj, propName, out JsonElement v) && v.ValueKind == JsonValueKind.String)
         {
-            string fourCc = Encoding.ASCII.GetString(data, pos, 4);
-            uint sizeU32 = BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(pos + 4, 4));
-            if (sizeU32 > (uint)(end - pos - 8))
-            {
-                break;
-            }
-            int size = (int)sizeU32;
-            int payloadStart = pos + 8;
-
-            if ((fourCc == "LIST" || fourCc == "RIFX") && size >= 4)
-            {
-                WalkRifxChunks(data, payloadStart + 4, payloadStart + size, onChunk, depth + 1);
-            }
-            else
-            {
-                onChunk(fourCc, payloadStart, size);
-            }
-
-            int padded = size + (size & 1);
-            pos = payloadStart + padded;
+            return v.GetString();
         }
+        return null;
     }
+
+    private static int ReadAveeInt(JsonElement obj, string propName, int fallback)
+    {
+        if (!TryGetAveeValue(obj, propName, out JsonElement v)) return fallback;
+        if (v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out int i)) return i;
+        if (v.ValueKind == JsonValueKind.Number && v.TryGetDouble(out double d)) return (int)Math.Round(d);
+        if (v.ValueKind == JsonValueKind.String && int.TryParse(v.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int si)) return si;
+        return fallback;
+    }
+
+    private static double ReadAveeDouble(JsonElement obj, string propName, double fallback)
+    {
+        if (!TryGetAveeValue(obj, propName, out JsonElement v)) return fallback;
+        if (v.ValueKind == JsonValueKind.Number && v.TryGetDouble(out double d)) return d;
+        if (v.ValueKind == JsonValueKind.String && double.TryParse(v.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double sd)) return sd;
+        return fallback;
+    }
+
+    private static double ReadAveeNestedDouble(JsonElement obj, string parentProp, string childProp, double fallback)
+    {
+        if (obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(parentProp, out JsonElement parent) && parent.ValueKind == JsonValueKind.Object)
+        {
+            return ReadAveeDouble(parent, childProp, fallback);
+        }
+        return fallback;
+    }
+
+    private static string? ReadAveeNestedColor(JsonElement obj, string parentProp, string childProp)
+    {
+        if (obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(parentProp, out JsonElement parent) && parent.ValueKind == JsonValueKind.Object)
+        {
+            return ReadAveeColor(parent, childProp);
+        }
+        return null;
+    }
+
+    private static string? ReadAveeColor(JsonElement obj, params string[] names)
+    {
+        foreach (string key in names)
+        {
+            if (!TryGetAveeValue(obj, key, out JsonElement v)) continue;
+            if (v.ValueKind == JsonValueKind.String)
+            {
+                string? norm = NormalizeColorString(v.GetString());
+                if (norm is not null) return norm;
+            }
+            else if (v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out long argb))
+            {
+                uint u = unchecked((uint)argb);
+                return $"#{(u >> 16) & 0xFF:X2}{(u >> 8) & 0xFF:X2}{u & 0xFF:X2}";
+            }
+        }
+        return null;
+    }
+
+    private static (double X, double Y) ReadAveeVec2(JsonElement obj, string propName, double defX, double defY)
+    {
+        string? raw = ReadAveeString(obj, propName);
+        if (string.IsNullOrWhiteSpace(raw)) return (defX, defY);
+        string[] parts = raw.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length >= 2 &&
+            double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double x) &&
+            double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double y))
+        {
+            return (x, y);
+        }
+        return (defX, defY);
+    }
+
+    private static double ComputeUniformScale(double sx, double sy)
+    {
+        // Avee uses 0.0 on one axis to mean "preserve aspect ratio from the other axis"
+        if (sx <= 0.001 && sy > 0.001) return Math.Clamp(sy, 0.05, 4.0);
+        if (sy <= 0.001 && sx > 0.001) return Math.Clamp(sx, 0.05, 4.0);
+        if (sx <= 0.001 && sy <= 0.001) return 1.0;
+        return Math.Clamp(Math.Max(sx, sy), 0.05, 4.0);
+    }
+
+    private static bool HasAveeBeatMeasure(JsonElement obj, string propName)
+    {
+        if (obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(propName, out JsonElement m) && m.ValueKind == JsonValueKind.Object)
+        {
+            string? what = ReadAveeString(m, "measureWhat");
+            return !string.IsNullOrWhiteSpace(what) && what.Contains("Beat", StringComparison.OrdinalIgnoreCase);
+        }
+        return false;
+    }
+
+    private static ImageFilterSettings ExtractAveeColorCorrection(JsonElement el)
+    {
+        // Avee stores e.g. "Constant 1.1 1.0"
+        double ParseConst(string prop, double def)
+        {
+            string? s = ReadAveeString(el, prop);
+            if (string.IsNullOrWhiteSpace(s)) return def;
+            string[] parts = s.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            return parts.Length >= 2 && double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : def;
+        }
+        double bright = Math.Clamp(ParseConst("brightness", 1.0) - 1.0, -1.0, 1.0);
+        double contrast = Math.Clamp(ParseConst("contrast", 1.0), 0.0, 3.0);
+        double sat = Math.Clamp(ParseConst("saturation", 1.0), 0.0, 3.0);
+        return new ImageFilterSettings { Brightness = bright, Contrast = contrast, Saturation = sat };
+    }
+
+    private static int? ParseCompositionRef(string? val)
+    {
+        if (string.IsNullOrWhiteSpace(val) || !val.StartsWith("composition:", StringComparison.OrdinalIgnoreCase))
+            return null;
+        return int.TryParse(val["composition:".Length..].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int idx)
+            ? idx
+            : null;
+    }
+
+    private static string ResolveAveeTextPlaceholders(string raw, string projectName)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return projectName;
+        string s = raw
+            .Replace("{Title}", projectName, StringComparison.OrdinalIgnoreCase)
+            .Replace("{Artist}", "WaveStudio", StringComparison.OrdinalIgnoreCase)
+            .Replace("{TimeCurrent}", "00:00", StringComparison.OrdinalIgnoreCase)
+            .Replace("{TimeLength}", "03:00", StringComparison.OrdinalIgnoreCase)
+            .Trim();
+        return string.IsNullOrWhiteSpace(s) ? projectName : s;
+    }
+
+    private static string CleanLabel(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+        string trimmed = raw.Trim();
+        return trimmed.Length > 36 ? trimmed[..36].Trim() : trimmed;
+    }
+
+    private static string GetDirectUtf8(List<RifxNode> children, byte[] bytes)
+    {
+        foreach (RifxNode c in children)
+        {
+            if (c.FourCc is "Utf8" or "utf8")
+            {
+                return CleanAsciiOrUtf8(bytes.AsSpan(c.PayloadStart, c.PayloadLength));
+            }
+        }
+        return string.Empty;
+    }
+
+    private static bool IsAeSchemaStubMatchName(string mn) =>
+        mn.EndsWith("/enabled", StringComparison.OrdinalIgnoreCase) ||
+        mn.StartsWith("ADBE Transform", StringComparison.Ordinal) ||
+        mn.StartsWith("ADBE Mask", StringComparison.Ordinal) ||
+        mn.StartsWith("ADBE Layer", StringComparison.Ordinal) ||
+        mn.StartsWith("ADBE Extrsn", StringComparison.Ordinal) ||
+        mn.StartsWith("ADBE Material", StringComparison.Ordinal) ||
+        mn.StartsWith("ADBE Audio Group", StringComparison.Ordinal) ||
+        mn.StartsWith("ADBE Glossiness", StringComparison.Ordinal) ||
+        mn.StartsWith("ADBE Scale", StringComparison.Ordinal) ||
+        mn.StartsWith("ADBE Position", StringComparison.Ordinal) ||
+        mn.StartsWith("ADBE Opacity", StringComparison.Ordinal) ||
+        mn.StartsWith("ADBE Rotate", StringComparison.Ordinal) ||
+        mn.StartsWith("ADBE Anchor", StringComparison.Ordinal) ||
+        mn.Equals("ADBE Group End", StringComparison.Ordinal);
 
     private static bool TryParseAeCdta(ReadOnlySpan<byte> span, out int width, out int height, out int fps)
     {
@@ -1000,16 +1854,6 @@ public static class ExternalProjectConverter
         return s.Length > 0 && s.All(ch => !char.IsControl(ch)) ? s : string.Empty;
     }
 
-    private static bool IsUsefulAeLayerName(string s) =>
-        s.Length is >= 2 and <= 64 &&
-        !s.StartsWith("ADBE", StringComparison.OrdinalIgnoreCase) &&
-        !s.StartsWith("(-", StringComparison.Ordinal) &&
-        !s.Equals("Root", StringComparison.OrdinalIgnoreCase) &&
-        !s.Equals("Solids", StringComparison.OrdinalIgnoreCase) &&
-        !s.Equals("Effects", StringComparison.OrdinalIgnoreCase) &&
-        !s.Equals("Transform", StringComparison.OrdinalIgnoreCase) &&
-        !s.Equals("Source Text", StringComparison.OrdinalIgnoreCase);
-
     private static bool TryParseHexBytes(string hex, out byte[] bytes)
     {
         string clean = new(hex.Where(c => !char.IsWhiteSpace(c)).ToArray());
@@ -1028,53 +1872,6 @@ public static class ExternalProjectConverter
             bytes = [];
             return false;
         }
-    }
-
-    private static string? ReadJsonString(JsonElement obj, params string[] names)
-    {
-        foreach (string name in names)
-        {
-            if (obj.TryGetProperty(name, out JsonElement prop) && prop.ValueKind == JsonValueKind.String)
-            {
-                string? val = prop.GetString();
-                if (!string.IsNullOrWhiteSpace(val)) return val;
-            }
-        }
-        return null;
-    }
-
-    private static int ReadJsonInt(JsonElement obj, string[] names, int fallback)
-    {
-        foreach (string name in names)
-        {
-            if (obj.TryGetProperty(name, out JsonElement prop))
-            {
-                if (prop.ValueKind == JsonValueKind.Number && prop.TryGetInt32(out int v) && v > 0)
-                    return Math.Clamp(v, 8, 256);
-                if (prop.ValueKind == JsonValueKind.String && int.TryParse(prop.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int sv) && sv > 0)
-                    return Math.Clamp(sv, 8, 256);
-            }
-        }
-        return fallback;
-    }
-
-    private static string ReadJsonColor(JsonElement obj, string fallback)
-    {
-        foreach (string key in new[] { "color", "colorFrom", "color1", "primaryColor", "Color" })
-        {
-            if (!obj.TryGetProperty(key, out JsonElement prop)) continue;
-            if (prop.ValueKind == JsonValueKind.String)
-            {
-                string? normalized = NormalizeColorString(prop.GetString());
-                if (normalized is not null) return normalized;
-            }
-            else if (prop.ValueKind == JsonValueKind.Number && prop.TryGetInt64(out long argb))
-            {
-                uint u = unchecked((uint)argb);
-                return $"#{(u >> 16) & 0xFF:X2}{(u >> 8) & 0xFF:X2}{u & 0xFF:X2}";
-            }
-        }
-        return fallback;
     }
 
     private static string? NormalizeColorString(string? raw)

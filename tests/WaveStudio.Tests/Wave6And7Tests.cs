@@ -43,21 +43,48 @@ public sealed class Wave6And7Tests
             Assert.Contains(gzRes.ConvertedProject.Tracks, t => t.Clips[0].Visualizer is { Style: VisualizerStyle.Circle, BarCount: 96 });
             Assert.Contains(gzRes.ConvertedProject.Tracks, t => t.Clips[0].Text?.Content == "LOFI NIGHTS");
 
-            // 2. ZIP .viz containing scene.json + embedded cover.png
-            string zipViz = Path.Combine(dir, "avee_pkg.viz");
+            // 2. Real Avee Player ZIP .viz with `compositions` graph, wrapped `{ "v": ... }` props,
+            //    extensionless PNG + animated GIF assets (`local:1000067833`, `local:415`), and AudioProvider linking
+            string zipViz = Path.Combine(dir, "avee_real_pkg.viz");
             using (ZipArchive zip = ZipFile.Open(zipViz, ZipArchiveMode.Create))
             {
                 using (StreamWriter sw = new(zip.CreateEntry("scene.json").Open(), Encoding.UTF8))
-                    sw.Write("""{"elements":[{"type":"Spectrum","barCount":48}]}""");
-                using (Stream img = zip.CreateEntry("cover.png").Open())
-                    img.Write([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+                    sw.Write("""
+                        {
+                          "compositions": [
+                            {
+                              "elements": [
+                                { "objType": "AudioProvider", "sampleProvider": { "v": "Spectrum2" }, "sampleOutCount": { "v": 84 }, "lowerHz": { "v": 25 }, "higherHz": { "v": 600 }, "mirrorSamples": { "v": 1 } },
+                                { "objType": "Image", "visible": { "v": 1 }, "customImage": { "v": "composition:1" } }
+                              ]
+                            },
+                            {
+                              "elements": [
+                                { "objType": "Image", "tag": { "v": "nền" }, "visible": { "v": 1 }, "position": { "v": "0.500000 0.500000" }, "scale": { "v": "1.000000 1.000000" }, "customImage": { "v": "local:1000067833" } },
+                                { "objType": "Image", "tag": { "v": "eff_gif" }, "visible": { "v": 1 }, "position": { "v": "0.500000 0.450000" }, "scale": { "v": "0.000000 0.850000" }, "customImage": { "v": "local:415" } },
+                                { "objType": "Bars", "visible": { "v": 1 }, "position": { "v": "0.500000 0.820000" }, "scale": { "v": "0.900000 0.900000" }, "audioProviderIndex": { "v": 1 }, "ShapePath": { "v": "HorizontalLine" }, "Segment1": { "v": "RoundBars", "colorFrom": { "v": -16711681 }, "colorTo": { "v": -65281 }, "barWidth": { "v": 0.7 } } }
+                              ]
+                            }
+                          ]
+                        }
+                        """);
+                using (Stream img = zip.CreateEntry("1000067833").Open())
+                    img.Write([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]); // extensionless PNG!
+                using (Stream gif = zip.CreateEntry("415").Open())
+                    gif.Write(Encoding.ASCII.GetBytes("GIF89a\x01\x00\x01\x00")); // extensionless GIF!
             }
             string assetsDir = Path.Combine(dir, "Assets");
             ExternalConversionResult zipRes = ExternalProjectConverter.ConvertFile(zipViz, extractAssetsDirectory: assetsDir);
             Assert.True(zipRes.Success);
-            Assert.Single(zipRes.ConvertedProject!.Assets);
-            Assert.True(File.Exists(zipRes.ConvertedProject.Assets[0].Path));
-            Assert.Equal(2, zipRes.ConvertedProject.Tracks.Count); // Image + Spectrum
+            Assert.Equal(2, zipRes.ConvertedProject!.Assets.Count);
+            Assert.Contains(zipRes.ConvertedProject.Assets, a => a.Type == MediaAssetType.Image && a.Path.EndsWith(".png", StringComparison.OrdinalIgnoreCase) && File.Exists(a.Path));
+            Assert.Contains(zipRes.ConvertedProject.Assets, a => a.Type == MediaAssetType.Gif && a.Path.EndsWith(".gif", StringComparison.OrdinalIgnoreCase) && File.Exists(a.Path));
+            Assert.Equal(3, zipRes.ConvertedProject.Tracks.Count); // Image(nền) + Gif(eff_gif) + Spectrum(84 bars)
+            Clip barsClip = zipRes.ConvertedProject.Tracks.Single(t => t.Type == TrackType.Visualizer).Clips[0];
+            Assert.Equal(84, barsClip.Visualizer!.BarCount);
+            Assert.True(barsClip.Visualizer.Mirrored);
+            Assert.Equal("#00FFFF", barsClip.Visualizer.PrimaryColor);
+            Assert.Equal(0.82, barsClip.Transform!.Y.Value, 2);
 
             // 3. Binary After Effects .aep (RIFX with real cdta 1080x1920@60 + tdmn ADBE AudSpect + btdk text)
             string aepPath = Path.Combine(dir, "ae_shorts.aep");
