@@ -61,13 +61,30 @@ pub enum EncoderChoice {
     Libopenh264,
     H264MfHw,
     H264MfSw,
+    HevcNvenc,
+    HevcQsv,
+    HevcAmf,
+    Libx265,
 }
 
 impl EncoderChoice {
     pub fn is_hardware(self) -> bool {
         matches!(
             self,
-            Self::H264Nvenc | Self::H264Qsv | Self::H264Amf | Self::H264MfHw
+            Self::H264Nvenc
+                | Self::H264Qsv
+                | Self::H264Amf
+                | Self::H264MfHw
+                | Self::HevcNvenc
+                | Self::HevcQsv
+                | Self::HevcAmf
+        )
+    }
+
+    pub fn is_hevc(self) -> bool {
+        matches!(
+            self,
+            Self::HevcNvenc | Self::HevcQsv | Self::HevcAmf | Self::Libx265
         )
     }
 
@@ -79,6 +96,10 @@ impl EncoderChoice {
             Self::H264Amf => "h264_amf",
             Self::Libopenh264 => "libopenh264",
             Self::H264MfHw | Self::H264MfSw => "h264_mf",
+            Self::HevcNvenc => "hevc_nvenc",
+            Self::HevcQsv => "hevc_qsv",
+            Self::HevcAmf => "hevc_amf",
+            Self::Libx265 => "libx265",
         }
     }
 
@@ -93,6 +114,10 @@ impl EncoderChoice {
             Self::H264MfHw => 5,
             Self::H264MfSw => 6,
             Self::Libopenh264 => 7,
+            Self::HevcNvenc => 8,
+            Self::HevcQsv => 9,
+            Self::HevcAmf => 10,
+            Self::Libx265 => 11,
         }
     }
 }

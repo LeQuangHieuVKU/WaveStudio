@@ -41,6 +41,87 @@ public sealed class ModulatedFloat
 
     public static ModulatedFloat From(double value) => new() { Value = value };
 
+    public double EvaluateAt(long clipLocalUs)
+    {
+        if (Keyframes.Count == 0)
+        {
+            return Value;
+        }
+
+        if (Keyframes.Count == 1)
+        {
+            return Keyframes[0].Value;
+        }
+
+        List<FloatKeyframe> sorted = Keyframes.OrderBy(k => k.TimeUs).ToList();
+        if (clipLocalUs <= sorted[0].TimeUs)
+        {
+            return sorted[0].Value;
+        }
+
+        FloatKeyframe last = sorted[^1];
+        if (clipLocalUs >= last.TimeUs)
+        {
+            return last.Value;
+        }
+
+        int hi = 1;
+        while (hi < sorted.Count && sorted[hi].TimeUs <= clipLocalUs)
+        {
+            hi++;
+        }
+
+        FloatKeyframe a = sorted[hi - 1];
+        FloatKeyframe b = sorted[hi];
+        double span = b.TimeUs - a.TimeUs;
+        if (span <= 0.0)
+        {
+            return b.Value;
+        }
+
+        double t = Math.Clamp((clipLocalUs - a.TimeUs) / span, 0.0, 1.0);
+        double eased = ApplyEasing(t, b.Easing);
+        return a.Value + (b.Value - a.Value) * eased;
+    }
+
+    public void UpsertKeyframe(long timeUs, double value, EasingKind easing = EasingKind.EaseInOut)
+    {
+        long clamped = Math.Max(0, timeUs);
+        FloatKeyframe? existing = Keyframes.FirstOrDefault(k => Math.Abs(k.TimeUs - clamped) <= 10_000);
+        if (existing is not null)
+        {
+            existing.TimeUs = clamped;
+            existing.Value = value;
+            existing.Easing = easing;
+        }
+        else
+        {
+            Keyframes.Add(new FloatKeyframe { TimeUs = clamped, Value = value, Easing = easing });
+        }
+
+        Keyframes.Sort((a, b) => a.TimeUs.CompareTo(b.TimeUs));
+    }
+
+    public bool RemoveKeyframe(long timeUs)
+    {
+        int idx = Keyframes.FindIndex(k => Math.Abs(k.TimeUs - timeUs) <= 10_000);
+        if (idx < 0)
+        {
+            return false;
+        }
+
+        Keyframes.RemoveAt(idx);
+        return true;
+    }
+
+    public static double ApplyEasing(double t, EasingKind easing) => easing switch
+    {
+        EasingKind.Linear => t,
+        EasingKind.EaseIn => t * t * t,
+        EasingKind.EaseOut => 1.0 - Math.Pow(1.0 - t, 3.0),
+        _ => t < 0.5 ? 4.0 * t * t * t : 1.0 - Math.Pow(-2.0 * t + 2.0, 3.0) / 2.0
+    };
+
     public ModulatedFloat Clone() => new()
     {
         Value = Value,

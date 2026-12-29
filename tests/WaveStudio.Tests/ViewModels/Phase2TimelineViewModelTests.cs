@@ -152,8 +152,11 @@ public sealed class Phase2TimelineViewModelTests
     [InlineData("Circle", TrackType.Visualizer)]
     [InlineData("Spectrum", TrackType.Visualizer)]
     [InlineData("Waveform", TrackType.Visualizer)]
+    [InlineData("Particles", TrackType.Visualizer)]
     [InlineData("BassPulse", TrackType.Effect)]
     [InlineData("BeatFlash", TrackType.Effect)]
+    [InlineData("Glow", TrackType.Effect)]
+    [InlineData("Vignette", TrackType.Effect)]
     [InlineData("Text", TrackType.Text)]
     public void Timeline_AddQuickClip_CreatesSelectsAndUndoesCleanly(string preset, TrackType expectedTrackType)
     {

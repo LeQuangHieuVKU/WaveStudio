@@ -254,6 +254,60 @@ impl ModulatedFloat {
     pub fn base_value(&self) -> f64 {
         self.value
     }
+
+    /// Evaluates this parameter at `clip_local_us` using sorted keyframes and cubic easing.
+    /// Falls back to `self.value` when `keyframes` is empty.
+    pub fn evaluate_at(&self, clip_local_us: TimeUs) -> f64 {
+        if self.keyframes.is_empty() {
+            return self.value;
+        }
+        if self.keyframes.len() == 1 {
+            return self.keyframes[0].value;
+        }
+
+        // ponytail: keyframes are typically <32 per clip; small stack-friendly sort avoids maintaining invariants on deserialize
+        let mut sorted: Vec<&KeyframeEntry> = self.keyframes.iter().collect();
+        sorted.sort_by_key(|k| k.time_us);
+
+        if clip_local_us <= sorted[0].time_us {
+            return sorted[0].value;
+        }
+        let last = sorted[sorted.len() - 1];
+        if clip_local_us >= last.time_us {
+            return last.value;
+        }
+
+        let idx = sorted.partition_point(|k| k.time_us <= clip_local_us);
+        let a = sorted[idx - 1];
+        let b = sorted[idx];
+        let span = (b.time_us - a.time_us) as f64;
+        if span <= 0.0 {
+            return b.value;
+        }
+        let t = ((clip_local_us - a.time_us) as f64 / span).clamp(0.0, 1.0);
+        let eased = apply_easing(t, b.easing.as_deref().or(a.easing.as_deref()));
+        a.value + (b.value - a.value) * eased
+    }
+}
+
+fn apply_easing(t: f64, easing: Option<&str>) -> f64 {
+    match easing.unwrap_or("EaseInOut") {
+        "Linear" => t,
+        "EaseIn" => t * t * t,
+        "EaseOut" => {
+            let inv = 1.0 - t;
+            1.0 - inv * inv * inv
+        }
+        _ => {
+            // Cubic EaseInOut
+            if t < 0.5 {
+                4.0 * t * t * t
+            } else {
+                let inv = -2.0 * t + 2.0;
+                1.0 - (inv * inv * inv) / 2.0
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -320,6 +374,7 @@ pub enum VisualizerStyle {
     Circle,
     Spectrum,
     Waveform,
+    Particles,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -454,13 +509,51 @@ pub enum EffectConfig {
         #[serde(default)]
         blend_mode: EffectBlendMode,
     },
+    #[serde(rename_all = "camelCase")]
+    Glow {
+        #[serde(default)]
+        targeting: EffectTargeting,
+        #[serde(default = "default_one_mod")]
+        intensity: ModulatedFloat,
+        #[serde(default = "default_glow_radius")]
+        radius_px: f64,
+        #[serde(default = "default_glow_threshold")]
+        threshold: f64,
+    },
+    #[serde(rename_all = "camelCase")]
+    Vignette {
+        #[serde(default)]
+        targeting: EffectTargeting,
+        #[serde(default = "default_vignette_intensity")]
+        intensity: ModulatedFloat,
+        #[serde(default = "default_vignette_softness")]
+        softness: f64,
+    },
+}
+
+fn default_glow_radius() -> f64 {
+    6.0
+}
+
+fn default_glow_threshold() -> f64 {
+    0.35
+}
+
+fn default_vignette_intensity() -> ModulatedFloat {
+    ModulatedFloat::constant(0.55)
+}
+
+fn default_vignette_softness() -> f64 {
+    0.55
 }
 
 impl EffectConfig {
     pub fn targeting(&self) -> &EffectTargeting {
         match self {
             EffectConfig::BassPulse { targeting, .. }
-            | EffectConfig::BeatFlash { targeting, .. } => targeting,
+            | EffectConfig::BeatFlash { targeting, .. }
+            | EffectConfig::Glow { targeting, .. }
+            | EffectConfig::Vignette { targeting, .. } => targeting,
         }
     }
 }
@@ -990,5 +1083,26 @@ mod tests {
         let bad_canvas = r#"{"schemaVersion": 1, "canvas": {"width": 0, "height": 1080, "fps": 60}}"#;
         let err = EngineProjectState::from_json_str(bad_canvas).unwrap_err();
         assert!(matches!(err, EngineError::ProjectParse(_)));
+    }
+
+    #[test]
+    fn modulated_float_evaluates_keyframes_and_cubic_easings() {
+        let mut mf = ModulatedFloat::constant(1.0);
+        assert!((mf.evaluate_at(500_000) - 1.0).abs() < 1e-9);
+        mf.keyframes.push(KeyframeEntry {
+            time_us: 1_000_000,
+            value: 2.0,
+            easing: Some("Linear".to_owned()),
+        });
+        mf.keyframes.push(KeyframeEntry {
+            time_us: 0,
+            value: 1.0,
+            easing: Some("Linear".to_owned()),
+        });
+        assert!((mf.evaluate_at(500_000) - 1.5).abs() < 1e-9);
+        mf.keyframes[0].easing = Some("EaseIn".to_owned());
+        assert!((mf.evaluate_at(500_000) - 1.125).abs() < 1e-9);
+        mf.keyframes[0].easing = Some("EaseOut".to_owned());
+        assert!((mf.evaluate_at(500_000) - 1.875).abs() < 1e-9);
     }
 }

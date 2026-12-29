@@ -69,14 +69,22 @@
                                    Foreground="{DynamicResource Status.Warning}"
                                    TextWrapping="Wrap"
                                    VerticalAlignment="Center" />
-                        <Button Grid.Column="1"
-                                Style="{DynamicResource Button.Secondary}"
-                                Content="Relink"
-                                Height="24"
-                                MinHeight="24"
-                                Padding="8,0"
-                                Margin="6,0,0,0"
-                                Command="{Binding Assets.RelinkFirstMissingCommand}" />
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="6,0,0,0">
+                            <Button Style="{DynamicResource Button.Secondary}"
+                                    Content="Relink"
+                                    Height="24"
+                                    MinHeight="24"
+                                    Padding="8,0"
+                                    Command="{Binding Assets.RelinkFirstMissingCommand}" />
+                            <Button Style="{DynamicResource Button.Secondary}"
+                                    Content="Batch..."
+                                    Height="24"
+                                    MinHeight="24"
+                                    Padding="6,0"
+                                    Margin="4,0,0,0"
+                                    ToolTip="Scan a folder to relink all missing media at once"
+                                    Command="{Binding Assets.BatchRelinkFromFolderCommand}" />
+                        </StackPanel>
                     </Grid>
                 </Border>
 

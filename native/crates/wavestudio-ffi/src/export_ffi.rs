@@ -85,6 +85,10 @@ fn parse_encoder(name: Option<&str>) -> EncoderChoice {
         "h264_mf_hw" | "h264mfhw" => EncoderChoice::H264MfHw,
         "h264_mf_sw" | "h264mfsw" => EncoderChoice::H264MfSw,
         "libopenh264" | "openh264" => EncoderChoice::Libopenh264,
+        "hevc_nvenc" | "hevcnvenc" => EncoderChoice::HevcNvenc,
+        "hevc_qsv" | "hevcqsv" => EncoderChoice::HevcQsv,
+        "hevc_amf" | "hevcamf" => EncoderChoice::HevcAmf,
+        "libx265" | "x265" | "hevc" | "h265" => EncoderChoice::Libx265,
         _ => EncoderChoice::Auto,
     }
 }

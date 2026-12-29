@@ -45,11 +45,15 @@
                                 <MenuItem Header="Circle Visualizer" Command="{Binding Timeline.AddQuickClipCommand}" CommandParameter="Circle" />
                                 <MenuItem Header="Spectrum Visualizer" Command="{Binding Timeline.AddQuickClipCommand}" CommandParameter="Spectrum" />
                                 <MenuItem Header="Waveform Visualizer" Command="{Binding Timeline.AddQuickClipCommand}" CommandParameter="Waveform" />
+                                <MenuItem Header="Particle Field Visualizer" Command="{Binding Timeline.AddQuickClipCommand}" CommandParameter="Particles" />
                                 <Separator />
                                 <MenuItem Header="Bass Pulse Effect" Command="{Binding Timeline.AddQuickClipCommand}" CommandParameter="BassPulse" />
                                 <MenuItem Header="Beat Flash Effect" Command="{Binding Timeline.AddQuickClipCommand}" CommandParameter="BeatFlash" />
+                                <MenuItem Header="Glow / Bloom Effect" Command="{Binding Timeline.AddQuickClipCommand}" CommandParameter="Glow" />
+                                <MenuItem Header="Vignette Effect" Command="{Binding Timeline.AddQuickClipCommand}" CommandParameter="Vignette" />
                                 <Separator />
                                 <MenuItem Header="Text &amp; Branding" Command="{Binding Timeline.AddQuickClipCommand}" CommandParameter="Text" />
+                                <MenuItem Header="Import Lyrics (.lrc / .srt)..." Command="{Binding ImportLyricsCommand}" />
                             </ContextMenu>
                         </Button.ContextMenu>
                     </Button>

@@ -1537,6 +1537,7 @@ pub extern "C" fn ws_playback_get_state(
                                 let al = evaluate_beat_flash_alpha(fx, time_us, &audio);
                                 flash_alpha = flash_alpha.max(al);
                             }
+                            _ => {}
                         }
                     }
                 }

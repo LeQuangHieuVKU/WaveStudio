@@ -9,10 +9,13 @@ public static class ExportResolutionCalculator
         {
             (CanvasPreset.Landscape16x9, ExportResolutionTier.Hd720p) => (1280, 720),
             (CanvasPreset.Landscape16x9, ExportResolutionTier.FullHd1080p) => (1920, 1080),
+            (CanvasPreset.Landscape16x9, ExportResolutionTier.Uhd4k2160p) => (3840, 2160),
             (CanvasPreset.Portrait9x16, ExportResolutionTier.Hd720p) => (720, 1280),
             (CanvasPreset.Portrait9x16, ExportResolutionTier.FullHd1080p) => (1080, 1920),
+            (CanvasPreset.Portrait9x16, ExportResolutionTier.Uhd4k2160p) => (2160, 3840),
             (CanvasPreset.Square1x1, ExportResolutionTier.Hd720p) => (720, 720),
             (CanvasPreset.Square1x1, ExportResolutionTier.FullHd1080p) => (1080, 1080),
+            (CanvasPreset.Square1x1, ExportResolutionTier.Uhd4k2160p) => (2160, 2160),
             _ => throw new ArgumentOutOfRangeException(nameof(preset), preset, "Unsupported export resolution combination.")
         };
 

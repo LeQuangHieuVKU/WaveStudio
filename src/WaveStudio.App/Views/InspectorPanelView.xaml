@@ -80,6 +80,33 @@
                                                      Value="{Binding Inspector.ScalePercent, Mode=TwoWay}" ValueCommitted="OnTransformCommitted" />
                         <controls:LabeledScrubSlider Label="Opacity" Minimum="0" Maximum="100" Step="1" DecimalPlaces="0" UnitSuffix="%"
                                                      Value="{Binding Inspector.OpacityPercent, Mode=TwoWay}" ValueCommitted="OnTransformCommitted" />
+                        <!-- Keyframe Controls at Playhead -->
+                        <Border Background="{DynamicResource Surface.PanelElevated}"
+                                BorderBrush="{DynamicResource Border.Subtle}"
+                                BorderThickness="1"
+                                CornerRadius="{DynamicResource Radius.SM}"
+                                Padding="8,6"
+                                Margin="0,6,0,0">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="{Binding Inspector.TransformKeyframeSummary}" Style="{DynamicResource Type.MonoSmall}" VerticalAlignment="Center" />
+                                    <ComboBox Grid.Column="1" Width="96" Height="22" MinHeight="22"
+                                              ItemsSource="{Binding Inspector.AvailableEasings}"
+                                              SelectedItem="{Binding Inspector.SelectedKeyframeEasing}" />
+                                </Grid>
+                                <WrapPanel>
+                                    <Button Style="{DynamicResource Button.Secondary}" Content="+/- X" Height="22" MinHeight="22" Padding="6,0" Margin="0,0,4,0" Command="{Binding Inspector.ToggleTransformKeyframeCommand}" CommandParameter="X" />
+                                    <Button Style="{DynamicResource Button.Secondary}" Content="+/- Y" Height="22" MinHeight="22" Padding="6,0" Margin="0,0,4,0" Command="{Binding Inspector.ToggleTransformKeyframeCommand}" CommandParameter="Y" />
+                                    <Button Style="{DynamicResource Button.Secondary}" Content="+/- Scale" Height="22" MinHeight="22" Padding="6,0" Margin="0,0,4,0" Command="{Binding Inspector.ToggleTransformKeyframeCommand}" CommandParameter="Scale" />
+                                    <Button Style="{DynamicResource Button.Secondary}" Content="+/- Opacity" Height="22" MinHeight="22" Padding="6,0" Margin="0,0,4,0" Command="{Binding Inspector.ToggleTransformKeyframeCommand}" CommandParameter="Opacity" />
+                                    <Button Style="{DynamicResource Button.Ghost}" Content="Clear" Height="22" MinHeight="22" Padding="6,0" Command="{Binding Inspector.ClearTransformKeyframesCommand}" />
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
                         <StackPanel Visibility="{Binding Inspector.HasCropSection, Converter={StaticResource BoolToVis}}" Margin="0,6,0,0">
                             <TextBlock Text="Fit Mode" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
                             <ComboBox ItemsSource="{Binding Inspector.AvailableFitModes}" SelectedItem="{Binding Inspector.ClipFitMode}" />
@@ -221,6 +248,25 @@
                         <controls:LabeledScrubSlider Label="Fade Out" Minimum="0" Maximum="1000" Step="5" DecimalPlaces="0" UnitSuffix="ms" Value="{Binding Inspector.BeatFlashFadeOutMs, Mode=TwoWay}" ValueCommitted="OnEffectCommitted" />
                         <TextBlock Text="Flash Color" Style="{DynamicResource Type.Label}" Margin="0,6,0,4" />
                         <controls:ColorSwatchPicker HexColor="{Binding Inspector.BeatFlashColor, Mode=TwoWay}" ColorCommitted="OnEffectColorCommitted" LostKeyboardFocus="OnEffectLostFocus" />
+                    </StackPanel>
+                </controls:InspectorSectionControl>
+
+                <!-- GLOW / BLOOM PROPERTIES -->
+                <controls:InspectorSectionControl Title="GLOW AND BLOOM"
+                                                  Visibility="{Binding Inspector.IsGlowClip, Converter={StaticResource BoolToVis}}">
+                    <StackPanel>
+                        <controls:LabeledScrubSlider Label="Intensity" Minimum="0" Maximum="3.0" Step="0.05" DecimalPlaces="2" Value="{Binding Inspector.GlowIntensity, Mode=TwoWay}" ValueCommitted="OnEffectCommitted" />
+                        <controls:LabeledScrubSlider Label="Radius" Minimum="1" Maximum="32" Step="0.5" DecimalPlaces="1" UnitSuffix="px" Value="{Binding Inspector.GlowRadiusPx, Mode=TwoWay}" ValueCommitted="OnEffectCommitted" />
+                        <controls:LabeledScrubSlider Label="Threshold" Minimum="0" Maximum="0.98" Step="0.02" DecimalPlaces="2" Value="{Binding Inspector.GlowThreshold, Mode=TwoWay}" ValueCommitted="OnEffectCommitted" />
+                    </StackPanel>
+                </controls:InspectorSectionControl>
+
+                <!-- VIGNETTE PROPERTIES -->
+                <controls:InspectorSectionControl Title="VIGNETTE"
+                                                  Visibility="{Binding Inspector.IsVignetteClip, Converter={StaticResource BoolToVis}}">
+                    <StackPanel>
+                        <controls:LabeledScrubSlider Label="Intensity" Minimum="0" Maximum="1.0" Step="0.02" DecimalPlaces="2" Value="{Binding Inspector.VignetteIntensity, Mode=TwoWay}" ValueCommitted="OnEffectCommitted" />
+                        <controls:LabeledScrubSlider Label="Softness" Minimum="0.05" Maximum="1.0" Step="0.02" DecimalPlaces="2" Value="{Binding Inspector.VignetteSoftness, Mode=TwoWay}" ValueCommitted="OnEffectCommitted" />
                     </StackPanel>
                 </controls:InspectorSectionControl>
 

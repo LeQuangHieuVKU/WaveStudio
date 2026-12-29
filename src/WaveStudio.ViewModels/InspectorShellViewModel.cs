@@ -68,12 +68,13 @@ public sealed partial class InspectorShellViewModel : ObservableObject
     public IReadOnlyList<FitMode> AvailableFitModes { get; } = [FitMode.Cover, FitMode.Contain, FitMode.Stretch, FitMode.Custom];
     public IReadOnlyList<TimingBehavior> AvailableTimingBehaviors { get; } = [TimingBehavior.FixedDuration, TimingBehavior.FullTrack];
     public IReadOnlyList<EndBehavior> AvailableEndBehaviors { get; } = [EndBehavior.Loop, EndBehavior.HoldLastFrame, EndBehavior.StopHide];
-    public IReadOnlyList<VisualizerStyle> AvailableVisualizerStyles { get; } = [VisualizerStyle.Circle, VisualizerStyle.Spectrum, VisualizerStyle.Waveform];
+    public IReadOnlyList<VisualizerStyle> AvailableVisualizerStyles { get; } = [VisualizerStyle.Circle, VisualizerStyle.Spectrum, VisualizerStyle.Waveform, VisualizerStyle.Particles];
     public IReadOnlyList<FrequencyBand> AvailableFrequencyBands { get; } = [FrequencyBand.Bass, FrequencyBand.Mid, FrequencyBand.Treble, FrequencyBand.FullSpectrum];
     public IReadOnlyList<EffectTargetMode> AvailableEffectTargetModes { get; } = [EffectTargetMode.AllBelow, EffectTargetMode.SpecificTrack];
     public IReadOnlyList<EffectBlendMode> AvailableEffectBlendModes { get; } = [EffectBlendMode.Add, EffectBlendMode.Screen, EffectBlendMode.Normal];
     public IReadOnlyList<TextFontWeight> AvailableFontWeights { get; } = [TextFontWeight.Regular, TextFontWeight.Medium, TextFontWeight.SemiBold, TextFontWeight.Bold];
     public IReadOnlyList<TextAlignment> AvailableTextAlignments { get; } = [TextAlignment.Left, TextAlignment.Center, TextAlignment.Right];
+    public IReadOnlyList<EasingKind> AvailableEasings { get; } = [EasingKind.Linear, EasingKind.EaseIn, EasingKind.EaseOut, EasingKind.EaseInOut];
     public IReadOnlyList<string> AvailableFontFamilies { get; } = ["Segoe UI", "Segoe UI Variable Display", "Cascadia Mono", "Consolas", "Arial", "Impact"];
 
     public ObservableCollection<EffectTargetTrackOption> AvailableTargetTracks { get; } = [];
@@ -90,6 +91,8 @@ public sealed partial class InspectorShellViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(IsEffectClip))]
     [NotifyPropertyChangedFor(nameof(IsBassPulseClip))]
     [NotifyPropertyChangedFor(nameof(IsBeatFlashClip))]
+    [NotifyPropertyChangedFor(nameof(IsGlowClip))]
+    [NotifyPropertyChangedFor(nameof(IsVignetteClip))]
     [NotifyPropertyChangedFor(nameof(IsTextClip))]
     [NotifyPropertyChangedFor(nameof(IsAudioClip))]
     [NotifyPropertyChangedFor(nameof(HasTransformSection))]
@@ -116,6 +119,9 @@ public sealed partial class InspectorShellViewModel : ObservableObject
     [ObservableProperty] private double _posY = 0.5;
     [ObservableProperty] private double _scalePercent = 100.0;
     [ObservableProperty] private double _opacityPercent = 100.0;
+    [ObservableProperty] private EasingKind _selectedKeyframeEasing = EasingKind.EaseInOut;
+    [ObservableProperty] private string _transformKeyframeSummary = "No keyframes";
+    private long _currentPlayheadUs;
     [ObservableProperty] private FitMode _clipFitMode = FitMode.Cover;
     [ObservableProperty] private double _cropTop;
     [ObservableProperty] private double _cropRight;
@@ -186,6 +192,13 @@ public sealed partial class InspectorShellViewModel : ObservableObject
     [ObservableProperty] private EffectBlendMode _beatFlashBlendMode = EffectBlendMode.Add;
     [ObservableProperty] private bool _liveBeatFlashActive;
 
+    // --- Glow & Vignette ---
+    [ObservableProperty] private double _glowIntensity = 0.85;
+    [ObservableProperty] private double _glowRadiusPx = 6.0;
+    [ObservableProperty] private double _glowThreshold = 0.35;
+    [ObservableProperty] private double _vignetteIntensity = 0.55;
+    [ObservableProperty] private double _vignetteSoftness = 0.55;
+
     // --- Text & Branding ---
     [ObservableProperty] private string _textContent = string.Empty;
     [ObservableProperty] private string _textFontFamily = "Segoe UI";
@@ -206,6 +219,8 @@ public sealed partial class InspectorShellViewModel : ObservableObject
     public bool IsEffectClip => IsClipSelected && SelectedClip!.Type == TrackType.Effect && SelectedClip.Effect is not null;
     public bool IsBassPulseClip => IsEffectClip && SelectedClip!.Effect!.Kind == EffectKind.BassPulse;
     public bool IsBeatFlashClip => IsEffectClip && SelectedClip!.Effect!.Kind == EffectKind.BeatFlash;
+    public bool IsGlowClip => IsEffectClip && SelectedClip!.Effect!.Kind == EffectKind.Glow;
+    public bool IsVignetteClip => IsEffectClip && SelectedClip!.Effect!.Kind == EffectKind.Vignette;
     public bool IsTextClip => IsClipSelected && SelectedClip!.Type == TrackType.Text;
     public bool IsAudioClip => IsClipSelected && SelectedClip!.Type == TrackType.Audio;
 
@@ -304,12 +319,95 @@ public sealed partial class InspectorShellViewModel : ObservableObject
         LiveBeatFlashActive = isBeatActive;
     }
 
+    public void UpdatePlayheadUs(long playheadUs)
+    {
+        _currentPlayheadUs = Math.Max(0, playheadUs);
+        if (ContextKind == InspectorContextKind.Clip && SelectedClip is not null && HasTransformSection)
+        {
+            long localUs = Math.Max(0, _currentPlayheadUs - SelectedClip.StartUs);
+            if (SelectedClip.Transform is { } tr &&
+                (tr.X.Keyframes.Count > 0 || tr.Y.Keyframes.Count > 0 || tr.Scale.Keyframes.Count > 0 || tr.Opacity.Keyframes.Count > 0))
+            {
+                _syncingFromModel = true;
+                try
+                {
+                    PosX = Math.Round(tr.X.EvaluateAt(localUs), 3);
+                    PosY = Math.Round(tr.Y.EvaluateAt(localUs), 3);
+                    ScalePercent = Math.Round(tr.Scale.EvaluateAt(localUs) * 100.0, 1);
+                    OpacityPercent = Math.Round(tr.Opacity.EvaluateAt(localUs) * 100.0, 1);
+                }
+                finally
+                {
+                    _syncingFromModel = false;
+                }
+            }
+        }
+    }
+
+    [RelayCommand]
+    public void ToggleTransformKeyframe(string property)
+    {
+        if (_project is null || _commandHistory is null || SelectedClip is null || !HasTransformSection)
+        {
+            return;
+        }
+
+        long localUs = Math.Max(0, _currentPlayheadUs - SelectedClip.StartUs);
+        EasingKind easing = SelectedKeyframeEasing;
+        _commandHistory.Execute(new UpdateClipPropertiesCommand(_project, SelectedClip, $"Keyframe {property} '{SelectedClip.Name}'", c =>
+        {
+            c.Transform ??= new Transform2D();
+            (ModulatedFloat target, double currentVal) = property.Trim().ToLowerInvariant() switch
+            {
+                "x" => (c.Transform.X, PosX),
+                "y" => (c.Transform.Y, PosY),
+                "scale" => (c.Transform.Scale, Math.Clamp(ScalePercent / 100.0, 0.05, 5.0)),
+                "opacity" => (c.Transform.Opacity, Math.Clamp(OpacityPercent / 100.0, 0.0, 1.0)),
+                _ => (c.Transform.Scale, Math.Clamp(ScalePercent / 100.0, 0.05, 5.0))
+            };
+            if (!target.RemoveKeyframe(localUs))
+            {
+                target.UpsertKeyframe(localUs, currentVal, easing);
+            }
+        }));
+
+        RefreshFromProject();
+        _onProjectMutated?.Invoke();
+    }
+
+    [RelayCommand]
+    public void ClearTransformKeyframes()
+    {
+        if (_project is null || _commandHistory is null || SelectedClip?.Transform is null)
+        {
+            return;
+        }
+
+        _commandHistory.Execute(new UpdateClipPropertiesCommand(_project, SelectedClip, $"Clear Keyframes '{SelectedClip.Name}'", c =>
+        {
+            if (c.Transform is null) return;
+            c.Transform.X.Keyframes.Clear();
+            c.Transform.Y.Keyframes.Clear();
+            c.Transform.Scale.Keyframes.Clear();
+            c.Transform.Opacity.Keyframes.Clear();
+        }));
+
+        RefreshFromProject();
+        _onProjectMutated?.Invoke();
+    }
+
     private void SyncFromClip(Track? track, Clip clip)
     {
-        PosX = clip.Transform?.X.Value ?? 0.5;
-        PosY = clip.Transform?.Y.Value ?? 0.5;
-        ScalePercent = Math.Round((clip.Transform?.Scale.Value ?? 1.0) * 100.0, 1);
-        OpacityPercent = Math.Round((clip.Transform?.Opacity.Value ?? 1.0) * 100.0, 1);
+        long localUs = Math.Max(0, _currentPlayheadUs - clip.StartUs);
+        PosX = clip.Transform is not null ? Math.Round(clip.Transform.X.EvaluateAt(localUs), 3) : 0.5;
+        PosY = clip.Transform is not null ? Math.Round(clip.Transform.Y.EvaluateAt(localUs), 3) : 0.5;
+        ScalePercent = Math.Round((clip.Transform?.Scale.EvaluateAt(localUs) ?? 1.0) * 100.0, 1);
+        OpacityPercent = Math.Round((clip.Transform?.Opacity.EvaluateAt(localUs) ?? 1.0) * 100.0, 1);
+        int kfCount = (clip.Transform?.X.Keyframes.Count ?? 0)
+            + (clip.Transform?.Y.Keyframes.Count ?? 0)
+            + (clip.Transform?.Scale.Keyframes.Count ?? 0)
+            + (clip.Transform?.Opacity.Keyframes.Count ?? 0);
+        TransformKeyframeSummary = kfCount == 0 ? "No keyframes" : $"{kfCount} keyframe(s)";
         ClipFitMode = clip.FitMode ?? FitMode.Cover;
         CropTop = Math.Round((clip.Crop?.Top ?? 0.0) * 100.0, 1);
         CropRight = Math.Round((clip.Crop?.Right ?? 0.0) * 100.0, 1);
@@ -367,6 +465,12 @@ public sealed partial class InspectorShellViewModel : ObservableObject
             BeatFlashFadeOutMs = fx.FadeOutMs ?? 120.0;
             BeatFlashColor = fx.Color ?? "#FFFFFF";
             BeatFlashBlendMode = fx.BlendMode ?? EffectBlendMode.Add;
+
+            GlowIntensity = fx.Intensity?.Value ?? 0.85;
+            GlowRadiusPx = fx.RadiusPx ?? 6.0;
+            GlowThreshold = fx.Threshold ?? 0.35;
+            VignetteIntensity = fx.Intensity?.Value ?? 0.55;
+            VignetteSoftness = fx.Softness ?? 0.55;
         }
 
         if (clip.Text is { } txt)
@@ -629,7 +733,7 @@ public sealed partial class InspectorShellViewModel : ObservableObject
                 c.Effect.ReleaseMs = Math.Clamp(BassPulseReleaseMs, 10.0, 2000.0);
                 c.Effect.Smoothing = Math.Clamp(BassPulseSmoothing, 0.0, 0.99);
             }
-            else
+            else if (c.Effect.Kind == EffectKind.BeatFlash)
             {
                 c.Effect.BeatSensitivity = Math.Clamp(BeatFlashSensitivity, 0.1, 3.0);
                 c.Effect.FlashDurationMs = Math.Clamp(BeatFlashDurationMs, 10.0, 1000.0);
@@ -637,6 +741,17 @@ public sealed partial class InspectorShellViewModel : ObservableObject
                 c.Effect.FadeOutMs = Math.Clamp(BeatFlashFadeOutMs, 0.0, 1500.0);
                 c.Effect.Color = BeatFlashColor;
                 c.Effect.BlendMode = BeatFlashBlendMode;
+            }
+            else if (c.Effect.Kind == EffectKind.Glow)
+            {
+                c.Effect.Intensity = ModulatedFloat.From(Math.Clamp(GlowIntensity, 0.0, 3.0));
+                c.Effect.RadiusPx = Math.Clamp(GlowRadiusPx, 1.0, 32.0);
+                c.Effect.Threshold = Math.Clamp(GlowThreshold, 0.0, 0.99);
+            }
+            else if (c.Effect.Kind == EffectKind.Vignette)
+            {
+                c.Effect.Intensity = ModulatedFloat.From(Math.Clamp(VignetteIntensity, 0.0, 1.0));
+                c.Effect.Softness = Math.Clamp(VignetteSoftness, 0.05, 1.0);
             }
         }));
 
@@ -749,6 +864,8 @@ public sealed partial class InspectorShellViewModel : ObservableObject
         OnPropertyChanged(nameof(IsEffectClip));
         OnPropertyChanged(nameof(IsBassPulseClip));
         OnPropertyChanged(nameof(IsBeatFlashClip));
+        OnPropertyChanged(nameof(IsGlowClip));
+        OnPropertyChanged(nameof(IsVignetteClip));
         OnPropertyChanged(nameof(IsTextClip));
         OnPropertyChanged(nameof(IsAudioClip));
         OnPropertyChanged(nameof(HasTransformSection));

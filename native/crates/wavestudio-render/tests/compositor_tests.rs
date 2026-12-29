@@ -776,3 +776,163 @@ fn effect_respects_timeline_start_end_boundaries() {
         &inside[0..4]
     );
 }
+
+#[test]
+fn keyframed_opacity_animates_deterministically_across_preview_and_export() {
+    let mut comp = UnifiedCompositor::new(AdapterMode::WarpSoftware).unwrap();
+    let w = 128u32;
+    let h = 72u32;
+    let mut clip = make_image_clip("img_kf", FitMode::Cover);
+    let tr = clip.transform.as_mut().unwrap();
+    tr.opacity.keyframes = vec![
+        wavestudio_core::KeyframeEntry {
+            time_us: 0,
+            value: 0.0,
+            easing: Some("Linear".to_owned()),
+        },
+        wavestudio_core::KeyframeEntry {
+            time_us: 1_000_000,
+            value: 1.0,
+            easing: Some("Linear".to_owned()),
+        },
+    ];
+    let project = empty_project(
+        w,
+        h,
+        vec![Track {
+            id: "t_img".to_owned(),
+            name: "BG".to_owned(),
+            track_type: TrackType::Image,
+            z_order: 10,
+            is_visible: true,
+            is_muted: false,
+            is_locked: false,
+            clips: vec![clip],
+        }],
+    );
+    let mut frames = HashMap::new();
+    frames.insert("img_kf".to_owned(), (8, 8, make_solid_rgba(8, 8, [200, 100, 50, 255])));
+    let media = InMemoryMediaProvider { frames };
+    let audio = FrameAudioState::default();
+
+    let mut at0 = vec![0u8; (w * h * 4) as usize];
+    let mut at_half_preview = vec![0u8; (w * h * 4) as usize];
+    let mut at_half_export = vec![0u8; (w * h * 4) as usize];
+    let mut at1 = vec![0u8; (w * h * 4) as usize];
+
+    comp.render_frame(&project, 0, &audio, &media, w, h, false, &mut at0).unwrap();
+    comp.render_frame(&project, 500_000, &audio, &media, w, h, false, &mut at_half_preview).unwrap();
+    comp.render_export_frame(&project, 500_000, &audio, &media, w, h, &mut at_half_export).unwrap();
+    comp.render_frame(&project, 1_000_000, &audio, &media, w, h, false, &mut at1).unwrap();
+
+    assert_eq!(at0[0], 0);
+    assert!(at_half_preview[0] > 80 && at_half_preview[0] < 120, "expected ~100 at 50% opacity, got {}", at_half_preview[0]);
+    assert!(at1[0] > 190, "expected ~200 at 100% opacity, got {}", at1[0]);
+    assert_eq!(fnv1a_hash(&at_half_preview), fnv1a_hash(&at_half_export));
+}
+
+#[test]
+fn particles_glow_and_vignette_render_deterministically_preview_equals_export() {
+    let mut comp = UnifiedCompositor::new(AdapterMode::WarpSoftware).unwrap();
+    let w = 160u32;
+    let h = 90u32;
+    let audio = FrameAudioState::deterministic_synthetic(750_000);
+
+    let project = empty_project(
+        w,
+        h,
+        vec![
+            Track {
+                id: "t_part".to_owned(),
+                name: "Particles".to_owned(),
+                track_type: TrackType::Visualizer,
+                z_order: 10,
+                is_visible: true,
+                is_muted: false,
+                is_locked: false,
+                clips: vec![make_visualizer_clip("c_part", VisualizerStyle::Particles)],
+            },
+            Track {
+                id: "t_glow".to_owned(),
+                name: "Glow".to_owned(),
+                track_type: TrackType::Effect,
+                z_order: 20,
+                is_visible: true,
+                is_muted: false,
+                is_locked: false,
+                clips: vec![Clip {
+                    id: "c_glow".to_owned(),
+                    name: "Glow".to_owned(),
+                    clip_type: TrackType::Effect,
+                    asset_id: None,
+                    enabled: true,
+                    start_us: 0,
+                    duration_us: 10_000_000,
+                    source_in_us: 0,
+                    source_out_us: 10_000_000,
+                    timing_behavior: TimingBehavior::FullTrack,
+                    end_behavior: EndBehavior::HoldLastFrame,
+                    fit_mode: None,
+                    crop: None,
+                    playback_speed: 1.0,
+                    volume: 1.0,
+                    video_audio: None,
+                    transform: None,
+                    visualizer: None,
+                    effect: Some(EffectConfig::Glow {
+                        targeting: EffectTargeting::default(),
+                        intensity: ModulatedFloat::constant(1.2),
+                        radius_px: 5.0,
+                        threshold: 0.2,
+                    }),
+                    text: None,
+                }],
+            },
+            Track {
+                id: "t_vig".to_owned(),
+                name: "Vignette".to_owned(),
+                track_type: TrackType::Effect,
+                z_order: 30,
+                is_visible: true,
+                is_muted: false,
+                is_locked: false,
+                clips: vec![Clip {
+                    id: "c_vig".to_owned(),
+                    name: "Vignette".to_owned(),
+                    clip_type: TrackType::Effect,
+                    asset_id: None,
+                    enabled: true,
+                    start_us: 0,
+                    duration_us: 10_000_000,
+                    source_in_us: 0,
+                    source_out_us: 10_000_000,
+                    timing_behavior: TimingBehavior::FullTrack,
+                    end_behavior: EndBehavior::HoldLastFrame,
+                    fit_mode: None,
+                    crop: None,
+                    playback_speed: 1.0,
+                    volume: 1.0,
+                    video_audio: None,
+                    transform: None,
+                    visualizer: None,
+                    effect: Some(EffectConfig::Vignette {
+                        targeting: EffectTargeting::default(),
+                        intensity: ModulatedFloat::constant(0.6),
+                        softness: 0.5,
+                    }),
+                    text: None,
+                }],
+            },
+        ],
+    );
+
+    let mut preview = vec![0u8; (w * h * 4) as usize];
+    let mut export = vec![0u8; (w * h * 4) as usize];
+    comp.render_frame(&project, 750_000, &audio, &EmptyMediaProvider, w, h, false, &mut preview)
+        .unwrap();
+    comp.render_export_frame(&project, 750_000, &audio, &EmptyMediaProvider, w, h, &mut export)
+        .unwrap();
+
+    assert!(preview.chunks_exact(4).any(|p| p[0] > 15 || p[1] > 15 || p[2] > 15));
+    assert_eq!(fnv1a_hash(&preview), fnv1a_hash(&export));
+}

@@ -74,6 +74,10 @@ pub fn build_video_encode_args(
 
     append_encoder_quality_args(&mut args, encoder, cfg);
 
+    if encoder.is_hevc() {
+        args.extend(["-tag:v".to_owned(), "hvc1".to_owned()]);
+    }
+
     args.extend([
         "-pix_fmt".to_owned(),
         "yuv420p".to_owned(),
@@ -91,7 +95,7 @@ pub fn build_video_encode_args(
 
 fn append_encoder_quality_args(args: &mut Vec<String>, encoder: EncoderChoice, cfg: &ExportConfig) {
     match encoder {
-        EncoderChoice::Auto | EncoderChoice::Libx264 => match cfg.quality {
+        EncoderChoice::Auto | EncoderChoice::Libx264 | EncoderChoice::Libx265 => match cfg.quality {
             ExportQuality::Standard => {
                 args.extend(["-preset".into(), "medium".into(), "-crf".into(), "23".into()]);
             }
@@ -123,7 +127,7 @@ fn append_encoder_quality_args(args: &mut Vec<String>, encoder: EncoderChoice, c
                 ]);
             }
         },
-        EncoderChoice::H264Nvenc => match cfg.quality {
+        EncoderChoice::H264Nvenc | EncoderChoice::HevcNvenc => match cfg.quality {
             ExportQuality::Standard => {
                 args.extend([
                     "-preset".into(),
@@ -177,7 +181,7 @@ fn append_encoder_quality_args(args: &mut Vec<String>, encoder: EncoderChoice, c
                 ]);
             }
         },
-        EncoderChoice::H264Qsv => match cfg.quality {
+        EncoderChoice::H264Qsv | EncoderChoice::HevcQsv => match cfg.quality {
             ExportQuality::Standard => {
                 args.extend([
                     "-preset".into(),
@@ -216,7 +220,7 @@ fn append_encoder_quality_args(args: &mut Vec<String>, encoder: EncoderChoice, c
                 ]);
             }
         },
-        EncoderChoice::H264Amf => match cfg.quality {
+        EncoderChoice::H264Amf | EncoderChoice::HevcAmf => match cfg.quality {
             ExportQuality::Standard => {
                 args.extend([
                     "-quality".into(),

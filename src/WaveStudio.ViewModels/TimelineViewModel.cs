@@ -275,6 +275,11 @@ public sealed partial class TimelineViewModel : ObservableObject
                 clipName = "Waveform Visualizer";
                 visualizer = new VisualizerPayload { Style = VisualizerStyle.Waveform, LineThickness = 3.0, Amplitude = 0.85 };
                 break;
+            case "particles":
+                trackType = TrackType.Visualizer;
+                clipName = "Particle Field";
+                visualizer = new VisualizerPayload { Style = VisualizerStyle.Particles, BarCount = 48, Size = 0.65 };
+                break;
             case "basspulse":
                 trackType = TrackType.Effect;
                 clipName = "Bass Pulse";
@@ -285,6 +290,18 @@ public sealed partial class TimelineViewModel : ObservableObject
                 trackType = TrackType.Effect;
                 clipName = "Beat Flash";
                 effect = EffectPayload.CreateBeatFlash();
+                transform = null;
+                break;
+            case "glow":
+                trackType = TrackType.Effect;
+                clipName = "Glow / Bloom";
+                effect = EffectPayload.CreateGlow();
+                transform = null;
+                break;
+            case "vignette":
+                trackType = TrackType.Effect;
+                clipName = "Vignette";
+                effect = EffectPayload.CreateVignette();
                 transform = null;
                 break;
             case "text":

@@ -211,6 +211,23 @@ struct BassPulseUniforms {
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
+struct ParticleUniforms {
+    canvas_and_pos: [f32; 4],
+    sim: [f32; 4],
+    style: [f32; 4],
+    primary_color: [f32; 4],
+    secondary_color: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct PostFxUniforms {
+    params: [f32; 4],
+    info: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
 struct BeatFlashUniforms {
     color: [f32; 4],
     params: [f32; 4],
@@ -258,8 +275,11 @@ pub struct UnifiedCompositor {
     circle_pipeline: wgpu::RenderPipeline,
     waveform_bgl: wgpu::BindGroupLayout,
     waveform_pipeline: wgpu::RenderPipeline,
+    particles_bgl: wgpu::BindGroupLayout,
+    particles_pipeline: wgpu::RenderPipeline,
     bass_pulse_bgl: wgpu::BindGroupLayout,
     bass_pulse_pipeline: wgpu::RenderPipeline,
+    post_fx_pipeline: wgpu::RenderPipeline,
     beat_flash_bgl: wgpu::BindGroupLayout,
     beat_flash_pipeline: wgpu::RenderPipeline,
     bgra_bgl: wgpu::BindGroupLayout,
@@ -307,9 +327,10 @@ fn pack_128_floats(src: &[f32; 128]) -> [[f32; 4]; 32] {
 fn resample_bars_for_visualizer(
     audio: &FrameAudioState,
     viz: &VisualizerConfig,
+    clip_local_us: TimeUs,
 ) -> [[f32; 4]; 32] {
     let count = viz.bar_count.clamp(1, 128) as usize;
-    let sens = viz.sensitivity.base_value().max(0.0) as f32;
+    let sens = viz.sensitivity.evaluate_at(clip_local_us).max(0.0) as f32;
     let (lo_idx, hi_idx) = match viz.frequency_band {
         FrequencyBand::Bass => (0usize, 24usize),
         FrequencyBand::Mid => (24usize, 76usize),
@@ -328,6 +349,14 @@ fn resample_bars_for_visualizer(
 
 /// Evaluates deterministic BassPulse scale factor at `time_us`.
 pub fn evaluate_bass_pulse_scale(cfg: &EffectConfig, audio: &FrameAudioState) -> (f32, f32) {
+    evaluate_bass_pulse_scale_at(cfg, 0, audio)
+}
+
+pub fn evaluate_bass_pulse_scale_at(
+    cfg: &EffectConfig,
+    clip_local_us: TimeUs,
+    audio: &FrameAudioState,
+) -> (f32, f32) {
     match cfg {
         EffectConfig::BassPulse {
             frequency_band,
@@ -338,14 +367,15 @@ pub fn evaluate_bass_pulse_scale(cfg: &EffectConfig, audio: &FrameAudioState) ->
             ..
         } => {
             let level = audio.band_level(*frequency_band);
-            let driven = (level * sensitivity.base_value().max(0.0) as f32).clamp(0.0, 1.0);
-            let inten = intensity.base_value().clamp(0.0, 2.0) as f32;
-            let lo = min_scale.base_value().max(0.1) as f32;
-            let hi = max_scale.base_value().max(f64::from(lo)) as f32;
+            let driven =
+                (level * sensitivity.evaluate_at(clip_local_us).max(0.0) as f32).clamp(0.0, 1.0);
+            let inten = intensity.evaluate_at(clip_local_us).clamp(0.0, 2.0) as f32;
+            let lo = min_scale.evaluate_at(clip_local_us).max(0.1) as f32;
+            let hi = max_scale.evaluate_at(clip_local_us).max(f64::from(lo)) as f32;
             let scale = lo + (hi - lo) * (driven * inten).clamp(0.0, 1.0);
             (scale, driven)
         }
-        EffectConfig::BeatFlash { .. } => (1.0, 0.0),
+        _ => (1.0, 0.0),
     }
 }
 
@@ -354,6 +384,15 @@ pub fn evaluate_bass_pulse_scale(cfg: &EffectConfig, audio: &FrameAudioState) ->
 pub fn evaluate_beat_flash_alpha(
     cfg: &EffectConfig,
     time_us: TimeUs,
+    audio: &FrameAudioState,
+) -> f32 {
+    evaluate_beat_flash_alpha_at(cfg, time_us, 0, audio)
+}
+
+pub fn evaluate_beat_flash_alpha_at(
+    cfg: &EffectConfig,
+    time_us: TimeUs,
+    clip_local_us: TimeUs,
     audio: &FrameAudioState,
 ) -> f32 {
     let EffectConfig::BeatFlash {
@@ -392,9 +431,10 @@ pub fn evaluate_beat_flash_alpha(
         }
     };
 
-    (decay * flash_intensity.base_value().clamp(0.0, 1.0)) as f32
+    (decay * flash_intensity.evaluate_at(clip_local_us).clamp(0.0, 1.0)) as f32
 }
 
+#[allow(clippy::too_many_arguments)]
 fn compute_media_dst_and_uv_rects(
     src_w: u32,
     src_h: u32,
@@ -403,6 +443,7 @@ fn compute_media_dst_and_uv_rects(
     transform: &Transform,
     fit_mode: FitMode,
     crop: Crop,
+    clip_local_us: TimeUs,
 ) -> ([f32; 4], [f32; 4]) {
     let u0 = crop.left.clamp(0.0, 0.99);
     let u1 = (1.0 - crop.right.clamp(0.0, 0.99)).max(u0 + 0.01);
@@ -413,12 +454,12 @@ fn compute_media_dst_and_uv_rects(
     let eff_src_h = ((f64::from(src_h) * (v1 - v0)).round() as u32).max(1);
 
     let (base_w, base_h) = fit_dimensions(eff_src_w, eff_src_h, dst_w, dst_h, fit_mode);
-    let scale = transform.scale.base_value().max(0.01);
+    let scale = transform.scale.evaluate_at(clip_local_us).max(0.01);
     let draw_w = base_w * scale;
     let draw_h = base_h * scale;
 
-    let cx = transform.x.base_value() * f64::from(dst_w);
-    let cy = transform.y.base_value() * f64::from(dst_h);
+    let cx = transform.x.evaluate_at(clip_local_us) * f64::from(dst_w);
+    let cy = transform.y.evaluate_at(clip_local_us) * f64::from(dst_h);
 
     let x0 = ((cx - draw_w * 0.5) / f64::from(dst_w)) as f32;
     let y0 = ((cy - draw_h * 0.5) / f64::from(dst_h)) as f32;
@@ -562,6 +603,22 @@ impl UnifiedCompositor {
             Some(wgpu::BlendState::ALPHA_BLENDING),
         );
 
+        // 4b. Visualizer Particles pipeline (stateless deterministic GPU bokeh field)
+        let particles_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("visualizer_particles_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(
+                include_str!("shaders/visualizer_particles.wgsl").into(),
+            ),
+        });
+        let particles_bgl = create_single_uniform_bgl(&device, "visualizer_particles_bgl");
+        let particles_pipeline = create_pipeline(
+            &device,
+            "visualizer_particles_pipeline",
+            &particles_bgl,
+            &particles_shader,
+            Some(wgpu::BlendState::ALPHA_BLENDING),
+        );
+
         // 5. Effect Bass Pulse pipeline
         let bass_pulse_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("effect_bass_pulse_wgsl"),
@@ -605,6 +662,19 @@ impl UnifiedCompositor {
             "effect_bass_pulse_pipeline",
             &bass_pulse_bgl,
             &bass_pulse_shader,
+            None,
+        );
+
+        // 5b. Effect Post-FX pipeline (Glow / Vignette — reuses bass_pulse_bgl)
+        let post_fx_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("effect_post_fx_wgsl"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/effect_post_fx.wgsl").into()),
+        });
+        let post_fx_pipeline = create_pipeline(
+            &device,
+            "effect_post_fx_pipeline",
+            &bass_pulse_bgl,
+            &post_fx_shader,
             None,
         );
 
@@ -689,8 +759,11 @@ impl UnifiedCompositor {
             circle_pipeline,
             waveform_bgl,
             waveform_pipeline,
+            particles_bgl,
+            particles_pipeline,
             bass_pulse_bgl,
             bass_pulse_pipeline,
+            post_fx_pipeline,
             beat_flash_bgl,
             beat_flash_pipeline,
             bgra_bgl,
@@ -963,7 +1036,8 @@ impl UnifiedCompositor {
         }
 
         // 3. Collect SpecificTrack effects per targeted track (strictly below the Effect track).
-        let mut specific_effects_by_track: HashMap<&str, Vec<&EffectConfig>> = HashMap::new();
+        let mut specific_effects_by_track: HashMap<&str, Vec<(&EffectConfig, TimeUs)>> =
+            HashMap::new();
         for &(_, track) in &sorted_tracks {
             if track.track_type != TrackType::Effect {
                 continue;
@@ -974,6 +1048,7 @@ impl UnifiedCompositor {
             let Some(effect_cfg) = clip.effect.as_ref() else {
                 continue;
             };
+            let fx_local_us = (time_us - clip.start_us).max(0);
             let targeting = effect_cfg.targeting();
             if targeting.mode == EffectTargetingMode::SpecificTrack {
                 for target_id in &targeting.target_track_ids {
@@ -985,7 +1060,7 @@ impl UnifiedCompositor {
                         specific_effects_by_track
                             .entry(target_id.as_str())
                             .or_default()
-                            .push(effect_cfg);
+                            .push((effect_cfg, fx_local_us));
                     }
                 }
             }
@@ -1035,11 +1110,15 @@ impl UnifiedCompositor {
                     } else {
                         (&targets.canvas_b_view, &targets.canvas_a_view)
                     };
+                    let fx_local_us = (time_us - clip.start_us).max(0);
                     self.encode_effect_pass(
                         &mut encoder,
                         effect_cfg,
                         time_us,
+                        fx_local_us,
                         audio,
+                        target_width,
+                        target_height,
                         src_view,
                         dst_view,
                         false,
@@ -1068,6 +1147,7 @@ impl UnifiedCompositor {
                 self.encode_clip_pass(
                     &mut encoder,
                     clip,
+                    time_us,
                     audio,
                     target_width,
                     target_height,
@@ -1096,6 +1176,7 @@ impl UnifiedCompositor {
                 self.encode_clip_pass(
                     &mut encoder,
                     clip,
+                    time_us,
                     audio,
                     target_width,
                     target_height,
@@ -1103,7 +1184,7 @@ impl UnifiedCompositor {
                 );
 
                 let mut scratch_is_a = true;
-                for &fx in targeted_effects {
+                for &(fx, fx_local_us) in targeted_effects {
                     let (src_view, dst_view) = if scratch_is_a {
                         (&targets.scratch_a_view, &targets.scratch_b_view)
                     } else {
@@ -1113,7 +1194,10 @@ impl UnifiedCompositor {
                         &mut encoder,
                         fx,
                         time_us,
+                        fx_local_us,
                         audio,
+                        target_width,
+                        target_height,
                         src_view,
                         dst_view,
                         true,
@@ -1318,17 +1402,20 @@ impl UnifiedCompositor {
         pass.draw(0..6, 0..1);
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn encode_clip_pass(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         clip: &Clip,
+        time_us: TimeUs,
         audio: &FrameAudioState,
         target_width: u32,
         target_height: u32,
         dst_view: &wgpu::TextureView,
     ) {
+        let clip_local_us = (time_us - clip.start_us).max(0);
         let transform = clip.transform.clone().unwrap_or_default();
-        let opacity = transform.opacity.base_value().clamp(0.0, 1.0) as f32;
+        let opacity = transform.opacity.evaluate_at(clip_local_us).clamp(0.0, 1.0) as f32;
         if opacity <= 0.0001 {
             return;
         }
@@ -1346,6 +1433,7 @@ impl UnifiedCompositor {
                         &transform,
                         fit,
                         crop,
+                        clip_local_us,
                     );
                     self.encode_blit_pass(
                         encoder,
@@ -1364,13 +1452,13 @@ impl UnifiedCompositor {
                     if let Some(entry) =
                         self.lookup_cached_text(text_cfg, target_width, target_height)
                     {
-                        let scale = transform.scale.base_value().max(0.01) as f32;
+                        let scale = transform.scale.evaluate_at(clip_local_us).max(0.01) as f32;
                         let tw = target_width as f32;
                         let th = target_height as f32;
                         let ew = entry.width as f32 * scale;
                         let eh = entry.height as f32 * scale;
-                        let cx = transform.x.base_value() as f32 * tw;
-                        let cy = transform.y.base_value() as f32 * th;
+                        let cx = transform.x.evaluate_at(clip_local_us) as f32 * tw;
+                        let cy = transform.y.evaluate_at(clip_local_us) as f32 * th;
                         let x0 = (cx - ew * 0.5).round();
                         let y0 = (cy - eh * 0.5).round();
                         let dst_rect = [x0 / tw, y0 / th, (x0 + ew) / tw, (y0 + eh) / th];
@@ -1393,6 +1481,7 @@ impl UnifiedCompositor {
                         encoder,
                         viz,
                         &transform,
+                        clip_local_us,
                         audio,
                         target_width,
                         target_height,
@@ -1441,20 +1530,21 @@ impl UnifiedCompositor {
         encoder: &mut wgpu::CommandEncoder,
         viz: &VisualizerConfig,
         transform: &Transform,
+        clip_local_us: TimeUs,
         audio: &FrameAudioState,
         target_width: u32,
         target_height: u32,
         dst_view: &wgpu::TextureView,
     ) {
         let short_edge = f64::from(target_width.min(target_height));
-        let scale_factor = transform.scale.base_value().max(0.05);
+        let scale_factor = transform.scale.evaluate_at(clip_local_us).max(0.05);
         let short_scale = scale_by_short_edge(1.0, target_width, target_height);
-        let opacity = transform.opacity.base_value().clamp(0.0, 1.0) as f32;
+        let opacity = transform.opacity.evaluate_at(clip_local_us).clamp(0.0, 1.0) as f32;
         let primary = parse_hex_rgba_f32(&viz.primary_color);
         let secondary = parse_hex_rgba_f32(&viz.secondary_color);
-        let cx = transform.x.base_value() as f32;
-        let cy = transform.y.base_value() as f32;
-        let intensity = viz.intensity.base_value().max(0.0) as f32;
+        let cx = transform.x.evaluate_at(clip_local_us) as f32;
+        let cy = transform.y.evaluate_at(clip_local_us) as f32;
+        let intensity = viz.intensity.evaluate_at(clip_local_us).max(0.0) as f32;
 
         match viz.style {
             VisualizerStyle::Spectrum => {
@@ -1476,7 +1566,7 @@ impl UnifiedCompositor {
                     ],
                     primary_color: primary,
                     secondary_color: secondary,
-                    bars: resample_bars_for_visualizer(audio, viz),
+                    bars: resample_bars_for_visualizer(audio, viz, clip_local_us),
                 };
                 let ubuf = create_uniform_buffer(&self.device, "spectrum_u", &uniforms);
                 let bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1528,7 +1618,7 @@ impl UnifiedCompositor {
                     ],
                     primary_color: primary,
                     secondary_color: secondary,
-                    bars: resample_bars_for_visualizer(audio, viz),
+                    bars: resample_bars_for_visualizer(audio, viz, clip_local_us),
                 };
                 let ubuf = create_uniform_buffer(&self.device, "circle_u", &uniforms);
                 let bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1602,6 +1692,51 @@ impl UnifiedCompositor {
                 pass.set_bind_group(0, &bg, &[]);
                 pass.draw(0..3, 0..1);
             }
+            VisualizerStyle::Particles => {
+                let uniforms = ParticleUniforms {
+                    canvas_and_pos: [target_width as f32, target_height as f32, cx, cy],
+                    sim: [
+                        (clip_local_us as f64 * 1e-6) as f32,
+                        audio.band_level(viz.frequency_band),
+                        viz.bar_count.clamp(8, 96) as f32,
+                        (viz.bar_thickness.max(2.0) * 1.8 * short_scale) as f32,
+                    ],
+                    style: [
+                        opacity,
+                        intensity,
+                        (viz.size.clamp(0.15, 1.5) * scale_factor) as f32,
+                        0.0,
+                    ],
+                    primary_color: primary,
+                    secondary_color: secondary,
+                };
+                let ubuf = create_uniform_buffer(&self.device, "particles_u", &uniforms);
+                let bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("particles_bg"),
+                    layout: &self.particles_bgl,
+                    entries: &[wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: ubuf.as_entire_binding(),
+                    }],
+                });
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("visualizer_particles_pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: dst_view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                pass.set_pipeline(&self.particles_pipeline);
+                pass.set_bind_group(0, &bg, &[]);
+                pass.draw(0..3, 0..1);
+            }
         }
     }
 
@@ -1611,7 +1746,10 @@ impl UnifiedCompositor {
         encoder: &mut wgpu::CommandEncoder,
         effect: &EffectConfig,
         time_us: TimeUs,
+        clip_local_us: TimeUs,
         audio: &FrameAudioState,
+        target_width: u32,
+        target_height: u32,
         src_view: &wgpu::TextureView,
         dst_view: &wgpu::TextureView,
         is_specific_track: bool,
@@ -1624,7 +1762,8 @@ impl UnifiedCompositor {
 
         match effect {
             EffectConfig::BassPulse { .. } => {
-                let (pulse_scale, bass_energy) = evaluate_bass_pulse_scale(effect, audio);
+                let (pulse_scale, bass_energy) =
+                    evaluate_bass_pulse_scale_at(effect, clip_local_us, audio);
                 let uniforms = BassPulseUniforms {
                     pulse_scale,
                     bass_energy,
@@ -1672,7 +1811,8 @@ impl UnifiedCompositor {
             EffectConfig::BeatFlash {
                 color, blend_mode, ..
             } => {
-                let flash_alpha = evaluate_beat_flash_alpha(effect, time_us, audio);
+                let flash_alpha =
+                    evaluate_beat_flash_alpha_at(effect, time_us, clip_local_us, audio);
                 let mode_f32 = match blend_mode {
                     EffectBlendMode::Add => 0.0,
                     EffectBlendMode::Screen => 1.0,
@@ -1718,6 +1858,119 @@ impl UnifiedCompositor {
                     occlusion_query_set: None,
                 });
                 pass.set_pipeline(&self.beat_flash_pipeline);
+                pass.set_bind_group(0, &bg, &[]);
+                pass.draw(0..3, 0..1);
+            }
+            EffectConfig::Glow {
+                intensity,
+                radius_px,
+                threshold,
+                ..
+            } => {
+                let uniforms = PostFxUniforms {
+                    params: [
+                        0.0,
+                        intensity.evaluate_at(clip_local_us).clamp(0.0, 3.0) as f32,
+                        radius_px.clamp(1.0, 32.0) as f32,
+                        threshold.clamp(0.0, 0.99) as f32,
+                    ],
+                    info: [
+                        target_width as f32,
+                        target_height as f32,
+                        if is_specific_track { 1.0 } else { 0.0 },
+                        0.0,
+                    ],
+                };
+                let ubuf = create_uniform_buffer(&self.device, "post_fx_glow_u", &uniforms);
+                let bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("post_fx_glow_bg"),
+                    layout: &self.bass_pulse_bgl,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(src_view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::Sampler(&self.linear_sampler),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: ubuf.as_entire_binding(),
+                        },
+                    ],
+                });
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("effect_glow_pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: dst_view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(clear_color),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                pass.set_pipeline(&self.post_fx_pipeline);
+                pass.set_bind_group(0, &bg, &[]);
+                pass.draw(0..3, 0..1);
+            }
+            EffectConfig::Vignette {
+                intensity,
+                softness,
+                ..
+            } => {
+                let uniforms = PostFxUniforms {
+                    params: [
+                        1.0,
+                        intensity.evaluate_at(clip_local_us).clamp(0.0, 1.0) as f32,
+                        softness.clamp(0.05, 1.0) as f32,
+                        0.0,
+                    ],
+                    info: [
+                        target_width as f32,
+                        target_height as f32,
+                        if is_specific_track { 1.0 } else { 0.0 },
+                        0.0,
+                    ],
+                };
+                let ubuf = create_uniform_buffer(&self.device, "post_fx_vignette_u", &uniforms);
+                let bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("post_fx_vignette_bg"),
+                    layout: &self.bass_pulse_bgl,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(src_view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::Sampler(&self.linear_sampler),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: ubuf.as_entire_binding(),
+                        },
+                    ],
+                });
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("effect_vignette_pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: dst_view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(clear_color),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                pass.set_pipeline(&self.post_fx_pipeline);
                 pass.set_bind_group(0, &bg, &[]);
                 pass.draw(0..3, 0..1);
             }

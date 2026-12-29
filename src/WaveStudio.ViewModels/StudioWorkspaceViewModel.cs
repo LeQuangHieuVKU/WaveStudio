@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.Input;
 using WaveStudio.Core.Abstractions;
 using WaveStudio.Core.Commands;
 using WaveStudio.Core.Common;
+using WaveStudio.Core.Lyrics;
 using WaveStudio.Core.Media;
 using WaveStudio.Core.Models;
 using WaveStudio.Core.Serialization;
@@ -355,6 +356,7 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
     partial void OnPlayheadUsChanged(long value)
     {
         Timeline.PlayheadUs = value;
+        Inspector.UpdatePlayheadUs(value);
     }
 
     partial void OnSelectedTrackChanged(TrackRowViewModel? value)
@@ -620,6 +622,37 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
         {
             _toastService.ShowError("Save Template Failed", result.Error?.Message);
         }
+    }
+
+    [RelayCommand]
+    public void ImportLyrics()
+    {
+        string? file = _filePicker.PickFile("Import Lyrics (.lrc, .srt)", "Lyrics Files (*.lrc;*.srt)|*.lrc;*.srt|All Files (*.*)|*.*");
+        if (string.IsNullOrWhiteSpace(file) || !File.Exists(file))
+        {
+            return;
+        }
+
+        string content = File.ReadAllText(file);
+        IReadOnlyList<LyricCue> cues = LyricsParser.Parse(file, content);
+        if (cues.Count == 0)
+        {
+            _toastService.ShowError("Lyrics Import Failed", "No valid timed lines found in file.");
+            return;
+        }
+
+        IUndoableCommand? cmd = LyricsTimelineImporter.BuildImportCommand(
+            Project,
+            cues,
+            Path.GetFileNameWithoutExtension(file));
+        if (cmd is null)
+        {
+            return;
+        }
+
+        CommandHistory.Execute(cmd);
+        OnProjectMutated();
+        _toastService.ShowSuccess("Lyrics Imported", $"Added {cues.Count} synced lyric cues.");
     }
 
     [RelayCommand]

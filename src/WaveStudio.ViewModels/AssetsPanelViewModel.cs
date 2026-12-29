@@ -358,6 +358,74 @@ public sealed partial class AssetsPanelViewModel : ObservableObject
     }
 
     [RelayCommand]
+    public async Task BatchRelinkFromFolderAsync()
+    {
+        if (!HasMissingMedia)
+        {
+            _toastService.ShowInfo("Batch Relink", "All project media assets are already linked.");
+            return;
+        }
+
+        string? folder = _filePicker.PickFolder("Select Folder Containing Missing Media");
+        if (string.IsNullOrWhiteSpace(folder))
+        {
+            return;
+        }
+
+        BatchRelinkPlan plan = await BatchRelinkPlanner.ScanFolderAsync(
+            _project,
+            _projectDir,
+            folder,
+            _relinkValidator,
+            _probeProvider);
+
+        IUndoableCommand? cmd = BatchRelinkPlanner.BuildUndoableCommand(_project, _projectDir, plan);
+        if (cmd is null)
+        {
+            _toastService.ShowError("Batch Relink", $"No matching media found in '{folder}'.");
+            return;
+        }
+
+        _commandHistory.Execute(cmd);
+        _onProjectMutated();
+        Refresh();
+
+        foreach (BatchRelinkMatch m in plan.Matches)
+        {
+            if (m.Asset.Type == MediaAssetType.Audio)
+            {
+                await _onAudioAssetUpdated(m.Asset.Id);
+            }
+        }
+
+        string summary = plan.Unmatched.Count == 0
+            ? $"Relinked all {plan.Matches.Count} missing asset(s)."
+            : $"Relinked {plan.Matches.Count} asset(s); {plan.Unmatched.Count} still missing.";
+        _toastService.ShowSuccess("Batch Relink Complete", summary);
+    }
+
+    [RelayCommand]
+    public void CollectMediaIntoProject()
+    {
+        MediaCollectionReport report = MediaCollector.CollectIntoProject(_project, _projectDir);
+        if (report.CopiedCount > 0 || report.DeduplicatedCount > 0)
+        {
+            _onProjectMutated();
+            Refresh();
+        }
+
+        string detail = $"Copied {report.CopiedCount}, deduplicated {report.DeduplicatedCount}, skipped {report.SkippedCount}, failed {report.FailedCount}.";
+        if (report.FailedCount > 0)
+        {
+            _toastService.ShowError("Collect Media Finished with Errors", detail);
+        }
+        else
+        {
+            _toastService.ShowSuccess("Media Collected into Assets/", detail);
+        }
+    }
+
+    [RelayCommand]
     public async Task RelinkAssetAsync(AssetRowViewModel? row)
     {
         if (row is null)

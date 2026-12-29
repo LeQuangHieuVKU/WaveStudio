@@ -67,7 +67,8 @@ public sealed partial class ExportDialogViewModel : ObservableObject, IDisposabl
         RefreshPreflight();
     }
 
-    public IReadOnlyList<ExportResolutionTier> ResolutionTiers { get; } = [ExportResolutionTier.Hd720p, ExportResolutionTier.FullHd1080p];
+    public IReadOnlyList<ExportResolutionTier> ResolutionTiers { get; } = [ExportResolutionTier.Hd720p, ExportResolutionTier.FullHd1080p, ExportResolutionTier.Uhd4k2160p];
+    public IReadOnlyList<PlatformExportPreset> PlatformPresets => PlatformExportPresets.All;
     public IReadOnlyList<int> AvailableFps { get; } = [30, 60];
     public IReadOnlyList<ExportQualityMode> QualityModes { get; } =
     [
@@ -87,7 +88,11 @@ public sealed partial class ExportDialogViewModel : ObservableObject, IDisposabl
         ExportEncoderChoice.Libx264,
         ExportEncoderChoice.H264MfHw,
         ExportEncoderChoice.H264MfSw,
-        ExportEncoderChoice.Libopenh264
+        ExportEncoderChoice.Libopenh264,
+        ExportEncoderChoice.HevcNvenc,
+        ExportEncoderChoice.HevcQsv,
+        ExportEncoderChoice.HevcAmf,
+        ExportEncoderChoice.Libx265
     ];
 
     public IReadOnlyList<EncoderProbeItemDto> ProbedEncoders { get; }
@@ -101,6 +106,23 @@ public sealed partial class ExportDialogViewModel : ObservableObject, IDisposabl
     private ExportDialogPhase _phase = ExportDialogPhase.Configure;
 
     [ObservableProperty] private ExportResolutionTier _resolutionTier = ExportResolutionTier.FullHd1080p;
+    [ObservableProperty] private PlatformExportPreset? _selectedPlatformPreset;
+
+    partial void OnSelectedPlatformPresetChanged(PlatformExportPreset? value)
+    {
+        if (value is null)
+        {
+            return;
+        }
+
+        ResolutionTier = value.ResolutionTier;
+        Fps = value.Fps;
+        QualityMode = value.QualityMode;
+        AudioBitrateKbps = value.AudioBitrateKbps;
+        SelectedEncoder = value.VideoCodec == ExportVideoCodec.H265
+            ? ExportEncoderChoice.Libx265
+            : ExportEncoderChoice.Auto;
+    }
     [ObservableProperty] private int _fps = 60;
 
     [ObservableProperty]
@@ -196,6 +218,10 @@ public sealed partial class ExportDialogViewModel : ObservableObject, IDisposabl
             ExportEncoderChoice.Libx264 => "CPU: libx264",
             ExportEncoderChoice.H264MfSw => "CPU: Media Foundation SW",
             ExportEncoderChoice.Libopenh264 => "CPU: OpenH264",
+            ExportEncoderChoice.HevcNvenc => "GPU: NVIDIA HEVC (H.265)",
+            ExportEncoderChoice.HevcQsv => "GPU: Intel QSV HEVC (H.265)",
+            ExportEncoderChoice.HevcAmf => "GPU: AMD AMF HEVC (H.265)",
+            ExportEncoderChoice.Libx265 => "CPU: libx265 (H.265/HEVC)",
             _ => SelectedEncoder.ToString()
         };
 
@@ -453,6 +479,11 @@ public sealed partial class ExportDialogViewModel : ObservableObject, IDisposabl
         if (choice == ExportEncoderChoice.Auto)
         {
             return ProbedEncoders.Any(e => e.Available);
+        }
+
+        if (choice is ExportEncoderChoice.HevcNvenc or ExportEncoderChoice.HevcQsv or ExportEncoderChoice.HevcAmf or ExportEncoderChoice.Libx265)
+        {
+            return IsFfmpegValid;
         }
 
         string? name = choice switch

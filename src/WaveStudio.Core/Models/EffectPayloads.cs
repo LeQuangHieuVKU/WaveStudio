@@ -3,7 +3,9 @@ namespace WaveStudio.Core.Models;
 public enum EffectKind
 {
     BassPulse,
-    BeatFlash
+    BeatFlash,
+    Glow,
+    Vignette
 }
 
 public enum EffectTargetMode
@@ -50,6 +52,11 @@ public sealed class EffectPayload
     public string? Color { get; set; }
     public EffectBlendMode? BlendMode { get; set; }
 
+    // Glow / Vignette parameters
+    public double? RadiusPx { get; set; }
+    public double? Threshold { get; set; }
+    public double? Softness { get; set; }
+
     public static EffectPayload CreateBassPulse(EffectTargeting? targeting = null) => new()
     {
         Kind = EffectKind.BassPulse,
@@ -77,5 +84,22 @@ public sealed class EffectPayload
         FadeOutCurve = EasingKind.EaseOut,
         Color = "#FFFFFF",
         BlendMode = EffectBlendMode.Add
+    };
+
+    public static EffectPayload CreateGlow(EffectTargeting? targeting = null) => new()
+    {
+        Kind = EffectKind.Glow,
+        Targeting = targeting ?? new EffectTargeting { Mode = EffectTargetMode.AllBelow },
+        Intensity = ModulatedFloat.From(0.85),
+        RadiusPx = 6.0,
+        Threshold = 0.35
+    };
+
+    public static EffectPayload CreateVignette(EffectTargeting? targeting = null) => new()
+    {
+        Kind = EffectKind.Vignette,
+        Targeting = targeting ?? new EffectTargeting { Mode = EffectTargetMode.AllBelow },
+        Intensity = ModulatedFloat.From(0.55),
+        Softness = 0.55
     };
 }

@@ -3,7 +3,14 @@ namespace WaveStudio.Core.Export;
 public enum ExportResolutionTier
 {
     Hd720p,
-    FullHd1080p
+    FullHd1080p,
+    Uhd4k2160p
+}
+
+public enum ExportVideoCodec
+{
+    H264,
+    H265
 }
 
 public enum ExportQualityMode
@@ -29,7 +36,11 @@ public enum ExportEncoderChoice
     Libx264,
     H264MfHw,
     H264MfSw,
-    Libopenh264
+    Libopenh264,
+    HevcNvenc,
+    HevcQsv,
+    HevcAmf,
+    Libx265
 }
 
 public sealed record ExportSettings(
@@ -43,4 +54,5 @@ public sealed record ExportSettings(
     ExportEncoderChoice Encoder = ExportEncoderChoice.Auto,
     string OutputPath = "",
     bool PreserveTempAudioOnHwError = true,
-    string? ReuseTempAudioPath = null);
+    string? ReuseTempAudioPath = null,
+    ExportVideoCodec VideoCodec = ExportVideoCodec.H264);

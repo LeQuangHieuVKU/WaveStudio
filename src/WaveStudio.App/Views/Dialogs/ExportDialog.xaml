@@ -47,6 +47,13 @@
 
             <!-- PHASE 1: CONFIGURATION -->
             <StackPanel Visibility="{Binding IsConfigurePhase, Converter={StaticResource BoolToVis}}">
+                <!-- Platform Preset Quick Selector -->
+                <TextBlock Text="Platform Preset (Optional)" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                <ComboBox ItemsSource="{Binding PlatformPresets}"
+                          SelectedItem="{Binding SelectedPlatformPreset}"
+                          DisplayMemberPath="DisplayName"
+                          Margin="0,0,0,12" />
+
                 <!-- Output Path -->
                 <TextBlock Text="Output File (.mp4)" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
                 <Grid Margin="0,0,0,12">

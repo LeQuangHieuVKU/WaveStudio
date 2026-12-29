@@ -4,7 +4,8 @@ public enum VisualizerStyle
 {
     Circle,
     Spectrum,
-    Waveform
+    Waveform,
+    Particles
 }
 
 public enum FrequencyBand
