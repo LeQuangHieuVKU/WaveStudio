@@ -1003,3 +1003,68 @@ fn image_designer_filter_blur_grade_and_circular_mask_preview_equals_export() {
 
     assert_eq!(fnv1a_hash(&preview), fnv1a_hash(&export));
 }
+
+#[test]
+fn visualizer_honors_hz_range_and_spatial_smoothing_deterministically() {
+    let mut comp = UnifiedCompositor::new(AdapterMode::WarpSoftware).unwrap();
+    let w = 256u32;
+    let h = 128u32;
+
+    // Impulse spike strictly in low bass (bin 18 ≈ 55 Hz) while upper bins are 0.0
+    let mut audio = FrameAudioState::default();
+    audio.spectrum_bins[18] = 1.0;
+
+    let mut bass_range_clip = make_visualizer_clip("c_bass_hz", VisualizerStyle::Spectrum);
+    let viz_a = bass_range_clip.visualizer.as_mut().unwrap();
+    viz_a.frequency_min_hz = 30.0;
+    viz_a.frequency_max_hz = 350.0;
+    viz_a.smoothing = 0.8;
+
+    let mut high_range_clip = make_visualizer_clip("c_high_hz", VisualizerStyle::Spectrum);
+    let viz_b = high_range_clip.visualizer.as_mut().unwrap();
+    viz_b.frequency_min_hz = 4000.0;
+    viz_b.frequency_max_hz = 12000.0;
+    viz_b.smoothing = 0.8;
+
+    let proj_bass = empty_project(
+        w,
+        h,
+        vec![Track {
+            id: "t1".to_owned(),
+            name: "BassHz".to_owned(),
+            track_type: TrackType::Visualizer,
+            z_order: 10,
+            is_visible: true,
+            is_muted: false,
+            is_locked: false,
+            clips: vec![bass_range_clip],
+        }],
+    );
+    let proj_high = empty_project(
+        w,
+        h,
+        vec![Track {
+            id: "t2".to_owned(),
+            name: "HighHz".to_owned(),
+            track_type: TrackType::Visualizer,
+            z_order: 10,
+            is_visible: true,
+            is_muted: false,
+            is_locked: false,
+            clips: vec![high_range_clip],
+        }],
+    );
+
+    let mut bass_preview = vec![0u8; (w * h * 4) as usize];
+    let mut bass_export = vec![0u8; (w * h * 4) as usize];
+    let mut high_preview = vec![0u8; (w * h * 4) as usize];
+
+    comp.render_frame(&proj_bass, 0, &audio, &EmptyMediaProvider, w, h, false, &mut bass_preview).unwrap();
+    comp.render_export_frame(&proj_bass, 0, &audio, &EmptyMediaProvider, w, h, &mut bass_export).unwrap();
+    comp.render_frame(&proj_high, 0, &audio, &EmptyMediaProvider, w, h, false, &mut high_preview).unwrap();
+
+    let bass_lit = bass_preview.chunks_exact(4).filter(|p| p[2] > 40).count();
+    let high_lit = high_preview.chunks_exact(4).filter(|p| p[2] > 40).count();
+    assert!(bass_lit > high_lit + 50, "30-350Hz range must respond strongly to bass bin while 4k-12kHz stays quiet (bass={bass_lit}, high={high_lit})");
+    assert_eq!(fnv1a_hash(&bass_preview), fnv1a_hash(&bass_export));
+}

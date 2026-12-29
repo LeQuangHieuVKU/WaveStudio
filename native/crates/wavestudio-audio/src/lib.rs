@@ -1353,6 +1353,47 @@ impl LongFormAudioEngine {
         Ok(out)
     }
 
+    /// Deterministic causal attack/release temporal envelope over the preceding `lookback_hops`
+    /// 120 Hz FFT frames (default 16 hops ≈ 133 ms). Produces smooth, musical visualizer motion
+    /// instead of raw single-hop FFT jitter while remaining 100% order-independent (Preview == Export).
+    pub fn spectrum_bins_smoothed_at(
+        &mut self,
+        time_us: i64,
+        lookback_hops: usize,
+    ) -> Result<[f32; SPECTRUM_BINS], AudioError> {
+        let total_hops = self.analysis_header.total_hops as usize;
+        if total_hops == 0 {
+            return Ok([0.0f32; SPECTRUM_BINS]);
+        }
+        let target_hop = (((time_us.max(0) as f64) * 120.0 / 1_000_000.0).floor() as usize)
+            .min(total_hops - 1);
+        let start_hop = target_hop.saturating_sub(lookback_hops.min(36));
+
+        let mut env = [0.0f32; SPECTRUM_BINS];
+        let mut raw = [0.0f32; SPECTRUM_BINS];
+        const ATTACK: f32 = 0.52;
+        const RELEASE: f32 = 0.16;
+
+        for hop in start_hop..=target_hop {
+            let page_idx = (hop / SPECTRUM_PAGE_HOPS) as u64;
+            let hop_in_page = hop % SPECTRUM_PAGE_HOPS;
+            let page = self.get_or_load_spectrum_page(page_idx)?;
+            let off = hop_in_page * SPECTRUM_BINS;
+            if off + SPECTRUM_BINS <= page.len() {
+                dequantize_spectrum_u8(&page[off..off + SPECTRUM_BINS], &mut raw);
+                if hop == start_hop {
+                    env = raw;
+                } else {
+                    for i in 0..SPECTRUM_BINS {
+                        let coeff = if raw[i] >= env[i] { ATTACK } else { RELEASE };
+                        env[i] += coeff * (raw[i] - env[i]);
+                    }
+                }
+            }
+        }
+        Ok(env)
+    }
+
     fn get_or_load_spectrum_page(&mut self, page_idx: u64) -> Result<&[u8], AudioError> {
         if self.spectrum_lru.get(page_idx).is_some() {
             return Ok(self.spectrum_lru.get(page_idx).unwrap().as_slice());

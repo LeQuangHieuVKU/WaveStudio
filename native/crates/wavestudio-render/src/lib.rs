@@ -94,16 +94,19 @@ impl FrameAudioState {
         let mut spectrum_bins = [0.0f32; 128];
         for (i, slot) in spectrum_bins.iter_mut().enumerate() {
             let u = i as f64 / 127.0;
-            let bass_w = (1.0 - u).powf(2.0);
-            let wave = 0.5 + 0.5 * (t * 4.0 + u * 16.0).sin();
-            *slot = (0.12 + bass_w * (0.25 + 0.6 * beat_env) + 0.25 * wave).clamp(0.05, 1.0) as f32;
+            // Calm, musical bass-led bell curve breathing at 120 BPM (no frantic racing ripples)
+            let bass_curve = (-(u * 2.6).powi(2)).exp();
+            let mid_swell = 0.35 * (-((u - 0.38) * 4.5).powi(2)).exp() * (0.65 + 0.35 * (t * 1.8).sin());
+            *slot = (0.06 + bass_curve * (0.28 + 0.52 * beat_env) + mid_swell).clamp(0.03, 0.95) as f32;
         }
 
         let mut waveform_samples = [0.0f32; 128];
         for (i, slot) in waveform_samples.iter_mut().enumerate() {
             let u = i as f64 / 127.0;
-            let s = 0.65 * (std::f64::consts::TAU * (2.0 * u + t * 3.0)).sin()
-                + 0.25 * (std::f64::consts::TAU * (7.0 * u - t * 5.0)).cos();
+            let hann = 0.5 * (1.0 - (std::f64::consts::TAU * u).cos());
+            let s = hann
+                * (0.55 * (std::f64::consts::TAU * (1.5 * u + t * 1.2)).sin()
+                    + 0.25 * (std::f64::consts::TAU * (3.0 * u - t * 2.0)).cos());
             *slot = s.clamp(-1.0, 1.0) as f32;
         }
 
@@ -327,6 +330,12 @@ fn pack_128_floats(src: &[f32; 128]) -> [[f32; 4]; 32] {
     out
 }
 
+fn hz_to_log_bin(hz: f64) -> f64 {
+    let f = hz.clamp(20.0, 16_000.0);
+    let ratio = (16_000.0f64 / 20.0).ln();
+    ((f / 20.0).ln() / ratio) * 127.0
+}
+
 fn resample_bars_for_visualizer(
     audio: &FrameAudioState,
     viz: &VisualizerConfig,
@@ -334,19 +343,84 @@ fn resample_bars_for_visualizer(
 ) -> [[f32; 4]; 32] {
     let count = viz.bar_count.clamp(1, 128) as usize;
     let sens = viz.sensitivity.evaluate_at(clip_local_us).max(0.0) as f32;
-    let (lo_idx, hi_idx) = match viz.frequency_band {
-        FrequencyBand::Bass => (0usize, 24usize),
-        FrequencyBand::Mid => (24usize, 76usize),
-        FrequencyBand::Treble => (76usize, 128usize),
-        FrequencyBand::FullSpectrum => (0usize, 128usize),
+
+    // 1. Honor exact frequency_min_hz .. frequency_max_hz (critical for Avee .viz 30-350Hz bass waves!)
+    //    intersected with FrequencyBand preset when non-FullSpectrum.
+    let (band_lo, band_hi) = match viz.frequency_band {
+        FrequencyBand::Bass => (0.0f64, 34.0f64),
+        FrequencyBand::Mid => (30.0f64, 84.0f64),
+        FrequencyBand::Treble => (80.0f64, 127.0f64),
+        FrequencyBand::FullSpectrum => (0.0f64, 127.0f64),
     };
-    let span = (hi_idx - lo_idx).max(1);
+    let req_lo = if viz.frequency_min_hz > 20.0 {
+        hz_to_log_bin(viz.frequency_min_hz)
+    } else {
+        band_lo
+    };
+    let req_hi = if viz.frequency_max_hz > viz.frequency_min_hz + 10.0 && viz.frequency_max_hz < 15_500.0 {
+        hz_to_log_bin(viz.frequency_max_hz)
+    } else {
+        band_hi
+    };
+    let lo_f = req_lo.max(band_lo).min(126.0);
+    let hi_f = req_hi.min(band_hi).max(lo_f + 1.0);
+    let span = hi_f - lo_f;
+
+    // 2. Linear-interpolated sampling + perceptual compression + noise gate (eliminates staircase jitter)
     let mut bars = [0.0f32; 128];
-    for i in 0..count {
-        let src_pos = lo_idx + (i * span) / count;
-        let idx = src_pos.min(127);
-        bars[i] = (audio.spectrum_bins[idx] * sens).clamp(0.0, 1.0);
+    let sample_count = if viz.mirrored && count >= 4 {
+        (count + 1) / 2
+    } else {
+        count
+    };
+    for i in 0..sample_count {
+        let t = if sample_count > 1 {
+            (i as f64) / ((sample_count - 1) as f64)
+        } else {
+            0.0
+        };
+        let pos = (lo_f + t * span).clamp(0.0, 127.0);
+        let i0 = pos.floor() as usize;
+        let i1 = (i0 + 1).min(127);
+        let frac = (pos - (i0 as f64)) as f32;
+        let raw = audio.spectrum_bins[i0] * (1.0 - frac) + audio.spectrum_bins[i1] * frac;
+        let gated = (raw - 0.012).max(0.0);
+        let shaped = (gated * sens).clamp(0.0, 1.0).powf(0.78);
+        if viz.mirrored && count >= 4 {
+            // Symmetric mirror from center outward (like Avee Player mirrorSamples)
+            let left = (sample_count - 1).saturating_sub(i);
+            let right = (count - 1).saturating_sub(left);
+            bars[left] = shaped;
+            bars[right] = shaped;
+        } else {
+            bars[i] = shaped;
+        }
     }
+
+    // 3. Spatial Gaussian smoothing controlled by `viz.smoothing` (turns spiky FFT into silky Avee waves!)
+    let smooth = viz.smoothing.clamp(0.0, 0.98) as f32;
+    if smooth > 0.05 && count >= 3 {
+        let passes = if smooth > 0.65 {
+            3
+        } else if smooth > 0.32 {
+            2
+        } else {
+            1
+        };
+        let side_w = (0.28 * smooth).clamp(0.05, 0.27);
+        let center_w = 1.0 - 2.0 * side_w;
+        let mut tmp = [0.0f32; 128];
+        for _ in 0..passes {
+            for i in 0..count {
+                let prev = bars[i.saturating_sub(1)];
+                let cur = bars[i];
+                let next = bars[(i + 1).min(count - 1)];
+                tmp[i] = (side_w * prev + center_w * cur + side_w * next).clamp(0.0, 1.0);
+            }
+            bars[..count].copy_from_slice(&tmp[..count]);
+        }
+    }
+
     pack_128_floats(&bars)
 }
 

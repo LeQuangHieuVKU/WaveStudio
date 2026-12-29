@@ -266,12 +266,36 @@ pub(crate) fn evaluate_audio_engine_state_at(
     time_us: TimeUs,
 ) -> FrameAudioState {
     let bands = audio_engine.evaluate_bands_at(time_us);
-    let spectrum_bins = audio_engine.spectrum_bins_at(time_us).unwrap_or([0.0; 128]);
-    let mut pcm_stereo = [0.0f32; 256];
-    let read = audio_engine.seek_and_read(time_us, &mut pcm_stereo).unwrap_or(0);
+    let spectrum_bins = audio_engine
+        .spectrum_bins_smoothed_at(time_us, 16)
+        .unwrap_or([0.0; 128]);
+    // Read a full ~21 ms (1024-frame) stereo window downsampled into 128 Hann-tapered points
+    // so Waveform renders a smooth, musical studio curve instead of chaotic 2.6 ms raw PCM jitter.
+    let mut pcm_stereo = vec![0.0f32; 2048];
+    let read = audio_engine
+        .seek_and_read(time_us, &mut pcm_stereo)
+        .unwrap_or(0);
+    let mut raw_wave = [0.0f32; 128];
+    if read > 0 {
+        let stride = (read as f32) / 128.0;
+        for (i, slot) in raw_wave.iter_mut().enumerate() {
+            let start = ((i as f32) * stride).floor() as usize;
+            let end = ((((i + 1) as f32) * stride).ceil() as usize).clamp(start + 1, read);
+            let mut sum = 0.0f32;
+            for f in start..end {
+                sum += 0.5 * (pcm_stereo[f * 2] + pcm_stereo[f * 2 + 1]);
+            }
+            let avg = sum / ((end - start) as f32);
+            let hann = 0.5 * (1.0 - (std::f32::consts::TAU * (i as f32) / 127.0).cos());
+            *slot = (avg * hann).clamp(-1.0, 1.0);
+        }
+    }
     let mut waveform_samples = [0.0f32; 128];
-    for i in 0..read.min(128) {
-        waveform_samples[i] = 0.5 * (pcm_stereo[i * 2] + pcm_stereo[i * 2 + 1]);
+    for i in 0..128usize {
+        let prev = raw_wave[i.saturating_sub(1)];
+        let cur = raw_wave[i];
+        let next = raw_wave[(i + 1).min(127)];
+        waveform_samples[i] = (0.22 * prev + 0.56 * cur + 0.22 * next).clamp(-1.0, 1.0);
     }
     let beats = audio_engine.beat_timestamps_us().to_vec();
     FrameAudioState {

@@ -579,9 +579,10 @@ public static class ExternalProjectConverter
                             shapePath.Contains("Radial", StringComparison.OrdinalIgnoreCase) ||
                             ot.Contains("Radial", StringComparison.OrdinalIgnoreCase) ||
                             ot.Contains("Circle", StringComparison.OrdinalIgnoreCase);
+            // Avee Segment1="Line" with Spectrum2 AudioProvider is a smooth continuous frequency spectrum wave, NOT raw PCM oscilloscope!
+            bool isLineSpectrum = !isCircle && seg1Type.Equals("Line", StringComparison.OrdinalIgnoreCase) && !(ap?.IsWaveform ?? false);
             bool isWave = !isCircle && (
                 ot.Contains("Wave", StringComparison.OrdinalIgnoreCase) ||
-                seg1Type.Equals("Line", StringComparison.OrdinalIgnoreCase) ||
                 (ap?.IsWaveform ?? false));
 
             VisualizerStyle style = isCircle
@@ -608,9 +609,11 @@ public static class ExternalProjectConverter
 
             int barCount = ReadAveeInt(el, "barCount", ap?.SampleOutCount ?? 64);
             double barWidthNorm = ReadAveeNestedDouble(el, "Segment1", "barWidth", 0.65);
-            double barThickness = Math.Clamp(barWidthNorm * 7.0, 3.5, 14.0);
+            double barThickness = isLineSpectrum ? 6.0 : Math.Clamp(barWidthNorm * 7.0, 3.5, 14.0);
+            double barGap = isLineSpectrum ? 0.0 : 2.0;
             double heightScale = Math.Abs(ReadAveeDouble(el, "heightScale", 1.2));
-            double intensity = Math.Clamp(heightScale * 0.65, 0.75, 2.4);
+            double intensity = Math.Clamp(heightScale * 0.48, 0.55, 1.45);
+            double smoothing = Math.Clamp(ap?.Smooth ?? 0.72, 0.58, 0.90);
 
             // Clamp bottom/top-anchored Avee Bars (e.g. pos.Y=1.0) inside visible canvas center coordinates
             double clampedY = Math.Clamp(py, 0.14, 0.86);
@@ -644,13 +647,14 @@ public static class ExternalProjectConverter
                     Size = vizSize,
                     BarCount = Math.Clamp(barCount, 8, 256),
                     BarThickness = barThickness,
-                    CornerRadius = seg1Type.Contains("Round", StringComparison.OrdinalIgnoreCase) ? 4.0 : 2.0,
+                    BarGap = barGap,
+                    CornerRadius = (isLineSpectrum || seg1Type.Contains("Round", StringComparison.OrdinalIgnoreCase)) ? 4.0 : 2.0,
                     Mirrored = ap?.Mirrored ?? false,
                     FrequencyMinHz = ap?.LowerHz ?? 30,
                     FrequencyMaxHz = ap?.HigherHz ?? 12000,
-                    Smoothing = ap?.Smooth ?? 0.4,
+                    Smoothing = smoothing,
                     Intensity = ModulatedFloat.From(intensity),
-                    Sensitivity = ModulatedFloat.From(1.35)
+                    Sensitivity = ModulatedFloat.From(1.15)
                 }
             };
 
@@ -1607,7 +1611,8 @@ public static class ExternalProjectConverter
             Style = style,
             PrimaryColor = primary,
             SecondaryColor = secondary,
-            BarCount = Math.Clamp(barCount, 8, 256)
+            BarCount = Math.Clamp(barCount, 8, 256),
+            Smoothing = 0.68
         }
     };
 
