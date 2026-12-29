@@ -307,17 +307,21 @@ public sealed partial class TimelineViewModel : ObservableObject
             .OrderByDescending(t => t.ZOrder)
             .FirstOrDefault(t => TimelineEditingRules.CanPlaceClip(t, startUs, durationUs));
 
+        Track? createdTrack = null;
         if (targetTrack is null)
         {
-            AddTrack(trackType);
-            targetTrack = _project.Tracks
-                .Where(t => t.Type == trackType && !t.IsLocked)
-                .OrderByDescending(t => t.ZOrder)
-                .FirstOrDefault();
-            if (targetTrack is null)
+            int nextZ = _project.Tracks.Count == 0
+                ? 10
+                : _project.Tracks.Max(t => t.ZOrder) + 10;
+            int existingCount = _project.Tracks.Count(t => t.Type == trackType) + 1;
+            createdTrack = new Track
             {
-                return;
-            }
+                Id = $"track_{Guid.NewGuid():N}"[..18],
+                Name = $"{trackType} {existingCount}",
+                Type = trackType,
+                ZOrder = nextZ
+            };
+            targetTrack = createdTrack;
         }
 
         Clip clip = new()
@@ -337,7 +341,17 @@ public sealed partial class TimelineViewModel : ObservableObject
             Text = text
         };
 
-        _commandHistory.Execute(new AddClipCommand(_project, targetTrack, clip));
+        if (createdTrack is not null)
+        {
+            _commandHistory.Execute(new CompositeUndoableCommand(
+                $"Add {clipName}",
+                [new AddTrackCommand(_project, createdTrack), new AddClipCommand(_project, createdTrack, clip)]));
+        }
+        else
+        {
+            _commandHistory.Execute(new AddClipCommand(_project, targetTrack, clip));
+        }
+
         _onProjectMutated();
         SyncFromProject();
         SelectClip(clip.Id);

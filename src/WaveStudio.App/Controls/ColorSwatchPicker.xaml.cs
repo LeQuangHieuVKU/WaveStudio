@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 
 namespace WaveStudio.App.Controls;
@@ -30,6 +31,8 @@ public partial class ColorSwatchPicker : UserControl
         "#F59E0B", "#EF4444", "#EC4899", "#8B5CF6",
         "#FFFFFF", "#EAECEF", "#9CA3AF", "#111827"
     ];
+
+    public event EventHandler<string>? ColorCommitted;
 
     public string HexColor
     {
@@ -80,6 +83,20 @@ public partial class ColorSwatchPicker : UserControl
         {
             HexColor = hex;
             SwatchToggle.IsChecked = false;
+            ColorCommitted?.Invoke(this, hex);
+        }
+    }
+
+    private void OnHexTextBoxLostFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        ColorCommitted?.Invoke(this, HexColor);
+    }
+
+    private void OnHexTextBoxKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            ColorCommitted?.Invoke(this, HexColor);
         }
     }
 }

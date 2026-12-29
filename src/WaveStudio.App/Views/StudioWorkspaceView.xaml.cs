@@ -55,6 +55,7 @@ public partial class StudioWorkspaceView : UserControl
         if (_boundWorkspace is not null)
         {
             _boundWorkspace.Layout.PropertyChanged -= OnLayoutPropertyChanged;
+            _boundWorkspace.PropertyChanged -= OnWorkspacePropertyChanged;
             _boundWorkspace.PreviewInvalidated -= OnPreviewInvalidated;
             _boundWorkspace.ProjectSaved -= OnProjectSaved;
         }
@@ -64,9 +65,12 @@ public partial class StudioWorkspaceView : UserControl
         if (_boundWorkspace is not null)
         {
             _boundWorkspace.Layout.PropertyChanged += OnLayoutPropertyChanged;
+            _boundWorkspace.PropertyChanged += OnWorkspacePropertyChanged;
             _boundWorkspace.PreviewInvalidated += OnPreviewInvalidated;
             _boundWorkspace.ProjectSaved += OnProjectSaved;
             SyncLayoutGrid();
+            ApplyPreviewZoom();
+            SyncHardwareEncoderBadges();
             TriggerPreviewRender();
         }
     }
@@ -197,7 +201,62 @@ public partial class StudioWorkspaceView : UserControl
         if (HardwareInfoToggle.IsChecked == true)
         {
             _boundWorkspace?.RefreshHardwareInfo();
+            SyncHardwareEncoderBadges();
         }
+    }
+
+    private void OnWorkspacePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(StudioWorkspaceViewModel.PreviewZoom))
+        {
+            Dispatcher.InvokeAsync(ApplyPreviewZoom);
+        }
+        else if (e.PropertyName == nameof(StudioWorkspaceViewModel.ProbedEncoders))
+        {
+            Dispatcher.InvokeAsync(SyncHardwareEncoderBadges);
+        }
+    }
+
+    private void ApplyPreviewZoom()
+    {
+        if (_boundWorkspace is null)
+        {
+            return;
+        }
+
+        double? scale = _boundWorkspace.PreviewZoom switch
+        {
+            "50%" => 0.5,
+            "100%" => 1.0,
+            "200%" => 2.0,
+            _ => null
+        };
+
+        if (scale is null)
+        {
+            PreviewCanvasBorder.Width = double.NaN;
+            PreviewCanvasBorder.Height = double.NaN;
+        }
+        else
+        {
+            PreviewCanvasBorder.Width = _boundWorkspace.Project.Canvas.Width * scale.Value;
+            PreviewCanvasBorder.Height = _boundWorkspace.Project.Canvas.Height * scale.Value;
+        }
+    }
+
+    private void SyncHardwareEncoderBadges()
+    {
+        if (_boundWorkspace is null || _boundWorkspace.ProbedEncoders.Count == 0)
+        {
+            return;
+        }
+
+        HardwarePopup.EncoderBadges = _boundWorkspace.ProbedEncoders
+            .Select(e => new WaveStudio.App.Controls.EncoderAvailabilityBadge(
+                e.Name,
+                e.Available,
+                e.Available ? e.Mode : (e.Reason ?? "Unavailable")))
+            .ToList();
     }
 
     private void OnProjectSaved(object? sender, EventArgs e)
@@ -215,6 +274,7 @@ public partial class StudioWorkspaceView : UserControl
     {
         if (_boundWorkspace is not null)
         {
+            _boundWorkspace.PropertyChanged -= OnWorkspacePropertyChanged;
             _boundWorkspace.ProjectSaved -= OnProjectSaved;
         }
 

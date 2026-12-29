@@ -4,6 +4,65 @@ using WaveStudio.Core.Timeline;
 
 namespace WaveStudio.Core.Commands;
 
+public sealed class CompositeUndoableCommand : IUndoableCommand
+{
+    private readonly IReadOnlyList<IUndoableCommand> _commands;
+
+    public CompositeUndoableCommand(string description, IReadOnlyList<IUndoableCommand> commands)
+    {
+        Description = description ?? throw new ArgumentNullException(nameof(description));
+        _commands = commands ?? throw new ArgumentNullException(nameof(commands));
+    }
+
+    public string Description { get; }
+
+    public void Execute()
+    {
+        for (int i = 0; i < _commands.Count; i++)
+        {
+            _commands[i].Execute();
+        }
+    }
+
+    public void Undo()
+    {
+        for (int i = _commands.Count - 1; i >= 0; i--)
+        {
+            _commands[i].Undo();
+        }
+    }
+}
+
+public sealed class RenameTrackCommand : IUndoableCommand
+{
+    private readonly Project _project;
+    private readonly Track _track;
+    private readonly string _oldName;
+    private readonly string _newName;
+
+    public RenameTrackCommand(Project project, Track track, string newName)
+    {
+        _project = project ?? throw new ArgumentNullException(nameof(project));
+        _track = track ?? throw new ArgumentNullException(nameof(track));
+        _oldName = track.Name;
+        _newName = newName?.Trim() ?? throw new ArgumentNullException(nameof(newName));
+    }
+
+    public string Description => $"Rename Track '{_oldName}' to '{_newName}'";
+
+    public void Execute()
+    {
+        _track.Name = _newName;
+        _project.UpdatedAtUtc = DateTimeOffset.UtcNow;
+    }
+
+    public void Undo()
+    {
+        _track.Name = _oldName;
+        _project.UpdatedAtUtc = DateTimeOffset.UtcNow;
+    }
+}
+
 public sealed class AddTrackCommand : IUndoableCommand
 {
     private readonly Project _project;

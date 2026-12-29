@@ -1353,6 +1353,16 @@ pub extern "C" fn ws_engine_get_audio_analysis_summary(
 // 4. Transport & Live Telemetry (48B WsPlaybackState)
 // ============================================================================
 
+fn open_primary_audio_arc(handle: &WsEngineHandle) -> Option<Arc<Mutex<LongFormAudioEngine>>> {
+    let guard = handle.snapshot.read().unwrap_or_else(|e| e.into_inner());
+    guard.as_ref().and_then(|snap| {
+        let id = snap.state.primary_audio_asset_id.as_deref()?;
+        let asset = snap.state.assets.iter().find(|a| a.id == id)?;
+        let resolved = resolve_asset_path(asset, &snap.project_dir);
+        get_or_open_audio_engine(handle, id, &resolved, &snap.project_dir).ok()
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn ws_playback_play(engine: *mut WsEngineHandle) -> WsStatus {
     catch_ffi_panic("ws_playback_play", || {
@@ -1370,15 +1380,7 @@ pub extern "C" fn ws_playback_play(engine: *mut WsEngineHandle) -> WsStatus {
 
         // Optional primary audio asset for live CPAL playback (falls back cleanly to monotonic
         // wall-clock playback when no audio file is loaded or no WASAPI device is present).
-        let primary_audio_arc = {
-            let guard = handle.snapshot.read().unwrap_or_else(|e| e.into_inner());
-            guard.as_ref().and_then(|snap| {
-                let id = snap.state.primary_audio_asset_id.as_deref()?;
-                let asset = snap.state.assets.iter().find(|a| a.id == id)?;
-                let resolved = resolve_asset_path(asset, &snap.project_dir);
-                get_or_open_audio_engine(handle, id, &resolved, &snap.project_dir).ok()
-            })
-        };
+        let primary_audio_arc = open_primary_audio_arc(handle);
 
         let mut pb = handle.playback.lock().unwrap_or_else(|e| e.into_inner());
         if pb.is_playing {
@@ -1391,7 +1393,9 @@ pub extern "C" fn ws_playback_play(engine: *mut WsEngineHandle) -> WsStatus {
         pb.cpal_start_offset_us = pb.position_us;
 
         if let Some(audio_arc) = primary_audio_arc {
-            if let Ok(clock) = CpalMasterClock::start_with_engine(audio_arc, 1.0, false) {
+            if let Ok(clock) =
+                CpalMasterClock::start_with_engine_at(audio_arc, pb.position_us, 1.0, false)
+            {
                 pb.cpal_clock = Some(abi::SendCpalClock(clock));
             }
         }
@@ -1449,8 +1453,22 @@ pub extern "C" fn ws_playback_seek(engine: *mut WsEngineHandle, time_us: i64) ->
             );
         }
         let handle = unsafe { &*engine };
+        let primary_audio_arc = open_primary_audio_arc(handle);
         let mut pb = handle.playback.lock().unwrap_or_else(|e| e.into_inner());
         pb.seek(time_us);
+        if pb.is_playing {
+            pb.cpal_clock = None;
+            pb.cpal_start_offset_us = pb.position_us;
+            pb.anchor_position_us = pb.position_us;
+            pb.started_at = Some(Instant::now());
+            if let Some(audio_arc) = primary_audio_arc {
+                if let Ok(clock) =
+                    CpalMasterClock::start_with_engine_at(audio_arc, pb.position_us, 1.0, false)
+                {
+                    pb.cpal_clock = Some(abi::SendCpalClock(clock));
+                }
+            }
+        }
         WsStatus::Ok
     })
 }

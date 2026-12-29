@@ -87,6 +87,15 @@ impl CpalMasterClock {
         audible_gain: f32,
         loop_audio: bool,
     ) -> Result<Self, AudioError> {
+        Self::start_with_engine_at(engine, 0, audible_gain, loop_audio)
+    }
+
+    pub fn start_with_engine_at(
+        engine: Arc<Mutex<LongFormAudioEngine>>,
+        start_time_us: i64,
+        audible_gain: f32,
+        loop_audio: bool,
+    ) -> Result<Self, AudioError> {
         let (total_frames, duration_us) = {
             let guard = engine.lock().unwrap_or_else(|e| e.into_inner());
             (guard.total_frames(), guard.duration_us().max(1))
@@ -94,9 +103,25 @@ impl CpalMasterClock {
 
         let feeder_engine = Arc::clone(&engine);
         let mut stereo_scratch = Vec::<f32>::new();
-        let mut out_frame_cursor: u64 = 0;
+        let mut out_frame_cursor: Option<u64> = None;
+        let start_sec = (start_time_us.max(0) as f64) * 1e-6;
 
         let fill_fn = move |chunk: &mut [f32], channels: usize, device_sr: u32| -> f32 {
+            let cursor = out_frame_cursor.get_or_insert_with(|| {
+                let raw = (start_sec * device_sr as f64).round() as u64;
+                if total_frames == 0 {
+                    0
+                } else if loop_audio {
+                    let dev_total = ((total_frames as f64) * (device_sr as f64)
+                        / (CANONICAL_SAMPLE_RATE as f64))
+                        .round()
+                        .max(1.0) as u64;
+                    raw % dev_total
+                } else {
+                    raw
+                }
+            });
+
             let out_frames = chunk.len() / channels;
             if out_frames == 0 || total_frames == 0 {
                 chunk.fill(0.0);
@@ -108,7 +133,7 @@ impl CpalMasterClock {
                 read_engine_stereo_frames(
                     &feeder_engine,
                     total_frames,
-                    &mut out_frame_cursor,
+                    cursor,
                     loop_audio,
                     &mut stereo_scratch,
                 );
@@ -130,9 +155,9 @@ impl CpalMasterClock {
                 sum_sq
             } else {
                 let ratio = CANONICAL_SAMPLE_RATE as f64 / device_sr as f64;
-                let src_start = (out_frame_cursor as f64 * ratio).floor() as u64;
+                let src_start = (*cursor as f64 * ratio).floor() as u64;
                 let src_end =
-                    (((out_frame_cursor + out_frames as u64) as f64) * ratio).ceil() as u64 + 2;
+                    (((*cursor + out_frames as u64) as f64) * ratio).ceil() as u64 + 2;
                 let src_len = (src_end.saturating_sub(src_start)).max(2) as usize;
                 stereo_scratch.resize(src_len * 2, 0.0);
                 let mut tmp_cursor = if loop_audio {
@@ -150,7 +175,7 @@ impl CpalMasterClock {
 
                 let mut sum_sq = 0.0f32;
                 for (i, dst_frame) in chunk.chunks_exact_mut(channels).enumerate() {
-                    let exact = ((out_frame_cursor + i as u64) as f64 * ratio) - src_start as f64;
+                    let exact = ((*cursor + i as u64) as f64 * ratio) - src_start as f64;
                     let idx0 = (exact.floor().max(0.0) as usize).min(src_len - 1);
                     let idx1 = (idx0 + 1).min(src_len - 1);
                     let frac = (exact - idx0 as f64).clamp(0.0, 1.0) as f32;
@@ -169,7 +194,7 @@ impl CpalMasterClock {
                         *dst = (s * audible_gain).clamp(-1.0, 1.0);
                     }
                 }
-                out_frame_cursor += out_frames as u64;
+                *cursor += out_frames as u64;
                 sum_sq
             }
         };

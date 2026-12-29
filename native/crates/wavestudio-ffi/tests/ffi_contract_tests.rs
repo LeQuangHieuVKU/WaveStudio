@@ -598,6 +598,21 @@ fn playback_transport_state_transitions_and_audio_analysis_and_media_probe() {
     assert_eq!(ws_playback_play(engine), WsStatus::Ok);
     assert_eq!(ws_playback_get_state(engine, &mut st), WsStatus::Ok);
     assert_eq!(st.is_playing, 1);
+    assert!(
+        st.time_us >= 1_250_000,
+        "expected play after seek to preserve position >= 1.25s, got {}",
+        st.time_us
+    );
+
+    // Seeking while actively playing jumps playhead cleanly without losing playing state.
+    assert_eq!(ws_playback_seek(engine, 2_000_000), WsStatus::Ok);
+    assert_eq!(ws_playback_get_state(engine, &mut st), WsStatus::Ok);
+    assert_eq!(st.is_playing, 1);
+    assert!(
+        st.time_us >= 2_000_000,
+        "expected seek-while-playing to jump >= 2.0s, got {}",
+        st.time_us
+    );
 
     assert_eq!(ws_playback_pause(engine), WsStatus::Ok);
     assert_eq!(ws_playback_get_state(engine, &mut st), WsStatus::Ok);

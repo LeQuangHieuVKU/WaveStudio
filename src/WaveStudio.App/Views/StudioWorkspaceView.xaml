@@ -49,13 +49,21 @@
 
                     <Border Width="1" Height="18" Background="{DynamicResource Border.Subtle}" Margin="6,0" />
 
+                    <Ellipse Width="6"
+                             Height="6"
+                             Fill="{DynamicResource Accent.Primary}"
+                             VerticalAlignment="Center"
+                             Margin="0,0,6,0"
+                             ToolTip="Unsaved changes"
+                             Visibility="{Binding IsDirty, Converter={StaticResource BoolToVis}}" />
+
                     <TextBlock Text="{Binding ProjectTitleWithDirty}"
                                Style="{DynamicResource Type.Body}"
                                FontWeight="SemiBold"
                                VerticalAlignment="Center"
                                MaxWidth="200"
                                TextTrimming="CharacterEllipsis"
-                               Margin="4,0,8,0" />
+                               Margin="0,0,8,0" />
 
                     <!-- File / Project Menu Button -->
                     <Button x:Name="FileMenuButton"
@@ -143,7 +151,8 @@
                            VerticalOffset="4"
                            StaysOpen="False"
                            AllowsTransparency="True">
-                        <controls:HardwareInfoPopupContent ActiveBackendLabel="{Binding RenderBackendLabel}"
+                        <controls:HardwareInfoPopupContent x:Name="HardwarePopup"
+                                                           ActiveBackendLabel="{Binding RenderBackendLabel}"
                                                            IsGpuBackend="{Binding IsGpuBackend}"
                                                            AdapterName="{Binding ActiveAdapterName}"
                                                            AdapterDetails="{Binding ActiveAdapterDetails}"
@@ -181,7 +190,18 @@
                             Command="{Binding ToggleThemeCommand}"
                             ToolTip="Switch Dark / Light Theme"
                             Margin="0,0,8,0">
-                        <Path Style="{DynamicResource Icon.16}" Data="{DynamicResource Icon.Sun}" />
+                        <Path>
+                            <Path.Style>
+                                <Style TargetType="Path" BasedOn="{StaticResource Icon.16}">
+                                    <Setter Property="Data" Value="{DynamicResource Icon.Sun}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsDarkTheme}" Value="False">
+                                            <Setter Property="Data" Value="{DynamicResource Icon.Moon}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Path.Style>
+                        </Path>
                     </Button>
 
                     <!-- Export Primary CTA -->
@@ -189,7 +209,7 @@
                             Height="28"
                             Padding="12,0"
                             Command="{Binding OpenExportStatusCommand}"
-                            ToolTip="MP4 Export (Phase 4)">
+                            ToolTip="Export MP4 Video">
                         <StackPanel Orientation="Horizontal">
                             <Path Style="{DynamicResource Icon.14}"
                                   Data="{DynamicResource Icon.Export}"
@@ -265,7 +285,11 @@
                 </Grid.RowDefinitions>
 
                 <!-- Preview Canvas Frame + Overlay Canvas (Zero Airspace Clipping) -->
-                <Grid Grid.Row="0" Margin="16">
+                <ScrollViewer x:Name="PreviewScrollViewer"
+                              Grid.Row="0"
+                              Margin="16"
+                              HorizontalScrollBarVisibility="Auto"
+                              VerticalScrollBarVisibility="Auto">
                     <Border x:Name="PreviewCanvasBorder"
                             BorderBrush="{DynamicResource Border.Subtle}"
                             BorderThickness="1"
@@ -276,6 +300,15 @@
                         <Grid>
                             <!-- WriteableBitmapPreviewSurface Image Host (BitmapScalingMode=Linear enforced in code) -->
                             <ContentPresenter x:Name="PreviewSurfaceHost" />
+
+                            <!-- Subtle Empty-Project Guidance -->
+                            <TextBlock Text="Import audio or click + Element in Timeline to start"
+                                       Style="{DynamicResource Type.Body}"
+                                       Foreground="{DynamicResource Text.Muted}"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center"
+                                       IsHitTestVisible="False"
+                                       Visibility="{Binding HasNoClips, Converter={StaticResource BoolToVis}}" />
 
                             <!-- Zero-Airspace Interactive WPF Overlay Canvas -->
                             <controls:PreviewOverlayCanvas x:Name="PreviewOverlay"
@@ -292,7 +325,7 @@
                                                            TransformCommitted="OnPreviewOverlayTransformCommitted" />
                         </Grid>
                     </Border>
-                </Grid>
+                </ScrollViewer>
 
                 <!-- Bottom Transport Bar (36px) -->
                 <Border Grid.Row="1"
@@ -318,7 +351,18 @@
                                     Command="{Binding TogglePlayPauseCommand}"
                                     ToolTip="Play / Pause (Space)"
                                     Margin="2,0">
-                                <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.Play}" />
+                                <Path>
+                                    <Path.Style>
+                                        <Style TargetType="Path" BasedOn="{StaticResource Icon.14}">
+                                            <Setter Property="Data" Value="{DynamicResource Icon.Play}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsPlaying}" Value="True">
+                                                    <Setter Property="Data" Value="{DynamicResource Icon.Pause}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Path.Style>
+                                </Path>
                             </Button>
                             <Button Style="{DynamicResource Button.Icon}"
                                     Command="{Binding StopPlaybackCommand}"
@@ -337,11 +381,23 @@
                                        VerticalAlignment="Center"
                                        Margin="12,0,12,0" />
 
-                            <controls:AudioMeterControl Width="116"
+                            <controls:AudioMeterControl Width="108"
                                                         Label="BASS"
                                                         Level="{Binding BassLevel}"
-                                                        PeakLevel="{Binding BassLevel}"
+                                                        PeakLevel="{Binding BassPeakLevel}"
                                                         IsBeatActive="{Binding IsBeatActive}"
+                                                        VerticalAlignment="Center" />
+                            <controls:AudioMeterControl Width="64"
+                                                        Label="MID"
+                                                        Level="{Binding MidLevel}"
+                                                        PeakLevel="{Binding MidLevel}"
+                                                        Margin="6,0,0,0"
+                                                        VerticalAlignment="Center" />
+                            <controls:AudioMeterControl Width="64"
+                                                        Label="HI"
+                                                        Level="{Binding TrebleLevel}"
+                                                        PeakLevel="{Binding TrebleLevel}"
+                                                        Margin="6,0,0,0"
                                                         VerticalAlignment="Center" />
                         </StackPanel>
 

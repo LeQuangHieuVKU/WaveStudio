@@ -239,7 +239,10 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
     private string _previewZoom = "Fit";
 
     [ObservableProperty]
-    private string _renderBackendLabel = "DX12 Placeholder (Phase 1)";
+    private string _renderBackendLabel = "DX12 Ready";
+
+    [ObservableProperty]
+    private bool _hasNoClips = true;
 
     [ObservableProperty]
     private bool _isGpuBackend;
@@ -260,6 +263,9 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
 
     [ObservableProperty]
     private double _bassLevel;
+
+    [ObservableProperty]
+    private double _bassPeakLevel;
 
     [ObservableProperty]
     private double _midLevel;
@@ -457,6 +463,7 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
         PlayheadUs = Project.WorkArea.StartUs;
         TryEngineCall(() => _engineBridge?.Seek(PlayheadUs));
         BassLevel = 0;
+        BassPeakLevel = 0;
         MidLevel = 0;
         TrebleLevel = 0;
         IsBeatActive = false;
@@ -501,6 +508,7 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
         }
 
         BassLevel = Math.Clamp(state.BassLevel, 0f, 1f);
+        BassPeakLevel = Math.Max(BassLevel, BassPeakLevel * 0.94);
         MidLevel = Math.Clamp(state.MidLevel, 0f, 1f);
         TrebleLevel = Math.Clamp(state.TrebleLevel, 0f, 1f);
         IsBeatActive = state.BeatActive != 0;
@@ -631,6 +639,11 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
     [RelayCommand]
     public async Task OpenExportStatusAsync()
     {
+        if (!IsFfmpegAvailable && ProbedEncoders.Count == 0)
+        {
+            RefreshHardwareInfo();
+        }
+
         using ExportDialogViewModel exportVm = new(
             Project,
             ProjectDirectory,
@@ -759,6 +772,7 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
     {
         IsDirty = true;
         ProjectRevision++;
+        HasNoClips = !Project.Tracks.Any(t => t.Clips.Count > 0);
         DurationUs = Math.Max(Project.ComputeEntireProjectDurationUs(), Math.Max(Project.WorkArea.EndUs, 30_000_000));
         SyncTracksFromProject();
         Assets.Refresh();
@@ -798,6 +812,7 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
 
     private void RefreshCapabilitiesLabel()
     {
+        HasNoClips = !Project.Tracks.Any(t => t.Clips.Count > 0);
         if (_engineBridge is null || !_engineBridge.IsInitialized)
         {
             IsGpuBackend = false;
@@ -813,6 +828,18 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
             IsGpuBackend = gpu;
             RenderBackendLabel = gpu ? "DX12 GPU Ready" : "Studio Preview";
         }
+
+        TryEngineCall(() =>
+        {
+            if (_engineBridge.ListAdapters(out IReadOnlyList<GpuAdapterDto> adapters) == WsStatus.Ok && adapters.Count > 0)
+            {
+                GpuAdapterDto primary = adapters[0];
+                ActiveAdapterName = primary.AdapterName;
+                ActiveAdapterDetails = $"{primary.DeviceType} - {primary.Backend}";
+                IsGpuBackend = !primary.IsSoftwareFallback;
+                RenderBackendLabel = IsGpuBackend ? $"DX12: {primary.AdapterName}" : "CPU Fallback: WARP";
+            }
+        });
     }
 
     public void Dispose()

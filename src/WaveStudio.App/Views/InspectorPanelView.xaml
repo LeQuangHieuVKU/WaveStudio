@@ -138,11 +138,13 @@
                             <controls:LabeledScrubSlider Label="Size" Minimum="0.05" Maximum="2.0" Step="0.02" DecimalPlaces="2" Value="{Binding Inspector.VisualizerSize, Mode=TwoWay}" ValueCommitted="OnVisualizerCommitted" />
                             <controls:LabeledScrubSlider Label="Bar Count" Minimum="8" Maximum="256" Step="2" DecimalPlaces="0" Value="{Binding Inspector.VisualizerBarCount, Mode=TwoWay}" ValueCommitted="OnVisualizerCommitted" />
                             <controls:LabeledScrubSlider Label="Bar Thickness" Minimum="1" Maximum="24" Step="0.5" DecimalPlaces="1" UnitSuffix="px" Value="{Binding Inspector.VisualizerBarThickness, Mode=TwoWay}" ValueCommitted="OnVisualizerCommitted" />
+                            <controls:LabeledScrubSlider Label="Bar Gap" Minimum="0" Maximum="16" Step="0.5" DecimalPlaces="1" UnitSuffix="px" Value="{Binding Inspector.VisualizerBarGap, Mode=TwoWay}" ValueCommitted="OnVisualizerCommitted" />
+                            <controls:LabeledScrubSlider Label="Corner Radius" Minimum="0" Maximum="12" Step="0.5" DecimalPlaces="1" UnitSuffix="px" Value="{Binding Inspector.VisualizerCornerRadius, Mode=TwoWay}" ValueCommitted="OnVisualizerCommitted" />
                             <CheckBox Style="{DynamicResource CheckBox.ToggleSwitch}" IsChecked="{Binding Inspector.VisualizerMirrored}" Content="Mirrored" Margin="0,6,0,8" />
                             <TextBlock Text="Primary Color" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
-                            <controls:ColorSwatchPicker HexColor="{Binding Inspector.VisualizerPrimaryColor, Mode=TwoWay}" LostKeyboardFocus="OnVisualizerLostFocus" Margin="0,0,0,8" />
+                            <controls:ColorSwatchPicker HexColor="{Binding Inspector.VisualizerPrimaryColor, Mode=TwoWay}" ColorCommitted="OnVisualizerColorCommitted" LostKeyboardFocus="OnVisualizerLostFocus" Margin="0,0,0,8" />
                             <TextBlock Text="Secondary Color" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
-                            <controls:ColorSwatchPicker HexColor="{Binding Inspector.VisualizerSecondaryColor, Mode=TwoWay}" LostKeyboardFocus="OnVisualizerLostFocus" />
+                            <controls:ColorSwatchPicker HexColor="{Binding Inspector.VisualizerSecondaryColor, Mode=TwoWay}" ColorCommitted="OnVisualizerColorCommitted" LostKeyboardFocus="OnVisualizerLostFocus" />
                         </StackPanel>
                     </controls:InspectorSectionControl>
 
@@ -150,6 +152,8 @@
                         <StackPanel>
                             <TextBlock Text="Frequency Band" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
                             <ComboBox ItemsSource="{Binding Inspector.AvailableFrequencyBands}" SelectedItem="{Binding Inspector.VisualizerFrequencyBand}" Margin="0,0,0,8" />
+                            <controls:LabeledScrubSlider Label="Min Freq" Minimum="20" Maximum="10000" Step="10" DecimalPlaces="0" UnitSuffix="Hz" Value="{Binding Inspector.VisualizerFreqMinHz, Mode=TwoWay}" ValueCommitted="OnVisualizerCommitted" />
+                            <controls:LabeledScrubSlider Label="Max Freq" Minimum="100" Maximum="22000" Step="50" DecimalPlaces="0" UnitSuffix="Hz" Value="{Binding Inspector.VisualizerFreqMaxHz, Mode=TwoWay}" ValueCommitted="OnVisualizerCommitted" />
                             <controls:LabeledScrubSlider Label="Sensitivity" Minimum="0.1" Maximum="5.0" Step="0.05" DecimalPlaces="2" Value="{Binding Inspector.VisualizerSensitivity, Mode=TwoWay}" ValueCommitted="OnVisualizerCommitted" />
                             <controls:LabeledScrubSlider Label="Smoothing" Minimum="0.0" Maximum="0.98" Step="0.02" DecimalPlaces="2" Value="{Binding Inspector.VisualizerSmoothing, Mode=TwoWay}" ValueCommitted="OnVisualizerCommitted" />
                             <controls:LabeledScrubSlider Label="Intensity" Minimum="0.0" Maximum="3.0" Step="0.05" DecimalPlaces="2" Value="{Binding Inspector.VisualizerIntensity, Mode=TwoWay}" ValueCommitted="OnVisualizerCommitted" />
@@ -196,6 +200,7 @@
                         <controls:LabeledScrubSlider Label="Max Scale" Minimum="0.90" Maximum="2.00" Step="0.01" DecimalPlaces="2" UnitSuffix="x" Value="{Binding Inspector.BassPulseMaxScale, Mode=TwoWay}" ValueCommitted="OnEffectCommitted" />
                         <controls:LabeledScrubSlider Label="Attack" Minimum="1" Maximum="300" Step="1" DecimalPlaces="0" UnitSuffix="ms" Value="{Binding Inspector.BassPulseAttackMs, Mode=TwoWay}" ValueCommitted="OnEffectCommitted" />
                         <controls:LabeledScrubSlider Label="Release" Minimum="10" Maximum="1500" Step="5" DecimalPlaces="0" UnitSuffix="ms" Value="{Binding Inspector.BassPulseReleaseMs, Mode=TwoWay}" ValueCommitted="OnEffectCommitted" />
+                        <controls:LabeledScrubSlider Label="Smoothing" Minimum="0.0" Maximum="0.98" Step="0.02" DecimalPlaces="2" Value="{Binding Inspector.BassPulseSmoothing, Mode=TwoWay}" ValueCommitted="OnEffectCommitted" />
                     </StackPanel>
                 </controls:InspectorSectionControl>
 
@@ -215,7 +220,7 @@
                         <controls:LabeledScrubSlider Label="Flash Duration" Minimum="10" Maximum="500" Step="5" DecimalPlaces="0" UnitSuffix="ms" Value="{Binding Inspector.BeatFlashDurationMs, Mode=TwoWay}" ValueCommitted="OnEffectCommitted" />
                         <controls:LabeledScrubSlider Label="Fade Out" Minimum="0" Maximum="1000" Step="5" DecimalPlaces="0" UnitSuffix="ms" Value="{Binding Inspector.BeatFlashFadeOutMs, Mode=TwoWay}" ValueCommitted="OnEffectCommitted" />
                         <TextBlock Text="Flash Color" Style="{DynamicResource Type.Label}" Margin="0,6,0,4" />
-                        <controls:ColorSwatchPicker HexColor="{Binding Inspector.BeatFlashColor, Mode=TwoWay}" LostKeyboardFocus="OnEffectLostFocus" />
+                        <controls:ColorSwatchPicker HexColor="{Binding Inspector.BeatFlashColor, Mode=TwoWay}" ColorCommitted="OnEffectColorCommitted" LostKeyboardFocus="OnEffectLostFocus" />
                     </StackPanel>
                 </controls:InspectorSectionControl>
 
@@ -250,7 +255,7 @@
                             </StackPanel>
                         </Grid>
                         <TextBlock Text="Color" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
-                        <controls:ColorSwatchPicker HexColor="{Binding Inspector.TextColor, Mode=TwoWay}" LostKeyboardFocus="OnTextLostFocus" />
+                        <controls:ColorSwatchPicker HexColor="{Binding Inspector.TextColor, Mode=TwoWay}" ColorCommitted="OnTextColorCommitted" LostKeyboardFocus="OnTextLostFocus" />
                     </StackPanel>
                 </controls:InspectorSectionControl>
 
@@ -270,7 +275,9 @@
                 <controls:InspectorSectionControl Title="TRACK PROPERTIES">
                     <StackPanel>
                         <TextBlock Text="Track Name" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
-                        <TextBox Text="{Binding Inspector.SelectedTrack.Name, Mode=OneWay}" IsReadOnly="True" Margin="0,0,0,8" />
+                        <TextBox Text="{Binding Inspector.SelectedTrackName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 LostKeyboardFocus="OnTrackNameLostFocus"
+                                 Margin="0,0,0,8" />
                         <TextBlock Text="Track Type" Style="{DynamicResource Type.Label}" Margin="0,0,0,2" />
                         <TextBlock Text="{Binding Inspector.SelectedTrack.Type}" Style="{DynamicResource Type.Body}" Margin="0,0,0,12" />
                         <Button Style="{DynamicResource Button.Secondary}" Content="Open Project Settings" Command="{Binding OpenProjectSettingsCommand}" />

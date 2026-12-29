@@ -175,9 +175,10 @@ public sealed class Phase2TimelineViewModelTests
         Assert.Equal(expectedTrackType, track!.Type);
         Assert.Equal(expectedTrackType, clip!.Type);
 
-        // Undo removes the clip cleanly.
+        // Undo removes the clip (and any auto-created track) in a single step!
         ws.Undo();
         Assert.Null(ws.Timeline.FindClip(clip.Id).Clip);
+        Assert.Equal(initialTrackCount, project.Tracks.Count);
     }
 
     private static StudioWorkspaceViewModel CreateWorkspace(Project project, IEngineBridge engine) =>

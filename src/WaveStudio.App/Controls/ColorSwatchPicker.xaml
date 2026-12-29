@@ -34,6 +34,8 @@
         <TextBox Grid.Column="2"
                  Style="{DynamicResource TextBox.Mono}"
                  Text="{Binding HexColor, RelativeSource={RelativeSource AncestorType=UserControl}, UpdateSourceTrigger=PropertyChanged}"
+                 LostKeyboardFocus="OnHexTextBoxLostFocus"
+                 KeyDown="OnHexTextBoxKeyDown"
                  Tag="#3B82F6" />
 
         <Popup IsOpen="{Binding IsChecked, ElementName=SwatchToggle, Mode=TwoWay}"

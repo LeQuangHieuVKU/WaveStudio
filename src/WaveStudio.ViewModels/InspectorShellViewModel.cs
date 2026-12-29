@@ -108,6 +108,7 @@ public sealed partial class InspectorShellViewModel : ObservableObject
 
     // --- Track & Clip Selection ---
     [ObservableProperty] private Track? _selectedTrack;
+    [ObservableProperty] private string _selectedTrackName = string.Empty;
     [ObservableProperty] private Clip? _selectedClip;
 
     // --- Clip Transform & Crop ---
@@ -262,6 +263,11 @@ public sealed partial class InspectorShellViewModel : ObservableObject
             if (ContextKind == InspectorContextKind.Clip && SelectedClip is not null)
             {
                 SyncFromClip(SelectedTrack, SelectedClip);
+            }
+            else if (ContextKind == InspectorContextKind.Track && SelectedTrack is not null)
+            {
+                SelectedTrackName = SelectedTrack.Name;
+                OnPropertyChanged(nameof(HeaderTitle));
             }
         }
         finally
@@ -694,10 +700,37 @@ public sealed partial class InspectorShellViewModel : ObservableObject
         NotifyAllContextFlags();
     }
 
+    [RelayCommand]
+    public void CommitTrackName()
+    {
+        if (_syncingFromModel || _project is null || _commandHistory is null || SelectedTrack is null) return;
+
+        string trimmed = SelectedTrackName.Trim();
+        if (string.IsNullOrWhiteSpace(trimmed) || string.Equals(trimmed, SelectedTrack.Name, StringComparison.Ordinal))
+        {
+            SelectedTrackName = SelectedTrack.Name;
+            return;
+        }
+
+        _commandHistory.Execute(new RenameTrackCommand(_project, SelectedTrack, trimmed));
+        OnPropertyChanged(nameof(HeaderTitle));
+        _onProjectMutated?.Invoke();
+    }
+
     public void SelectTrack(Track track)
     {
         SelectedTrack = track;
         SelectedClip = null;
+        _syncingFromModel = true;
+        try
+        {
+            SelectedTrackName = track.Name;
+        }
+        finally
+        {
+            _syncingFromModel = false;
+        }
+
         ContextKind = InspectorContextKind.Track;
         NotifyAllContextFlags();
     }

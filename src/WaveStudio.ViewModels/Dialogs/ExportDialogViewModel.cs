@@ -136,6 +136,11 @@ public sealed partial class ExportDialogViewModel : ObservableObject, IDisposabl
     [ObservableProperty] private string _activeBackendBadge = "DX12 / H.264";
     [ObservableProperty] private string? _errorMessage;
 
+    public string ThumbnailPath => string.IsNullOrWhiteSpace(_projectDirectory)
+        ? string.Empty
+        : Path.Combine(_projectDirectory, "Thumbnails", "project.png");
+    public bool HasThumbnail => !string.IsNullOrWhiteSpace(ThumbnailPath) && File.Exists(ThumbnailPath);
+
     public bool IsConfigurePhase => Phase == ExportDialogPhase.Configure;
     public bool IsRunningPhase => Phase == ExportDialogPhase.Running;
     public bool IsCompletedPhase => Phase == ExportDialogPhase.Completed;

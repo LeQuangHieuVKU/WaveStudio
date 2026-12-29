@@ -297,6 +297,62 @@ public sealed class Phase3And4Tests : IDisposable
         Assert.Equal(hashAtT1, hashScrubBack);
     }
 
+    [Fact]
+    public void Inspector_CommitTrackName_RenamesAndUndoesCleanly()
+    {
+        Project project = Project.CreateDefault("Track Rename");
+        using StudioWorkspaceViewModel ws = CreateWorkspace(project);
+        Track vizTrack = project.Tracks.First(t => t.Type == TrackType.Visualizer);
+        string originalName = vizTrack.Name;
+
+        ws.Inspector.SelectTrack(vizTrack);
+        ws.Inspector.SelectedTrackName = "Main Drop Ring";
+        ws.Inspector.CommitTrackName();
+        Assert.Equal("Main Drop Ring", vizTrack.Name);
+
+        ws.Undo();
+        Assert.Equal(originalName, vizTrack.Name);
+    }
+
+    [Fact]
+    public async Task StudioWorkspace_OpenExportStatus_AutoProbesFfmpegBeforeOpeningDialog()
+    {
+        Project project = Project.CreateDefault("Auto Probe Export");
+        MockExportEngineBridge engine = new();
+        using StudioWorkspaceViewModel ws = new(
+            project,
+            _tempDir,
+            new WorkspaceLayoutViewModel(),
+            new FakeAtomicProjectSaver(),
+            new FakeProjectIndexRepository(),
+            new FakeProjectFolderService(new FakeProjectIndexRepository(), new FakeTemplateRepository()),
+            new FakeDialogService(),
+            new FakeFilePickerService(),
+            new FakeToastService(),
+            new FakeThemeController(),
+            () => { },
+            engineBridge: engine);
+
+        Assert.False(ws.IsFfmpegAvailable);
+        await ws.OpenExportStatusAsync();
+        Assert.Equal(1, engine.ProbeEncodersCalls);
+        Assert.True(ws.IsFfmpegAvailable);
+    }
+
+    [Fact]
+    public void ExportDialog_HasThumbnail_ReflectsProjectThumbnailFile()
+    {
+        Project project = Project.CreateDefault("Export Thumb");
+        string thumbDir = Path.Combine(_tempDir, "Thumbnails");
+        string thumbPath = Path.Combine(thumbDir, "project.png");
+        using ExportDialogViewModel vm = new(project, _tempDir);
+        Assert.False(vm.HasThumbnail);
+
+        Directory.CreateDirectory(thumbDir);
+        File.WriteAllBytes(thumbPath, [137, 80, 78, 71]);
+        Assert.True(vm.HasThumbnail);
+    }
+
     private static byte[] RenderHash(NativeEngineBridge bridge, PreviewFramePool pool, long timeUs)
     {
         WsStatus status = bridge.RenderPreviewFrame(timeUs, 320, 180, pool, out _, bgraSwizzle: true);
@@ -338,6 +394,7 @@ internal sealed class MockExportEngineBridge : IEngineBridge
     public Queue<WsExportProgress> ScriptedProgress { get; } = new();
     public string ErrorJsonToReturn { get; set; } = string.Empty;
     public string LastExportConfigJson { get; private set; } = string.Empty;
+    public int ProbeEncodersCalls { get; private set; }
 
     public void Initialize(WsEngineConfig config, Action<int, string, string>? logSink = null) { }
     public WsStatus ApplyProjectSnapshot(ulong revision, string projectJson, string projectDir) => WsStatus.Ok;
@@ -348,6 +405,13 @@ internal sealed class MockExportEngineBridge : IEngineBridge
     }
     public WsStatus GetCapabilities(out string capabilitiesJson) { capabilitiesJson = "{}"; return WsStatus.Ok; }
     public string GetLastError() => ErrorJsonToReturn;
+
+    public WsStatus ProbeEncoders(out EncoderProbeReportDto? report)
+    {
+        ProbeEncodersCalls++;
+        report = new EncoderProbeReportDto("7.1.1", [new EncoderProbeItemDto("libx264", "software", false, true)]);
+        return WsStatus.Ok;
+    }
 
     public WsStatus StartExport(string exportConfigJson, out ExportJobSafeHandle job)
     {
