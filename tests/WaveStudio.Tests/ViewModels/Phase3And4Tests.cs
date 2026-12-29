@@ -353,6 +353,63 @@ public sealed class Phase3And4Tests : IDisposable
         Assert.True(vm.HasThumbnail);
     }
 
+    [Fact]
+    public void KeyframedClip_CommitTransform_UpsertsKeyframeAtPlayheadAndUndoesCleanly()
+    {
+        Project project = Project.CreateDefault("KF Transform Fix");
+        using StudioWorkspaceViewModel ws = CreateWorkspace(project);
+
+        ws.Timeline.AddQuickClip("Text");
+        Clip textClip = project.Tracks.First(t => t.Type == TrackType.Text).Clips[0];
+        textClip.Transform!.Opacity.UpsertKeyframe(0, 0.0, EasingKind.Linear);
+        textClip.Transform.Opacity.UpsertKeyframe(2_000_000, 1.0, EasingKind.Linear);
+
+        ws.SeekTo(1_000_000);
+        ws.Timeline.SelectClip(textClip.Id);
+        Assert.InRange(ws.Inspector.OpacityPercent, 49.0, 51.0);
+
+        // User edits Opacity at 1.0s on a keyframed clip -> MUST upsert keyframe so EvaluateAt reflects 25%!
+        ws.Inspector.OpacityPercent = 25.0;
+        ws.Inspector.CommitTransform();
+        Assert.Equal(0.25, textClip.Transform.Opacity.EvaluateAt(1_000_000), precision: 3);
+
+        // Jump to previous & next keyframe
+        ws.Inspector.JumpToPreviousKeyframe();
+        Assert.Equal(0, ws.PlayheadUs);
+        ws.Inspector.JumpToNextKeyframe();
+        Assert.Equal(1_000_000, ws.PlayheadUs);
+
+        // Undo restores original 2-keyframe interpolation (~50% at 1.0s)
+        ws.Undo();
+        Assert.Equal(0.50, textClip.Transform.Opacity.EvaluateAt(1_000_000), precision: 3);
+    }
+
+    [Fact]
+    public void TrackRow_SelectAndDelete_AndExportPresetAspectMismatch_WorkEndToEnd()
+    {
+        Project project = Project.CreateDefault("Track & Preset");
+        using StudioWorkspaceViewModel ws = CreateWorkspace(project);
+
+        int countBefore = project.Tracks.Count;
+        TrackRowViewModel vizRow = ws.Timeline.Tracks.First(t => t.Type == TrackType.Visualizer);
+        vizRow.SelectCommand.Execute(null);
+        Assert.True(ws.Inspector.IsTrackSelected);
+        Assert.Equal(vizRow.Track, ws.Inspector.SelectedTrack);
+
+        vizRow.DeleteCommand.Execute(null);
+        Assert.Equal(countBefore - 1, project.Tracks.Count);
+        ws.Undo();
+        Assert.Equal(countBefore, project.Tracks.Count);
+
+        // ExportDialog aspect mismatch detection & 1-click SwitchCanvasToPreset
+        using ExportDialogViewModel exportVm = new(project, _tempDir);
+        exportVm.SelectedPlatformPreset = PlatformExportPresets.All.First(p => p.Id == "tiktok_reels");
+        Assert.True(exportVm.HasAspectMismatch);
+        exportVm.SwitchCanvasToPresetCommand.Execute(null);
+        Assert.False(exportVm.HasAspectMismatch);
+        Assert.Equal(CanvasPreset.Portrait9x16, project.Canvas.AspectPreset);
+    }
+
     private static byte[] RenderHash(NativeEngineBridge bridge, PreviewFramePool pool, long timeUs)
     {
         WsStatus status = bridge.RenderPreviewFrame(timeUs, 320, 180, pool, out _, bgraSwizzle: true);

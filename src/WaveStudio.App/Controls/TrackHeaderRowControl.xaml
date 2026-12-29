@@ -9,7 +9,22 @@
 
     <Border Background="{DynamicResource Surface.Panel}"
             BorderBrush="{DynamicResource Border.Subtle}"
-            BorderThickness="0,0,0,1">
+            BorderThickness="0,0,0,1"
+            Cursor="Hand"
+            MouseLeftButtonDown="OnHeaderMouseLeftButtonDown">
+        <Border.ContextMenu>
+            <ContextMenu>
+                <MenuItem Header="Select / Rename Track in Inspector" Command="{Binding PlacementTarget.Tag.SelectCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                <Separator />
+                <MenuItem Header="Move Track Up" Command="{Binding PlacementTarget.Tag.MoveUpCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                <MenuItem Header="Move Track Down" Command="{Binding PlacementTarget.Tag.MoveDownCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                <Separator />
+                <MenuItem Header="Delete Track" Command="{Binding PlacementTarget.Tag.DeleteCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+            </ContextMenu>
+        </Border.ContextMenu>
+        <Border.Tag>
+            <Binding RelativeSource="{RelativeSource AncestorType=UserControl}" />
+        </Border.Tag>
         <Grid>
             <!-- Subtle Effect Target Highlight Overlay -->
             <Border Background="{DynamicResource Timeline.EffectTargetHighlight}"

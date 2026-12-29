@@ -407,9 +407,10 @@ public sealed partial class AssetsPanelViewModel : ObservableObject
     [RelayCommand]
     public void CollectMediaIntoProject()
     {
-        MediaCollectionReport report = MediaCollector.CollectIntoProject(_project, _projectDir);
-        if (report.CopiedCount > 0 || report.DeduplicatedCount > 0)
+        MediaCollectionReport report = MediaCollector.CollectIntoProject(_project, _projectDir, applyImmediately: false);
+        if (report.PathUpdateCommand is not null)
         {
+            _commandHistory.Execute(report.PathUpdateCommand);
             _onProjectMutated();
             Refresh();
         }

@@ -56,6 +56,19 @@ public partial class TimelineView : UserControl
                     ? clip.VideoAudio is null || !clip.VideoAudio.Enabled
                     : trackRow.IsMuted;
 
+                List<long>? kfTimes = null;
+                if (clip.Transform is { } tr &&
+                    (tr.X.Keyframes.Count > 0 || tr.Y.Keyframes.Count > 0 || tr.Scale.Keyframes.Count > 0 || tr.Opacity.Keyframes.Count > 0))
+                {
+                    kfTimes = tr.X.Keyframes.Select(k => k.TimeUs)
+                        .Concat(tr.Y.Keyframes.Select(k => k.TimeUs))
+                        .Concat(tr.Scale.Keyframes.Select(k => k.TimeUs))
+                        .Concat(tr.Opacity.Keyframes.Select(k => k.TimeUs))
+                        .Distinct()
+                        .OrderBy(t => t)
+                        .ToList();
+                }
+
                 clips.Add(new TimelineClipRenderItem(
                     ClipId: clip.Id,
                     TrackId: trackRow.Id,
@@ -67,7 +80,8 @@ public partial class TimelineView : UserControl
                     TimingBehavior: clip.TimingBehavior,
                     EndBehavior: clip.EndBehavior,
                     IsAudioMuted: muted,
-                    TrackColorToken: trackRow.TrackColorToken));
+                    TrackColorToken: trackRow.TrackColorToken,
+                    KeyframeLocalTimesUs: kfTimes));
             }
 
             lanes.Add(new TimelineLaneRenderItem(
@@ -82,7 +96,32 @@ public partial class TimelineView : UserControl
         }
 
         LaneHost.Lanes = lanes;
+        UpdateWaveformOverlayPosition();
         UpdateScrollExtents();
+    }
+
+    private void UpdateWaveformOverlayPosition()
+    {
+        if (_workspace is null)
+        {
+            return;
+        }
+
+        double y = 0.0;
+        bool foundAudio = false;
+        foreach (TrackRowViewModel trackRow in _workspace.Timeline.Tracks)
+        {
+            if (trackRow.Type == TrackType.Audio)
+            {
+                foundAudio = true;
+                WaveformOverlay.Height = trackRow.LaneHeight;
+                WaveformOverlay.Margin = new Thickness(0, y - _workspace.Timeline.VerticalScrollOffset, 0, 0);
+                break;
+            }
+            y += trackRow.LaneHeight;
+        }
+
+        WaveformOverlay.Visibility = foundAudio ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void UpdateScrollExtents()
@@ -132,6 +171,16 @@ public partial class TimelineView : UserControl
         if (_workspace is not null)
         {
             _workspace.Timeline.VerticalScrollOffset = e.VerticalOffset;
+            UpdateWaveformOverlayPosition();
+        }
+    }
+
+    private void OnLanesPreviewMouseWheel(object sender, System.Windows.Input.MouseWheelEventArgs e)
+    {
+        if ((System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Control) == 0)
+        {
+            TrackHeaderScroll.ScrollToVerticalOffset(TrackHeaderScroll.VerticalOffset - e.Delta * 0.4);
+            e.Handled = true;
         }
     }
 

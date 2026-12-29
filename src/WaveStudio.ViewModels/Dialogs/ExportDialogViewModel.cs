@@ -26,6 +26,7 @@ public sealed partial class ExportDialogViewModel : ObservableObject, IDisposabl
     private readonly IEngineBridge? _engineBridge;
     private readonly IFilePickerService? _filePicker;
     private readonly Func<Task>? _relinkMissingAction;
+    private readonly Action<CanvasPreset>? _switchCanvasPresetAction;
     private readonly long? _availableDiskBytesOverride;
 
     private ExportJobSafeHandle? _activeJob;
@@ -40,13 +41,15 @@ public sealed partial class ExportDialogViewModel : ObservableObject, IDisposabl
         Func<Task>? relinkMissingAction = null,
         bool isFfmpegValid = false,
         IReadOnlyList<EncoderProbeItemDto>? probedEncoders = null,
-        long? availableDiskBytesOverride = null)
+        long? availableDiskBytesOverride = null,
+        Action<CanvasPreset>? switchCanvasPresetAction = null)
     {
         _project = project ?? throw new ArgumentNullException(nameof(project));
         _projectDirectory = projectDirectory ?? string.Empty;
         _engineBridge = engineBridge;
         _filePicker = filePicker;
         _relinkMissingAction = relinkMissingAction;
+        _switchCanvasPresetAction = switchCanvasPresetAction;
         _availableDiskBytesOverride = availableDiskBytesOverride;
 
         _isFfmpegValid = isFfmpegValid;
@@ -149,6 +152,24 @@ public sealed partial class ExportDialogViewModel : ObservableObject, IDisposabl
     [ObservableProperty] private string _rangeDurationDisplay = "00:30.000";
     [ObservableProperty] private string _estimatedFileSizeDisplay = "~0 MB (est.)";
     [ObservableProperty] private string _encoderBadgeText = "Auto (Hardware Preferred)";
+    [ObservableProperty] private bool _hasAspectMismatch;
+    [ObservableProperty] private string _aspectMismatchMessage = string.Empty;
+
+    [RelayCommand]
+    private void SwitchCanvasToPreset()
+    {
+        if (SelectedPlatformPreset is null) return;
+        if (_switchCanvasPresetAction is not null)
+        {
+            _switchCanvasPresetAction(SelectedPlatformPreset.RecommendedAspect);
+        }
+        else
+        {
+            _project.SwitchCanvasPreset(SelectedPlatformPreset.RecommendedAspect);
+        }
+
+        RefreshPreflight();
+    }
 
     // --- Live Progress ---
     [ObservableProperty] private double _renderProgressPercent;
@@ -203,6 +224,12 @@ public sealed partial class ExportDialogViewModel : ObservableObject, IDisposabl
         ExportSettings settings = BuildSettings();
         (int w, int h) = ExportResolutionCalculator.GetOutputDimensions(_project.Canvas.AspectPreset, ResolutionTier);
         OutputDimensionsDisplay = $"{w} x {h} ({FormatAspect(_project.Canvas.AspectPreset)})";
+
+        HasAspectMismatch = SelectedPlatformPreset is not null &&
+                            SelectedPlatformPreset.RecommendedAspect != _project.Canvas.AspectPreset;
+        AspectMismatchMessage = HasAspectMismatch && SelectedPlatformPreset is not null
+            ? $"Preset expects {FormatAspect(SelectedPlatformPreset.RecommendedAspect)}, but project canvas is {FormatAspect(_project.Canvas.AspectPreset)}."
+            : string.Empty;
 
         (long startUs, long endUs) = ExportResolutionCalculator.ResolveExportRange(_project, RangeMode);
         RangeDurationDisplay = TimeUs.Format(Math.Max(0, endUs - startUs));

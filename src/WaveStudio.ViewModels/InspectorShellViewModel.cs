@@ -55,6 +55,7 @@ public sealed partial class InspectorShellViewModel : ObservableObject
     private Project? _project;
     private CommandHistory? _commandHistory;
     private Action? _onProjectMutated;
+    private Action<long>? _seekPlayhead;
     private bool _syncingFromModel;
 
     public IReadOnlyList<CanvasPreset> AvailableCanvasPresets { get; } =
@@ -243,11 +244,12 @@ public sealed partial class InspectorShellViewModel : ObservableObject
     public string AspectPreservationHint =>
         "Switching canvas aspect ratio preserves all normalized clip positions, scale, crop, and fit modes.";
 
-    public void BindProject(Project project, CommandHistory commandHistory, Action onProjectMutated)
+    public void BindProject(Project project, CommandHistory commandHistory, Action onProjectMutated, Action<long>? seekPlayhead = null)
     {
         _project = project;
         _commandHistory = commandHistory;
         _onProjectMutated = onProjectMutated;
+        _seekPlayhead = seekPlayhead;
         RefreshFromProject();
     }
 
@@ -374,6 +376,30 @@ public sealed partial class InspectorShellViewModel : ObservableObject
         RefreshFromProject();
         _onProjectMutated?.Invoke();
     }
+
+    [RelayCommand]
+    public void JumpToPreviousKeyframe()
+    {
+        if (SelectedClip?.Transform is null || _seekPlayhead is null) return;
+        long localUs = Math.Max(0, _currentPlayheadUs - SelectedClip.StartUs);
+        long? prev = CollectTransformKeyframeTimes(SelectedClip.Transform).Where(t => t < localUs - 10_000).DefaultIfEmpty(-1).Max();
+        if (prev >= 0) _seekPlayhead(SelectedClip.StartUs + prev.Value);
+    }
+
+    [RelayCommand]
+    public void JumpToNextKeyframe()
+    {
+        if (SelectedClip?.Transform is null || _seekPlayhead is null) return;
+        long localUs = Math.Max(0, _currentPlayheadUs - SelectedClip.StartUs);
+        long? next = CollectTransformKeyframeTimes(SelectedClip.Transform).Where(t => t > localUs + 10_000).DefaultIfEmpty(-1).Min();
+        if (next >= 0) _seekPlayhead(SelectedClip.StartUs + next.Value);
+    }
+
+    private static IEnumerable<long> CollectTransformKeyframeTimes(Transform2D tr) =>
+        tr.X.Keyframes.Select(k => k.TimeUs)
+            .Concat(tr.Y.Keyframes.Select(k => k.TimeUs))
+            .Concat(tr.Scale.Keyframes.Select(k => k.TimeUs))
+            .Concat(tr.Opacity.Keyframes.Select(k => k.TimeUs));
 
     [RelayCommand]
     public void ClearTransformKeyframes()
@@ -596,10 +622,13 @@ public sealed partial class InspectorShellViewModel : ObservableObject
     {
         if (_project is null || _commandHistory is null || SelectedClip is null) return;
 
+        long localUs = Math.Max(0, _currentPlayheadUs - SelectedClip.StartUs);
         ClipTransformPatch patch = new(
             X: Math.Clamp(normalizedX, 0.0, 1.0),
             Y: Math.Clamp(normalizedY, 0.0, 1.0),
-            Scale: Math.Clamp(normalizedScale, 0.05, 5.0));
+            Scale: Math.Clamp(normalizedScale, 0.05, 5.0),
+            KeyframeLocalTimeUs: localUs,
+            KeyframeEasing: SelectedKeyframeEasing);
 
         _commandHistory.Execute(new UpdateClipTransformCommand(_project, SelectedClip, patch, $"Move/Scale '{SelectedClip.Name}'"));
         RefreshFromProject();
@@ -611,6 +640,7 @@ public sealed partial class InspectorShellViewModel : ObservableObject
     {
         if (_project is null || _commandHistory is null || SelectedClip is null) return;
 
+        long localUs = Math.Max(0, _currentPlayheadUs - SelectedClip.StartUs);
         ClipTransformPatch patch = new(
             X: Math.Clamp(PosX, 0.0, 1.0),
             Y: Math.Clamp(PosY, 0.0, 1.0),
@@ -625,7 +655,9 @@ public sealed partial class InspectorShellViewModel : ObservableObject
                     Bottom = Math.Clamp(CropBottom / 100.0, 0.0, 0.95),
                     Left = Math.Clamp(CropLeft / 100.0, 0.0, 0.95)
                 }
-                : SelectedClip.Crop);
+                : SelectedClip.Crop,
+            KeyframeLocalTimeUs: localUs,
+            KeyframeEasing: SelectedKeyframeEasing);
 
         _commandHistory.Execute(new UpdateClipTransformCommand(_project, SelectedClip, patch));
         RefreshFromProject();

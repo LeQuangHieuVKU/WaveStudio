@@ -19,18 +19,24 @@ public sealed partial class TrackRowViewModel : ObservableObject
     private readonly Action<Track, bool, bool, bool>? _onFlagsChanged;
     private readonly Action<TrackRowViewModel>? _onMoveUp;
     private readonly Action<TrackRowViewModel>? _onMoveDown;
+    private readonly Action<TrackRowViewModel>? _onSelect;
+    private readonly Action<TrackRowViewModel>? _onDelete;
     private bool _suppressCallbacks;
 
     public TrackRowViewModel(
         Track track,
         Action<Track, bool, bool, bool>? onFlagsChanged = null,
         Action<TrackRowViewModel>? onMoveUp = null,
-        Action<TrackRowViewModel>? onMoveDown = null)
+        Action<TrackRowViewModel>? onMoveDown = null,
+        Action<TrackRowViewModel>? onSelect = null,
+        Action<TrackRowViewModel>? onDelete = null)
     {
         Track = track;
         _onFlagsChanged = onFlagsChanged;
         _onMoveUp = onMoveUp;
         _onMoveDown = onMoveDown;
+        _onSelect = onSelect;
+        _onDelete = onDelete;
         _suppressCallbacks = true;
         _isVisible = track.IsVisible;
         _isMuted = track.IsMuted;
@@ -97,6 +103,12 @@ public sealed partial class TrackRowViewModel : ObservableObject
 
     [RelayCommand]
     private void MoveDown() => _onMoveDown?.Invoke(this);
+
+    [RelayCommand]
+    private void Select() => _onSelect?.Invoke(this);
+
+    [RelayCommand]
+    private void Delete() => _onDelete?.Invoke(this);
 }
 
 internal sealed class DefaultFallbackMediaProbeProvider : IMediaProbeProvider
@@ -167,7 +179,7 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
         CommandHistory.StateChanged += OnCommandHistoryStateChanged;
 
         Inspector = new InspectorShellViewModel();
-        Inspector.BindProject(Project, CommandHistory, OnProjectMutated);
+        Inspector.BindProject(Project, CommandHistory, OnProjectMutated, SeekTo);
 
         Timeline = new TimelineViewModel(
             Project,
@@ -178,7 +190,7 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
             OnTimelineSelectionChanged,
             _engineBridge);
 
-        Layers = new LayersPanelViewModel(Project, CommandHistory, OnProjectMutated);
+        Layers = new LayersPanelViewModel(Project, CommandHistory, OnProjectMutated, t => OnTimelineSelectionChanged(t, null));
 
         Assets = new AssetsPanelViewModel(
             Project,
@@ -283,6 +295,8 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
     [ObservableProperty] private double _overlayX = 0.5;
     [ObservableProperty] private double _overlayY = 0.5;
     [ObservableProperty] private double _overlayScale = 1.0;
+    [ObservableProperty] private double _overlayBaseWidth = 0.5;
+    [ObservableProperty] private double _overlayBaseHeight = 0.5;
     [ObservableProperty] private bool _isOverlayLocked;
 
     [ObservableProperty] private string _activeAdapterName = "Auto-Detect Adapter";
@@ -684,7 +698,12 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
             _filePicker,
             relinkMissingAction: () => Assets.RelinkFirstMissingCommand.ExecuteAsync(null),
             isFfmpegValid: IsFfmpegAvailable,
-            probedEncoders: ProbedEncoders);
+            probedEncoders: ProbedEncoders,
+            switchCanvasPresetAction: preset =>
+            {
+                Inspector.SelectedCanvasPreset = preset;
+                OnProjectMutated();
+            });
 
         await _dialogService.ShowExportDialogAsync(exportVm);
     }
@@ -797,6 +816,12 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
             OverlayX = clip.Transform?.X.Value ?? 0.5;
             OverlayY = clip.Transform?.Y.Value ?? 0.5;
             OverlayScale = clip.Transform?.Scale.Value ?? 1.0;
+            (OverlayBaseWidth, OverlayBaseHeight) = clip.Type switch
+            {
+                TrackType.Image or TrackType.Gif or TrackType.Video => (0.92, 0.92),
+                TrackType.Text => (0.55, 0.16),
+                _ => (0.55, 0.55)
+            };
             IsOverlayLocked = track?.IsLocked ?? false;
         }
     }

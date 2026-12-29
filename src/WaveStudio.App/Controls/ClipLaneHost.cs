@@ -18,7 +18,8 @@ public sealed record TimelineClipRenderItem(
     TimingBehavior TimingBehavior,
     EndBehavior EndBehavior,
     bool IsAudioMuted,
-    string TrackColorToken)
+    string TrackColorToken,
+    IReadOnlyList<long>? KeyframeLocalTimesUs = null)
 {
     public long EndUs => StartUs + DurationUs;
 }
@@ -371,6 +372,31 @@ public sealed class ClipLaneHost : FrameworkElement
                         }
 
                         dc.Pop();
+                    }
+
+                    // Keyframe diamond markers along clip bottom edge
+                    if (clip.KeyframeLocalTimesUs is { Count: > 0 } kfs)
+                    {
+                        double ky = clipRect.Bottom - 6.0;
+                        foreach (long localUs in kfs)
+                        {
+                            double kx = TimeUsToX(clip.StartUs + localUs);
+                            if (kx < clipRect.Left + 3 || kx > clipRect.Right - 3)
+                            {
+                                continue;
+                            }
+
+                            StreamGeometry diamond = new();
+                            using (StreamGeometryContext g = diamond.Open())
+                            {
+                                g.BeginFigure(new Point(kx, ky - 3.5), true, true);
+                                g.LineTo(new Point(kx + 3.5, ky), true, false);
+                                g.LineTo(new Point(kx, ky + 3.5), true, false);
+                                g.LineTo(new Point(kx - 3.5, ky), true, false);
+                            }
+                            diamond.Freeze();
+                            dc.DrawGeometry(accentBrush, selectedPen, diamond);
+                        }
                     }
 
                     if (!clip.IsEnabled || !lane.IsVisible)

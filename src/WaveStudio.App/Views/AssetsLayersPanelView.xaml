@@ -191,6 +191,8 @@
                                                             IsTrackMuted="{Binding IsMuted, Mode=TwoWay}"
                                                             IsTrackLocked="{Binding IsLocked, Mode=TwoWay}"
                                                             IsTargetedBySelectedEffect="{Binding IsTargetedBySelectedEffect}"
+                                                            SelectCommand="{Binding SelectCommand}"
+                                                            DeleteCommand="{Binding DeleteCommand}"
                                                             MoveUpCommand="{Binding MoveUpCommand}"
                                                             MoveDownCommand="{Binding MoveDownCommand}" />
                         </DataTemplate>

@@ -320,6 +320,8 @@
                                                            NormalizedX="{Binding OverlayX, Mode=TwoWay}"
                                                            NormalizedY="{Binding OverlayY, Mode=TwoWay}"
                                                            NormalizedScale="{Binding OverlayScale, Mode=TwoWay}"
+                                                           BaseNormalizedWidth="{Binding OverlayBaseWidth}"
+                                                           BaseNormalizedHeight="{Binding OverlayBaseHeight}"
                                                            IsSelectionLocked="{Binding IsOverlayLocked}"
                                                            HasMissingMedia="{Binding Assets.HasMissingMedia}"
                                                            MissingMediaMessage="{Binding Assets.MissingMediaBannerText}"

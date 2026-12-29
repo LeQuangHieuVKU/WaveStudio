@@ -36,6 +36,12 @@ public partial class TrackHeaderRowControl : UserControl
     public static readonly DependencyProperty MoveDownCommandProperty = DependencyProperty.Register(
         nameof(MoveDownCommand), typeof(ICommand), typeof(TrackHeaderRowControl), new PropertyMetadata(null));
 
+    public static readonly DependencyProperty SelectCommandProperty = DependencyProperty.Register(
+        nameof(SelectCommand), typeof(ICommand), typeof(TrackHeaderRowControl), new PropertyMetadata(null));
+
+    public static readonly DependencyProperty DeleteCommandProperty = DependencyProperty.Register(
+        nameof(DeleteCommand), typeof(ICommand), typeof(TrackHeaderRowControl), new PropertyMetadata(null));
+
     public static readonly DependencyProperty TrackColorBrushProperty = DependencyProperty.Register(
         nameof(TrackColorBrush), typeof(Brush), typeof(TrackHeaderRowControl), new PropertyMetadata(null));
 
@@ -91,6 +97,26 @@ public partial class TrackHeaderRowControl : UserControl
     {
         get => (ICommand?)GetValue(MoveUpCommandProperty);
         set => SetValue(MoveUpCommandProperty, value);
+    }
+
+    public ICommand? SelectCommand
+    {
+        get => (ICommand?)GetValue(SelectCommandProperty);
+        set => SetValue(SelectCommandProperty, value);
+    }
+
+    public ICommand? DeleteCommand
+    {
+        get => (ICommand?)GetValue(DeleteCommandProperty);
+        set => SetValue(DeleteCommandProperty, value);
+    }
+
+    private void OnHeaderMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (SelectCommand?.CanExecute(null) == true)
+        {
+            SelectCommand.Execute(null);
+        }
     }
 
     public ICommand? MoveDownCommand

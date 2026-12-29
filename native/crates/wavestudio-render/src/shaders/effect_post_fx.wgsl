@@ -66,8 +66,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             bloom_a = bloom_a + s.a * bright * weights[i];
         }
 
-        let out_rgb = min(src.rgb + bloom * intensity, vec3<f32>(1.0));
         let out_a = select(src.a, clamp(max(src.a, bloom_a * intensity), 0.0, 1.0), mask_by_alpha);
+        let max_rgb = select(vec3<f32>(1.0), vec3<f32>(out_a), mask_by_alpha);
+        let out_rgb = min(src.rgb + bloom * intensity, max_rgb);
         return vec4<f32>(out_rgb, out_a);
     }
 
@@ -76,8 +77,5 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let dist = length((in.uv - vec2<f32>(0.5, 0.5)) * vec2<f32>(1.4142, 1.4142));
     let vig = smoothstep(1.0 - softness, 1.05, dist) * clamp(intensity, 0.0, 1.0);
     let factor = 1.0 - vig;
-    if (mask_by_alpha) {
-        return vec4<f32>(src.rgb * factor, src.a);
-    }
     return vec4<f32>(src.rgb * factor, src.a);
 }

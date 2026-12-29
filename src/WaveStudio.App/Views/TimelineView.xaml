@@ -210,6 +210,8 @@
                                                                     IsTrackMuted="{Binding IsMuted, Mode=TwoWay}"
                                                                     IsTrackLocked="{Binding IsLocked, Mode=TwoWay}"
                                                                     IsTargetedBySelectedEffect="{Binding IsTargetedBySelectedEffect}"
+                                                                    SelectCommand="{Binding SelectCommand}"
+                                                                    DeleteCommand="{Binding DeleteCommand}"
                                                                     MoveUpCommand="{Binding MoveUpCommand}"
                                                                     MoveDownCommand="{Binding MoveDownCommand}" />
                                 </DataTemplate>
@@ -240,7 +242,7 @@
                                                PlayheadScrubbed="OnPlayheadScrubbed"
                                                WorkAreaDragCompleted="OnWorkAreaDragCompleted" />
 
-                <Grid Grid.Row="1" ClipToBounds="True">
+                <Grid Grid.Row="1" ClipToBounds="True" PreviewMouseWheel="OnLanesPreviewMouseWheel">
                     <controls:ClipLaneHost x:Name="LaneHost"
                                            PixelsPerSecond="{Binding Timeline.PixelsPerSecond}"
                                            HorizontalScrollOffset="{Binding Timeline.HorizontalScrollOffset}"
@@ -259,9 +261,11 @@
                                            ClipContextMenuRequested="OnClipContextMenuRequested"
                                            ZoomWheelRequested="OnZoomWheelRequested" />
 
-                    <!-- Audio Waveform Envelope Overlay aligned to Audio lane -->
+                    <!-- Audio Waveform Envelope Overlay dynamically aligned to Audio lane -->
                     <controls:WaveformTrackRenderer x:Name="WaveformOverlay"
-                                                    VerticalAlignment="Bottom"
+                                                    VerticalAlignment="Top"
+                                                    Height="64"
+                                                    IsHitTestVisible="False"
                                                     PixelsPerSecond="{Binding Timeline.PixelsPerSecond}"
                                                     HorizontalScrollOffset="{Binding Timeline.HorizontalScrollOffset}"
                                                     AudioStartUs="{Binding Timeline.AudioStartUs}"

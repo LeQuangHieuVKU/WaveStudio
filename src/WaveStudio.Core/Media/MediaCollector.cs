@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using WaveStudio.Core.Commands;
 using WaveStudio.Core.Common;
 using WaveStudio.Core.Models;
 
@@ -9,15 +10,20 @@ public sealed record MediaCollectionReport(
     int DeduplicatedCount,
     int SkippedCount,
     int FailedCount,
-    IReadOnlyList<string> Failures);
+    IReadOnlyList<string> Failures,
+    IUndoableCommand? PathUpdateCommand = null);
 
 /// <summary>
 /// Copies externally linked media assets into &lt;projectDir&gt;/Assets/, deduplicating identical
-/// files by SHA-256 hash, preserving originals, and rewriting asset references to Relative paths.
+/// files by SHA-256 hash, preserving originals, and returning an undoable command to rewrite
+/// asset references to Relative paths (or applying directly when applyImmediately is true).
 /// </summary>
 public static class MediaCollector
 {
-    public static MediaCollectionReport CollectIntoProject(Project project, string projectDir)
+    public static MediaCollectionReport CollectIntoProject(
+        Project project,
+        string projectDir,
+        bool applyImmediately = true)
     {
         ArgumentNullException.ThrowIfNull(project);
         if (string.IsNullOrWhiteSpace(projectDir))
@@ -34,6 +40,7 @@ public static class MediaCollector
         int skipped = 0;
         int failed = 0;
         List<string> failures = [];
+        List<IUndoableCommand> pathUpdates = [];
 
         foreach (MediaAsset asset in project.Assets)
         {
@@ -69,8 +76,15 @@ public static class MediaCollector
                 }
 
                 string rel = Path.GetRelativePath(projectDir, targetFullPath).Replace('\\', '/');
-                asset.PathMode = AssetPathMode.Relative;
-                asset.Path = rel;
+                pathUpdates.Add(new RelinkAssetCommand(
+                    project,
+                    asset,
+                    rel,
+                    AssetPathMode.Relative,
+                    asset.DurationUs,
+                    asset.Width,
+                    asset.Height,
+                    asset.FileSizeBytes));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -79,12 +93,19 @@ public static class MediaCollector
             }
         }
 
-        if (copied > 0 || deduplicated > 0)
+        IUndoableCommand? undoable = pathUpdates.Count switch
         {
-            project.UpdatedAtUtc = DateTimeOffset.UtcNow;
+            0 => null,
+            1 => pathUpdates[0],
+            _ => new CompositeUndoableCommand($"Collect {pathUpdates.Count} Media Asset(s) into Assets/", pathUpdates)
+        };
+
+        if (applyImmediately && undoable is not null)
+        {
+            undoable.Execute();
         }
 
-        return new MediaCollectionReport(copied, deduplicated, skipped, failed, failures);
+        return new MediaCollectionReport(copied, deduplicated, skipped, failed, failures, undoable);
     }
 
     private static Dictionary<string, string> IndexExistingAssetHashes(string assetsDir)

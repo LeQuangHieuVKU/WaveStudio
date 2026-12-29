@@ -12,15 +12,18 @@ public sealed partial class LayersPanelViewModel : ObservableObject
     private readonly Project _project;
     private readonly CommandHistory _commandHistory;
     private readonly Action _onProjectMutated;
+    private readonly Action<Track>? _onTrackSelected;
 
     public LayersPanelViewModel(
         Project project,
         CommandHistory commandHistory,
-        Action onProjectMutated)
+        Action onProjectMutated,
+        Action<Track>? onTrackSelected = null)
     {
         _project = project;
         _commandHistory = commandHistory;
         _onProjectMutated = onProjectMutated;
+        _onTrackSelected = onTrackSelected;
         Refresh();
     }
 
@@ -39,7 +42,9 @@ public sealed partial class LayersPanelViewModel : ObservableObject
                 track,
                 onFlagsChanged: ApplyTrackFlagChange,
                 onMoveUp: MoveTrackUp,
-                onMoveDown: MoveTrackDown);
+                onMoveDown: MoveTrackDown,
+                onSelect: SelectLayer,
+                onDelete: DeleteLayer);
             Layers.Add(row);
         }
 
@@ -64,6 +69,23 @@ public sealed partial class LayersPanelViewModel : ObservableObject
         {
             row.IsTargetedBySelectedEffect = affectedIds.Contains(row.Id);
         }
+    }
+
+    [RelayCommand]
+    public void SelectLayer(TrackRowViewModel? row)
+    {
+        if (row is null) return;
+        SelectedLayer = row;
+        _onTrackSelected?.Invoke(row.Track);
+    }
+
+    [RelayCommand]
+    public void DeleteLayer(TrackRowViewModel? row)
+    {
+        if (row is null || row.IsLocked) return;
+        _commandHistory.Execute(new RemoveTrackCommand(_project, row.Track));
+        _onProjectMutated();
+        Refresh();
     }
 
     [RelayCommand]

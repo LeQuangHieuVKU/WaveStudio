@@ -10,27 +10,24 @@ public sealed record ClipTransformPatch(
     double? Scale = null,
     double? Opacity = null,
     FitMode? FitMode = null,
-    CropRect? Crop = null);
+    CropRect? Crop = null,
+    long? KeyframeLocalTimeUs = null,
+    EasingKind KeyframeEasing = EasingKind.EaseInOut);
 
 /// <summary>
 /// Atomic undoable command updating a clip's normalized Transform (X, Y, Scale, Opacity), FitMode, and Crop.
+/// When a channel already has keyframes and KeyframeLocalTimeUs is supplied, upserts the keyframe at that timestamp
+/// so slider/overlay edits on keyframed clips (including Lyrics) take immediate effect and undo cleanly.
 /// </summary>
 public sealed class UpdateClipTransformCommand : IUndoableCommand
 {
     private readonly Project _project;
     private readonly Clip _clip;
-    private readonly bool _hadTransform;
-    private readonly double _oldX;
-    private readonly double _oldY;
-    private readonly double _oldScale;
-    private readonly double _oldOpacity;
+    private readonly Transform2D? _beforeTransform;
     private readonly FitMode? _oldFitMode;
     private readonly CropRect? _oldCrop;
 
-    private readonly double _newX;
-    private readonly double _newY;
-    private readonly double _newScale;
-    private readonly double _newOpacity;
+    private readonly Transform2D _afterTransform;
     private readonly FitMode? _newFitMode;
     private readonly CropRect? _newCrop;
 
@@ -46,18 +43,16 @@ public sealed class UpdateClipTransformCommand : IUndoableCommand
 
         Description = string.IsNullOrWhiteSpace(description) ? $"Transform '{clip.Name}'" : description;
 
-        _hadTransform = clip.Transform is not null;
-        _oldX = clip.Transform?.X.Value ?? 0.5;
-        _oldY = clip.Transform?.Y.Value ?? 0.5;
-        _oldScale = clip.Transform?.Scale.Value ?? 1.0;
-        _oldOpacity = clip.Transform?.Opacity.Value ?? 1.0;
+        _beforeTransform = CloneTransform(clip.Transform);
         _oldFitMode = clip.FitMode;
         _oldCrop = CloneCrop(clip.Crop);
 
-        _newX = patch.X ?? _oldX;
-        _newY = patch.Y ?? _oldY;
-        _newScale = Math.Max(0.01, patch.Scale ?? _oldScale);
-        _newOpacity = Math.Clamp(patch.Opacity ?? _oldOpacity, 0.0, 1.0);
+        _afterTransform = CloneTransform(clip.Transform) ?? new Transform2D();
+        ApplyChannel(_afterTransform.X, patch.X, patch.KeyframeLocalTimeUs, patch.KeyframeEasing);
+        ApplyChannel(_afterTransform.Y, patch.Y, patch.KeyframeLocalTimeUs, patch.KeyframeEasing);
+        ApplyChannel(_afterTransform.Scale, patch.Scale is double s ? Math.Max(0.01, s) : null, patch.KeyframeLocalTimeUs, patch.KeyframeEasing);
+        ApplyChannel(_afterTransform.Opacity, patch.Opacity is double o ? Math.Clamp(o, 0.0, 1.0) : null, patch.KeyframeLocalTimeUs, patch.KeyframeEasing);
+
         _newFitMode = patch.FitMode ?? _oldFitMode;
         _newCrop = patch.Crop is not null ? CloneCrop(patch.Crop) : CloneCrop(_oldCrop);
     }
@@ -66,11 +61,7 @@ public sealed class UpdateClipTransformCommand : IUndoableCommand
 
     public void Execute()
     {
-        _clip.Transform ??= new Transform2D();
-        _clip.Transform.X.Value = _newX;
-        _clip.Transform.Y.Value = _newY;
-        _clip.Transform.Scale.Value = _newScale;
-        _clip.Transform.Opacity.Value = _newOpacity;
+        _clip.Transform = CloneTransform(_afterTransform);
         _clip.FitMode = _newFitMode;
         _clip.Crop = CloneCrop(_newCrop);
         _project.UpdatedAtUtc = DateTimeOffset.UtcNow;
@@ -78,23 +69,35 @@ public sealed class UpdateClipTransformCommand : IUndoableCommand
 
     public void Undo()
     {
-        if (!_hadTransform)
-        {
-            _clip.Transform = null;
-        }
-        else
-        {
-            _clip.Transform ??= new Transform2D();
-            _clip.Transform.X.Value = _oldX;
-            _clip.Transform.Y.Value = _oldY;
-            _clip.Transform.Scale.Value = _oldScale;
-            _clip.Transform.Opacity.Value = _oldOpacity;
-        }
-
+        _clip.Transform = CloneTransform(_beforeTransform);
         _clip.FitMode = _oldFitMode;
         _clip.Crop = CloneCrop(_oldCrop);
         _project.UpdatedAtUtc = DateTimeOffset.UtcNow;
     }
+
+    private static void ApplyChannel(ModulatedFloat channel, double? newValue, long? keyframeLocalUs, EasingKind easing)
+    {
+        if (!newValue.HasValue)
+        {
+            return;
+        }
+
+        channel.Value = newValue.Value;
+        if (channel.Keyframes.Count > 0 && keyframeLocalUs.HasValue)
+        {
+            channel.UpsertKeyframe(keyframeLocalUs.Value, newValue.Value, easing);
+        }
+    }
+
+    private static Transform2D? CloneTransform(Transform2D? tr) => tr is null
+        ? null
+        : new Transform2D
+        {
+            X = tr.X.Clone(),
+            Y = tr.Y.Clone(),
+            Scale = tr.Scale.Clone(),
+            Opacity = tr.Opacity.Clone()
+        };
 
     private static CropRect? CloneCrop(CropRect? crop) => crop is null
         ? null

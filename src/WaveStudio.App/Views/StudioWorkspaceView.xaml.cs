@@ -207,7 +207,9 @@ public partial class StudioWorkspaceView : UserControl
 
     private void OnWorkspacePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(StudioWorkspaceViewModel.PreviewZoom))
+        if (e.PropertyName is nameof(StudioWorkspaceViewModel.PreviewZoom)
+            or nameof(StudioWorkspaceViewModel.CanvasBadgeText)
+            or nameof(StudioWorkspaceViewModel.ProjectRevision))
         {
             Dispatcher.InvokeAsync(ApplyPreviewZoom);
         }
@@ -274,7 +276,9 @@ public partial class StudioWorkspaceView : UserControl
     {
         if (_boundWorkspace is not null)
         {
+            _boundWorkspace.Layout.PropertyChanged -= OnLayoutPropertyChanged;
             _boundWorkspace.PropertyChanged -= OnWorkspacePropertyChanged;
+            _boundWorkspace.PreviewInvalidated -= OnPreviewInvalidated;
             _boundWorkspace.ProjectSaved -= OnProjectSaved;
         }
 

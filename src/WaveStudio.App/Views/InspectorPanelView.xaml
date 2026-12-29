@@ -103,6 +103,8 @@
                                     <Button Style="{DynamicResource Button.Secondary}" Content="+/- Y" Height="22" MinHeight="22" Padding="6,0" Margin="0,0,4,0" Command="{Binding Inspector.ToggleTransformKeyframeCommand}" CommandParameter="Y" />
                                     <Button Style="{DynamicResource Button.Secondary}" Content="+/- Scale" Height="22" MinHeight="22" Padding="6,0" Margin="0,0,4,0" Command="{Binding Inspector.ToggleTransformKeyframeCommand}" CommandParameter="Scale" />
                                     <Button Style="{DynamicResource Button.Secondary}" Content="+/- Opacity" Height="22" MinHeight="22" Padding="6,0" Margin="0,0,4,0" Command="{Binding Inspector.ToggleTransformKeyframeCommand}" CommandParameter="Opacity" />
+                                    <Button Style="{DynamicResource Button.Ghost}" Content="&lt; KF" Height="22" MinHeight="22" Padding="5,0" Margin="0,0,2,0" ToolTip="Jump to Previous Keyframe" Command="{Binding Inspector.JumpToPreviousKeyframeCommand}" />
+                                    <Button Style="{DynamicResource Button.Ghost}" Content="KF &gt;" Height="22" MinHeight="22" Padding="5,0" Margin="0,0,2,0" ToolTip="Jump to Next Keyframe" Command="{Binding Inspector.JumpToNextKeyframeCommand}" />
                                     <Button Style="{DynamicResource Button.Ghost}" Content="Clear" Height="22" MinHeight="22" Padding="6,0" Command="{Binding Inspector.ClearTransformKeyframesCommand}" />
                                 </WrapPanel>
                             </StackPanel>

@@ -52,7 +52,25 @@
                 <ComboBox ItemsSource="{Binding PlatformPresets}"
                           SelectedItem="{Binding SelectedPlatformPreset}"
                           DisplayMemberPath="DisplayName"
-                          Margin="0,0,0,12" />
+                          Margin="0,0,0,8" />
+
+                <!-- Aspect Mismatch Warning with 1-Click Switch -->
+                <Border Background="{DynamicResource Status.WarningSubtle}"
+                        BorderBrush="{DynamicResource Status.Warning}"
+                        BorderThickness="1"
+                        CornerRadius="{DynamicResource Radius.SM}"
+                        Padding="8,6"
+                        Margin="0,0,0,12"
+                        Visibility="{Binding HasAspectMismatch, Converter={StaticResource BoolToVis}}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="{Binding AspectMismatchMessage}" Style="{DynamicResource Type.Caption}" Foreground="{DynamicResource Status.Warning}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                        <Button Grid.Column="1" Style="{DynamicResource Button.Secondary}" Content="Switch Canvas" Height="24" MinHeight="24" Padding="8,0" Margin="8,0,0,0" Command="{Binding SwitchCanvasToPresetCommand}" />
+                    </Grid>
+                </Border>
 
                 <!-- Output Path -->
                 <TextBlock Text="Output File (.mp4)" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />

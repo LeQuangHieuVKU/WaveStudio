@@ -154,7 +154,9 @@ public sealed partial class TimelineViewModel : ObservableObject
                 track,
                 onFlagsChanged: ApplyTrackFlagChange,
                 onMoveUp: MoveTrackUp,
-                onMoveDown: MoveTrackDown));
+                onMoveDown: MoveTrackDown,
+                onSelect: SelectTrackRow,
+                onDelete: DeleteTrackRow));
         }
 
         // Sync primary audio clip timing for waveform alignment.
@@ -208,6 +210,35 @@ public sealed partial class TimelineViewModel : ObservableObject
         UpdateEffectTargets();
         _onSelectionChanged(track, clip);
         TimelineVisualsInvalidated?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void SelectTrackRow(TrackRowViewModel? row)
+    {
+        if (row is null) return;
+        SelectedClipId = null;
+        UpdateEffectTargets();
+        _onSelectionChanged(row.Track, null);
+        TimelineVisualsInvalidated?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void DeleteTrackRow(TrackRowViewModel? row)
+    {
+        if (row is null) return;
+        if (row.IsLocked)
+        {
+            _toastService.ShowInfo("Track Locked", $"Unlock '{row.Name}' before deleting it.");
+            return;
+        }
+
+        if (SelectedClipId is not null && row.Track.Clips.Any(c => string.Equals(c.Id, SelectedClipId, StringComparison.Ordinal)))
+        {
+            SelectedClipId = null;
+            _onSelectionChanged(null, null);
+        }
+
+        _commandHistory.Execute(new RemoveTrackCommand(_project, row.Track));
+        _onProjectMutated();
+        SyncFromProject();
     }
 
     [RelayCommand]
