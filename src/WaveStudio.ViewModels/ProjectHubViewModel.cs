@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.Input;
 using WaveStudio.Core.Abstractions;
 using WaveStudio.Core.Common;
 using WaveStudio.Core.Models;
+using WaveStudio.Engine.Interop;
 using WaveStudio.ViewModels.Dialogs;
 using WaveStudio.ViewModels.Services;
 
@@ -41,6 +42,7 @@ public sealed partial class ProjectHubViewModel : ObservableObject
     private readonly IToastService _toastService;
     private readonly IThemeController _themeController;
     private readonly Func<ProjectOpenResult, Task> _onProjectOpened;
+    private readonly IEngineBridge? _engineBridge;
 
     private readonly List<ProjectIndexEntry> _allProjects = [];
     private readonly List<TemplateEntry> _allTemplates = [];
@@ -55,7 +57,8 @@ public sealed partial class ProjectHubViewModel : ObservableObject
         IFilePickerService filePicker,
         IToastService toastService,
         IThemeController themeController,
-        Func<ProjectOpenResult, Task> onProjectOpened)
+        Func<ProjectOpenResult, Task> onProjectOpened,
+        IEngineBridge? engineBridge = null)
     {
         _projectIndex = projectIndex;
         _templateRepository = templateRepository;
@@ -67,6 +70,7 @@ public sealed partial class ProjectHubViewModel : ObservableObject
         _toastService = toastService;
         _themeController = themeController;
         _onProjectOpened = onProjectOpened;
+        _engineBridge = engineBridge;
     }
 
     public ObservableCollection<ProjectCardViewModel> Projects { get; } = [];
@@ -558,7 +562,29 @@ public sealed partial class ProjectHubViewModel : ObservableObject
         AppPreferences updated = vm.BuildPreferences();
         await _preferencesRepository.SaveAsync(updated);
         _themeController.ApplyTheme(updated.Theme);
+        ApplyPreferencesToEngine(updated);
         _toastService.ShowSuccess("Settings Saved", $"Theme: {updated.Theme}");
+    }
+
+    private void ApplyPreferencesToEngine(AppPreferences prefs)
+    {
+        if (_engineBridge is null || !_engineBridge.IsInitialized) return;
+        try
+        {
+            WsAdapterMode mode = prefs.RenderAdapterPreference switch
+            {
+                "DiscreteGpu" => WsAdapterMode.DiscreteGpu,
+                "IntegratedGpu" => WsAdapterMode.IntegratedGpu,
+                "SoftwareWarp" => WsAdapterMode.WarpSoftware,
+                _ => WsAdapterMode.Auto
+            };
+            _engineBridge.SetAdapterPreference(mode);
+            _engineBridge.SetFfmpegPaths(prefs.FfmpegPath, prefs.FfprobePath);
+        }
+        catch (EntryPointNotFoundException)
+        {
+            // Tolerate older DLL builds.
+        }
     }
 
     private void ApplyFiltersAndSort()

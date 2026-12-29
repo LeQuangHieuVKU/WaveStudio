@@ -191,6 +191,21 @@ public partial class App : Application
             config.CheckpointIntervalSec = prefs.CheckpointIntervalSeconds;
 
             engineBridge.Initialize(config, ForwardRustEngineLog);
+            if (!string.IsNullOrWhiteSpace(prefs.FfmpegPath))
+            {
+                engineBridge.SetFfmpegPaths(prefs.FfmpegPath, prefs.FfprobePath);
+            }
+            WsAdapterMode startupMode = prefs.RenderAdapterPreference switch
+            {
+                "DiscreteGpu" => WsAdapterMode.DiscreteGpu,
+                "IntegratedGpu" => WsAdapterMode.IntegratedGpu,
+                "SoftwareWarp" => WsAdapterMode.WarpSoftware,
+                _ => WsAdapterMode.Auto
+            };
+            if (startupMode != WsAdapterMode.Auto)
+            {
+                engineBridge.SetAdapterPreference(startupMode);
+            }
             Log.Information("Native wavestudio_engine initialized (ABI v{AbiVersion}).", engineBridge.AbiVersion);
         }
         catch (Exception ex)

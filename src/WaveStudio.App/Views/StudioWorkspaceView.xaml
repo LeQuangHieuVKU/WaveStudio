@@ -165,7 +165,8 @@
                                                            SelectedAdapterPreference="{Binding SelectedAdapterPreference, Mode=TwoWay}"
                                                            FfmpegVersionLabel="{Binding FfmpegVersionLabel}"
                                                            IsFfmpegAvailable="{Binding IsFfmpegAvailable}"
-                                                           FfmpegPathLabel="{Binding FfmpegPathLabel}" />
+                                                           FfmpegPathLabel="{Binding FfmpegPathLabel}"
+                                                           OpenSettingsCommand="{Binding OpenSettingsCommand}" />
                     </Popup>
 
                     <!-- Panel Toggles -->

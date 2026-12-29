@@ -74,7 +74,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             filePicker,
             toastService,
             themeController,
-            OpenIntoWorkspaceAsync);
+            OpenIntoWorkspaceAsync,
+            engineBridge);
     }
 
     public ProjectHubViewModel Hub { get; }
@@ -183,7 +184,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             _engineBridge,
             _mediaProbeProvider,
             _metadataCache,
-            _relinkValidator);
+            _relinkValidator,
+            Hub.OpenSettingsAsync);
 
         workspace.PropertyChanged += OnActiveWorkspacePropertyChanged;
         ActiveWorkspace = workspace;

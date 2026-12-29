@@ -159,7 +159,7 @@ public sealed partial class SettingsDialogViewModel : ObservableObject
         }
 
         IsFfmpegValid = true;
-        FfmpegValidationStatus = "Executable path verified on disk (runtime codec probing runs in Phase 2/4).";
+        FfmpegValidationStatus = "Executable path verified on disk (applied to engine on Save).";
     }
 
     [RelayCommand]

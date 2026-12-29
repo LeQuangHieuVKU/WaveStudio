@@ -209,7 +209,7 @@ public sealed partial class AssetsPanelViewModel : ObservableObject
         string? picked = _filePicker.PickFile("Import Media Asset", filter);
         if (!string.IsNullOrWhiteSpace(picked))
         {
-            await ImportFilesAsync([picked]);
+            await ImportFilesAsync([picked], addToTimeline: true);
         }
     }
 

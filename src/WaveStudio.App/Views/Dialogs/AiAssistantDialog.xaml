@@ -103,7 +103,7 @@
                         <ItemsControl ItemsSource="{Binding SelectedActions}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Border Background="{DynamicResource Surface.Control}"
+                                    <Border Background="{DynamicResource Surface.PanelElevated}"
                                             BorderBrush="{DynamicResource Border.Subtle}"
                                             BorderThickness="1"
                                             CornerRadius="{DynamicResource Radius.SM}"

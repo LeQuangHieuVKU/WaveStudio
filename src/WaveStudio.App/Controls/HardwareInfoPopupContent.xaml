@@ -77,8 +77,8 @@
                 </StackPanel>
             </Border>
 
-            <!-- Runtime H.264 Encoder Badges -->
-            <TextBlock Text="H.264 ENCODER AVAILABILITY" Style="{DynamicResource Type.Section}" Margin="0,0,0,6" />
+            <!-- Runtime H.264 / HEVC Encoder Badges -->
+            <TextBlock Text="VIDEO ENCODER AVAILABILITY (H.264 / HEVC)" Style="{DynamicResource Type.Section}" Margin="0,0,0,6" />
             <ItemsControl ItemsSource="{Binding EncoderBadges, RelativeSource={RelativeSource AncestorType=UserControl}}" Margin="0,0,0,10">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>

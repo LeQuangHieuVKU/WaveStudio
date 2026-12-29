@@ -147,6 +147,7 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
     private readonly IThemeController _themeController;
     private readonly IEngineBridge? _engineBridge;
     private readonly Action _navigateToHub;
+    private readonly Func<Task>? _openSettingsAction;
 
     public StudioWorkspaceViewModel(
         Project project,
@@ -163,7 +164,8 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
         IEngineBridge? engineBridge = null,
         IMediaProbeProvider? mediaProbeProvider = null,
         IAssetMetadataCacheRepository? metadataCache = null,
-        MediaRelinkValidator? relinkValidator = null)
+        MediaRelinkValidator? relinkValidator = null,
+        Func<Task>? openSettingsAction = null)
     {
         Project = project;
         ProjectDirectory = projectDirectory;
@@ -177,6 +179,7 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
         _themeController = themeController;
         _navigateToHub = navigateToHub;
         _engineBridge = engineBridge;
+        _openSettingsAction = openSettingsAction;
 
         CommandHistory = new CommandHistory();
         CommandHistory.StateChanged += OnCommandHistoryStateChanged;
@@ -828,6 +831,17 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
     }
 
     [RelayCommand]
+    public async Task OpenSettingsAsync()
+    {
+        if (_openSettingsAction is not null)
+        {
+            await _openSettingsAction();
+            RefreshHardwareInfo();
+            OnPropertyChanged(nameof(IsDarkTheme));
+        }
+    }
+
+    [RelayCommand]
     public void ToggleTheme()
     {
         AppTheme next = _themeController.CurrentTheme == AppTheme.Dark ? AppTheme.Light : AppTheme.Dark;
@@ -932,7 +946,15 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
         }
 
         string json = ProjectSerializer.Serialize(Project);
-        _engineBridge.ApplyProjectSnapshot(ProjectRevision, json, ProjectDirectory);
+        WsStatus status = _engineBridge.ApplyProjectSnapshot(ProjectRevision, json, ProjectDirectory);
+        if (status != WsStatus.Ok)
+        {
+            string err = _engineBridge.GetLastError();
+            StatusMessage = $"Engine snapshot error ({status}): {err}";
+            _toastService.ShowError("Preview Sync Error", string.IsNullOrWhiteSpace(err) ? status.ToString() : err);
+            return;
+        }
+
         PreviewInvalidated?.Invoke(this, EventArgs.Empty);
     }
 

@@ -15,6 +15,7 @@ public partial class StudioWorkspaceView : UserControl
     private readonly WriteableBitmapPreviewSurface _previewSurface = new();
     private readonly DispatcherTimer _playbackPollTimer;
     private StudioWorkspaceViewModel? _boundWorkspace;
+    private IEngineBridge? _engineBridge;
     private PreviewRenderLoop? _renderLoop;
 
     public StudioWorkspaceView()
@@ -22,7 +23,9 @@ public partial class StudioWorkspaceView : UserControl
         InitializeComponent();
         PreviewSurfaceHost.Content = _previewSurface.VisualElement;
         DataContextChanged += OnDataContextChanged;
+        Loaded += OnLoaded;
         Unloaded += OnUnloaded;
+        PreviewScrollViewer.SizeChanged += (_, _) => ApplyPreviewZoom();
 
         _playbackPollTimer = new DispatcherTimer(DispatcherPriority.Render)
         {
@@ -40,6 +43,7 @@ public partial class StudioWorkspaceView : UserControl
 
     public void AttachEngineBridge(IEngineBridge? engineBridge)
     {
+        _engineBridge = engineBridge;
         StopAndDisposeRenderLoop();
 
         if (engineBridge is not null)
@@ -48,6 +52,22 @@ public partial class StudioWorkspaceView : UserControl
             _renderLoop.Start();
             TriggerPreviewRender();
         }
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        if (!_playbackPollTimer.IsEnabled)
+        {
+            _playbackPollTimer.Start();
+        }
+
+        if (_renderLoop is null && _engineBridge is not null)
+        {
+            AttachEngineBridge(_engineBridge);
+        }
+
+        ApplyPreviewZoom();
+        TriggerPreviewRender();
     }
 
     private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
@@ -248,11 +268,30 @@ public partial class StudioWorkspaceView : UserControl
 
         if (scale is null)
         {
-            PreviewCanvasBorder.Width = double.NaN;
-            PreviewCanvasBorder.Height = double.NaN;
+            PreviewScrollViewer.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
+            PreviewScrollViewer.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
+
+            double availW = PreviewScrollViewer.ActualWidth;
+            double availH = PreviewScrollViewer.ActualHeight;
+            double cw = Math.Max(1.0, _boundWorkspace.Project.Canvas.Width);
+            double ch = Math.Max(1.0, _boundWorkspace.Project.Canvas.Height);
+
+            if (availW > 20 && availH > 20)
+            {
+                double fitScale = Math.Min(availW / cw, availH / ch);
+                PreviewCanvasBorder.Width = Math.Max(64.0, Math.Floor(cw * fitScale));
+                PreviewCanvasBorder.Height = Math.Max(64.0, Math.Floor(ch * fitScale));
+            }
+            else
+            {
+                PreviewCanvasBorder.Width = double.NaN;
+                PreviewCanvasBorder.Height = double.NaN;
+            }
         }
         else
         {
+            PreviewScrollViewer.HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
+            PreviewScrollViewer.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
             PreviewCanvasBorder.Width = _boundWorkspace.Project.Canvas.Width * scale.Value;
             PreviewCanvasBorder.Height = _boundWorkspace.Project.Canvas.Height * scale.Value;
         }

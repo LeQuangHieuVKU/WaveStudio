@@ -20,10 +20,11 @@
         <views:ProjectHubView DataContext="{Binding}"
                               Visibility="{Binding IsHubActive, Converter={StaticResource BoolToVis}}" />
 
-        <!-- Four-Zone Studio Editor Workspace (kept mounted when active to preserve scroll/zoom state) -->
-        <views:StudioWorkspaceView x:Name="StudioWorkspaceHost"
-                                   DataContext="{Binding ActiveWorkspace}"
-                                   Visibility="{Binding IsEditorActive, Converter={StaticResource BoolToVis}}" />
+        <!-- Four-Zone Studio Editor Workspace (Visibility MUST bind to MainWindowViewModel, not ActiveWorkspace!) -->
+        <Grid Visibility="{Binding IsEditorActive, Converter={StaticResource BoolToVis}}">
+            <views:StudioWorkspaceView x:Name="StudioWorkspaceHost"
+                                       DataContext="{Binding ActiveWorkspace}" />
+        </Grid>
 
         <!-- Toast Notification Overlay (Bottom-Right, Non-Blocking) -->
         <ItemsControl x:Name="ToastHost"
