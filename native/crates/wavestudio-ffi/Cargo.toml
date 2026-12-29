@@ -11,4 +11,12 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+wavestudio-audio = { path = "../wavestudio-audio" }
 wavestudio-core = { path = "../wavestudio-core" }
+wavestudio-export = { path = "../wavestudio-export" }
+wavestudio-media = { path = "../wavestudio-media" }
+wavestudio-render = { path = "../wavestudio-render" }
+
+[dev-dependencies]
+blake3 = "1"
+image = { version = "0.25", default-features = false, features = ["png"] }

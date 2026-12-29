@@ -2113,9 +2113,15 @@ dependencies = [
 name = "wavestudio-ffi"
 version = "0.1.0"
 dependencies = [
+ "blake3",
+ "image",
  "serde",
  "serde_json",
+ "wavestudio-audio",
  "wavestudio-core",
+ "wavestudio-export",
+ "wavestudio-media",
+ "wavestudio-render",
 ]
 
 [[package]]
