@@ -13,6 +13,8 @@ public interface IDialogService
     Task<CrashRecoveryChoice> ShowCrashRecoveryDialogAsync(CrashRecoveryDialogViewModel viewModel);
     Task<UnsavedChangesChoice> ShowUnsavedChangesDialogAsync(UnsavedChangesDialogViewModel viewModel);
     Task<bool> ShowSettingsDialogAsync(SettingsDialogViewModel viewModel);
+    Task<bool> ShowRelinkMediaDialogAsync(RelinkMediaDialogViewModel viewModel);
+    Task<bool> ShowReplaceAudioDialogAsync(ReplaceAudioDialogViewModel viewModel);
     Task<string?> ShowRenameProjectDialogAsync(string currentName);
     Task ShowMessageAsync(string title, string message);
 }

@@ -70,6 +70,7 @@
                             <ContextMenu>
                                 <MenuItem Header="Save Project" InputGestureText="Ctrl+S" Command="{Binding SaveCommand}" />
                                 <MenuItem Header="Save as Template..." Command="{Binding SaveAsTemplateCommand}" />
+                                <MenuItem Header="Replace Project Audio..." Command="{Binding Assets.ReplaceProjectAudioCommand}" />
                                 <MenuItem Header="Project Settings" Command="{Binding OpenProjectSettingsCommand}" />
                                 <Separator />
                                 <MenuItem Header="Reset Workspace Layout" InputGestureText="Ctrl+Shift+R" Command="{Binding ResetLayoutCommand}" />
@@ -211,58 +212,7 @@
                                                      CollapseCommand="{Binding Layout.ToggleLeftPanelCommand}"
                                                      CollapseIconData="{DynamicResource Icon.ChevronLeft}" />
 
-                        <TabControl Grid.Row="1">
-                            <TabItem Header="Assets">
-                                <Grid Margin="12">
-                                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-                                        <Path Style="{DynamicResource Icon.20}"
-                                              Data="{DynamicResource Icon.Assets}"
-                                              Fill="{DynamicResource Text.Muted}"
-                                              HorizontalAlignment="Center"
-                                              Margin="0,0,0,8" />
-                                        <TextBlock Text="No Media Imported" Style="{DynamicResource Type.Body}" HorizontalAlignment="Center" Margin="0,0,0,4" />
-                                        <TextBlock Text="Audio, Image, GIF, and Video asset import &amp; relinking activate in Phase 2."
-                                                   Style="{DynamicResource Type.Caption}"
-                                                   TextAlignment="Center"
-                                                   TextWrapping="Wrap" />
-                                    </StackPanel>
-                                </Grid>
-                            </TabItem>
-
-                            <TabItem Header="Layers">
-                                <ListBox ItemsSource="{Binding Tracks}"
-                                         SelectedItem="{Binding SelectedTrack}"
-                                         Padding="6">
-                                    <ListBox.ItemTemplate>
-                                        <DataTemplate>
-                                            <Grid>
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="4" />
-                                                    <ColumnDefinition Width="8" />
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-                                                <Border Grid.Column="0"
-                                                        Background="{Binding TrackColorToken, Converter={StaticResource KeyToBrush}}"
-                                                        CornerRadius="{DynamicResource Radius.XS}" />
-                                                <StackPanel Grid.Column="2" VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding Name}" Style="{DynamicResource Type.Label}" Foreground="{DynamicResource Text.Primary}" TextTrimming="CharacterEllipsis" />
-                                                    <TextBlock Text="{Binding Type}" Style="{DynamicResource Type.Caption}" />
-                                                </StackPanel>
-                                                <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <ToggleButton Style="{DynamicResource Button.ToggleCompact}" IsChecked="{Binding IsVisible}" ToolTip="Visibility">
-                                                        <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.Eye}" />
-                                                    </ToggleButton>
-                                                    <ToggleButton Style="{DynamicResource Button.ToggleCompact}" IsChecked="{Binding IsLocked}" ToolTip="Lock Track">
-                                                        <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.Lock}" />
-                                                    </ToggleButton>
-                                                </StackPanel>
-                                            </Grid>
-                                        </DataTemplate>
-                                    </ListBox.ItemTemplate>
-                                </ListBox>
-                            </TabItem>
-                        </TabControl>
+                        <views:AssetsLayersPanelView Grid.Row="1" DataContext="{Binding}" />
                     </Grid>
 
                     <!-- Collapsed 24px Restore Strip -->
@@ -307,14 +257,12 @@
                             <!-- WriteableBitmapPreviewSurface Image Host (BitmapScalingMode=Linear enforced in code) -->
                             <ContentPresenter x:Name="PreviewSurfaceHost" />
 
-                            <!-- WPF Interactive Overlay Canvas (above preview, zero airspace issues) -->
-                            <Canvas x:Name="PreviewOverlayCanvas" IsHitTestVisible="False">
-                                <Border Canvas.Left="10"
-                                        Canvas.Top="10"
-                                        Style="{DynamicResource Border.Badge}">
-                                    <TextBlock Text="{Binding CanvasBadgeText}" Style="{DynamicResource Type.MonoSmall}" />
-                                </Border>
-                            </Canvas>
+                            <!-- Zero-Airspace Interactive WPF Overlay Canvas -->
+                            <controls:PreviewOverlayCanvas x:Name="PreviewOverlay"
+                                                           HasMissingMedia="{Binding Assets.HasMissingMedia}"
+                                                           MissingMediaMessage="{Binding Assets.MissingMediaBannerText}"
+                                                           RelinkCommand="{Binding Assets.RelinkFirstMissingCommand}"
+                                                           EffectTargetBadgeText="{Binding Timeline.SelectedEffectTargetSummary}" />
                         </Grid>
                     </Border>
                 </Grid>
@@ -360,7 +308,14 @@
                             <TextBlock Text="{Binding TimecodeDisplay}"
                                        Style="{DynamicResource Type.MonoTimecode}"
                                        VerticalAlignment="Center"
-                                       Margin="12,0,0,0" />
+                                       Margin="12,0,12,0" />
+
+                            <controls:AudioMeterControl Width="116"
+                                                        Label="BASS"
+                                                        Level="{Binding BassLevel}"
+                                                        PeakLevel="{Binding BassLevel}"
+                                                        IsBeatActive="{Binding IsBeatActive}"
+                                                        VerticalAlignment="Center" />
                         </StackPanel>
 
                         <!-- Status Text -->
@@ -542,7 +497,7 @@
                       Visibility="{Binding Layout.IsTimelineExpanded, Converter={StaticResource BoolToVis}}" />
 
         <!-- =============================================================== -->
-        <!-- ZONE 5: Multi-Track Timeline Shell (Bottom)                     -->
+        <!-- ZONE 5: Multi-Track Timeline Editor (Bottom)                    -->
         <!-- =============================================================== -->
         <Border Grid.Row="3"
                 Tag="Timeline"
@@ -550,187 +505,7 @@
                 BorderBrush="{DynamicResource Border.Subtle}"
                 BorderThickness="0,1,0,0"
                 Visibility="{Binding Layout.IsTimelineExpanded, Converter={StaticResource BoolToVis}}">
-            <Grid>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="32" />
-                    <RowDefinition Height="*" />
-                </Grid.RowDefinitions>
-
-                <!-- Timeline Toolbar (32px) -->
-                <Border Grid.Row="0"
-                        Background="{DynamicResource Surface.PanelElevated}"
-                        BorderBrush="{DynamicResource Border.Subtle}"
-                        BorderThickness="0,0,0,1"
-                        Padding="10,0">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-
-                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="TIMELINE" Style="{DynamicResource Type.Section}" VerticalAlignment="Center" Margin="0,0,12,0" />
-                            <Button Style="{DynamicResource Button.Ghost}"
-                                    Content="Duplicate"
-                                    Command="{Binding DuplicateSelectedClipCommand}"
-                                    ToolTip="Duplicate Selected Clip (Ctrl+D)"
-                                    Margin="0,0,4,0" />
-                            <Button Style="{DynamicResource Button.Ghost}"
-                                    Content="Delete"
-                                    Command="{Binding DeleteSelectedClipCommand}"
-                                    ToolTip="Delete Selected Clip (Delete)"
-                                    Margin="0,0,8,0" />
-                            <ToggleButton Style="{DynamicResource Button.Toggle}"
-                                          Height="24"
-                                          IsChecked="{Binding SnapEnabled}"
-                                          ToolTip="Toggle Snapping">
-                                <StackPanel Orientation="Horizontal">
-                                    <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.Magnet}" Margin="0,0,4,0" />
-                                    <TextBlock Text="Snap" Style="{DynamicResource Type.Caption}" VerticalAlignment="Center" />
-                                </StackPanel>
-                            </ToggleButton>
-                        </StackPanel>
-
-                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="Zoom" Style="{DynamicResource Type.Caption}" VerticalAlignment="Center" Margin="0,0,8,0" />
-                            <Slider Width="110"
-                                    Minimum="10"
-                                    Maximum="1000"
-                                    Value="{Binding TimelineZoomPercent}" />
-                            <TextBlock Text="{Binding TimelineZoomPercent, StringFormat='{}{0:F0}%'}"
-                                       Style="{DynamicResource Type.MonoSmall}"
-                                       Width="44"
-                                       TextAlignment="Right"
-                                       VerticalAlignment="Center"
-                                       Margin="6,0,0,0" />
-                        </StackPanel>
-                    </Grid>
-                </Border>
-
-                <!-- Track Headers (220px) + Timeline Lanes Shell -->
-                <Grid Grid.Row="1">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="220" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-
-                    <!-- Track Header Column -->
-                    <Border Grid.Column="0"
-                            Background="{DynamicResource Surface.Panel}"
-                            BorderBrush="{DynamicResource Border.Subtle}"
-                            BorderThickness="0,0,1,0">
-                        <Grid>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="28" />
-                                <RowDefinition Height="*" />
-                            </Grid.RowDefinitions>
-
-                            <Border Grid.Row="0"
-                                    Background="{DynamicResource Surface.PanelElevated}"
-                                    BorderBrush="{DynamicResource Border.Subtle}"
-                                    BorderThickness="0,0,0,1"
-                                    Padding="10,0">
-                                <TextBlock Text="TRACKS" Style="{DynamicResource Type.Section}" VerticalAlignment="Center" />
-                            </Border>
-
-                            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-                                <ItemsControl ItemsSource="{Binding Tracks}">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Border Height="40"
-                                                    BorderBrush="{DynamicResource Border.Subtle}"
-                                                    BorderThickness="0,0,0,1"
-                                                    Padding="8,0">
-                                                <Grid>
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="3" />
-                                                        <ColumnDefinition Width="8" />
-                                                        <ColumnDefinition Width="*" />
-                                                        <ColumnDefinition Width="Auto" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <Border Grid.Column="0"
-                                                            Margin="0,6"
-                                                            Background="{Binding TrackColorToken, Converter={StaticResource KeyToBrush}}"
-                                                            CornerRadius="{DynamicResource Radius.XS}" />
-                                                    <TextBlock Grid.Column="2"
-                                                               Text="{Binding Name}"
-                                                               Style="{DynamicResource Type.Label}"
-                                                               Foreground="{DynamicResource Text.Primary}"
-                                                               VerticalAlignment="Center"
-                                                               TextTrimming="CharacterEllipsis" />
-                                                    <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
-                                                        <ToggleButton Style="{DynamicResource Button.ToggleCompact}" IsChecked="{Binding IsVisible}" ToolTip="Visibility">
-                                                            <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.Eye}" />
-                                                        </ToggleButton>
-                                                        <ToggleButton Style="{DynamicResource Button.ToggleCompact}"
-                                                                      IsChecked="{Binding IsMuted}"
-                                                                      Visibility="{Binding SupportsMute, Converter={StaticResource BoolToVis}}"
-                                                                      ToolTip="Mute">
-                                                            <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.VolumeOn}" />
-                                                        </ToggleButton>
-                                                        <ToggleButton Style="{DynamicResource Button.ToggleCompact}" IsChecked="{Binding IsLocked}" ToolTip="Lock">
-                                                            <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.Lock}" />
-                                                        </ToggleButton>
-                                                    </StackPanel>
-                                                </Grid>
-                                            </Border>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                            </ScrollViewer>
-                        </Grid>
-                    </Border>
-
-                    <!-- Timeline Ruler & Lane Surface -->
-                    <Grid Grid.Column="1" Background="{DynamicResource Surface.TimelineLane}">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="28" />
-                            <RowDefinition Height="*" />
-                        </Grid.RowDefinitions>
-
-                        <!-- Ruler & Work Area Bar -->
-                        <Border Grid.Row="0"
-                                Background="{DynamicResource Surface.PanelElevated}"
-                                BorderBrush="{DynamicResource Border.Subtle}"
-                                BorderThickness="0,0,0,1">
-                            <Grid>
-                                <Border Background="{DynamicResource Timeline.WorkArea}"
-                                        HorizontalAlignment="Left"
-                                        Width="360"
-                                        Height="8"
-                                        VerticalAlignment="Bottom" />
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0">
-                                    <TextBlock Text="00:00.000" Style="{DynamicResource Type.MonoSmall}" Margin="0,0,72,0" />
-                                    <TextBlock Text="00:05.000" Style="{DynamicResource Type.MonoSmall}" Margin="0,0,72,0" />
-                                    <TextBlock Text="00:10.000" Style="{DynamicResource Type.MonoSmall}" Margin="0,0,72,0" />
-                                    <TextBlock Text="00:15.000" Style="{DynamicResource Type.MonoSmall}" Margin="0,0,72,0" />
-                                    <TextBlock Text="00:20.000" Style="{DynamicResource Type.MonoSmall}" />
-                                </StackPanel>
-                                <!-- Playhead Hairline Indicator -->
-                                <Border Width="2"
-                                        HorizontalAlignment="Left"
-                                        Margin="10,0,0,0"
-                                        Background="{DynamicResource Timeline.Playhead}" />
-                            </Grid>
-                        </Border>
-
-                        <!-- Track Lane Rows -->
-                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-                            <ItemsControl ItemsSource="{Binding Tracks}" AlternationCount="2">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Border Height="40"
-                                                Background="{DynamicResource Surface.TimelineLane}"
-                                                BorderBrush="{DynamicResource Border.Subtle}"
-                                                BorderThickness="0,0,0,1" />
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </ScrollViewer>
-                    </Grid>
-                </Grid>
-            </Grid>
+            <views:TimelineView DataContext="{Binding}" />
         </Border>
     </Grid>
 </UserControl>

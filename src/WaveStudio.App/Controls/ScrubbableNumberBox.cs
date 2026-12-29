@@ -139,6 +139,8 @@ public sealed class ScrubbableNumberBox : Control
         set => SetValue(UnitSuffixProperty, value);
     }
 
+    public event EventHandler<double>? ValueCommitted;
+
     private static ControlTemplate CreateHostTemplate(UIElement content)
     {
         ControlTemplate template = new(typeof(ScrubbableNumberBox));
@@ -192,6 +194,11 @@ public sealed class ScrubbableNumberBox : Control
         {
             _isDragging = false;
             ReleaseMouseCapture();
+            if (Math.Abs(Value - _dragStartValue) > 1e-6)
+            {
+                ValueCommitted?.Invoke(this, Value);
+            }
+
             e.Handled = true;
         }
     }
@@ -219,6 +226,7 @@ public sealed class ScrubbableNumberBox : Control
             return;
         }
 
+        double previous = Value;
         if (commit && double.TryParse(_editBox.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed))
         {
             Value = Math.Clamp(parsed, Minimum, Maximum);
@@ -230,6 +238,11 @@ public sealed class ScrubbableNumberBox : Control
         _displayText.Visibility = Visibility.Visible;
         _border.SetResourceReference(Border.BorderBrushProperty, "Border.Default");
         UpdateDisplayText();
+
+        if (commit && Math.Abs(Value - previous) > 1e-6)
+        {
+            ValueCommitted?.Invoke(this, Value);
+        }
     }
 
     private void OnEditKeyDown(object sender, KeyEventArgs e)

@@ -1,0 +1,135 @@
+<Window x:Class="WaveStudio.App.Views.Dialogs.RelinkMediaDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="clr-namespace:WaveStudio.App.Views"
+        Title="Relink Missing Media"
+        Width="520"
+        SizeToContent="Height"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        Background="{DynamicResource Surface.PanelElevated}"
+        Foreground="{DynamicResource Text.Primary}"
+        SnapsToDevicePixels="True">
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+        <views:NullOrEmptyToVisibilityConverter x:Key="NullToVis" />
+    </Window.Resources>
+
+    <Border Padding="20">
+        <StackPanel>
+            <TextBlock Text="Relink Missing Media" Style="{DynamicResource Type.Heading}" Margin="0,0,0,4" />
+            <TextBlock Text="Select a replacement file of the matching media category. All clip timings and effects remain preserved."
+                       Style="{DynamicResource Type.Caption}"
+                       TextWrapping="Wrap"
+                       Margin="0,0,0,14" />
+
+            <!-- Original Asset Summary -->
+            <Border Background="{DynamicResource Surface.Panel}"
+                    BorderBrush="{DynamicResource Border.Subtle}"
+                    BorderThickness="1"
+                    CornerRadius="{DynamicResource Radius.SM}"
+                    Padding="12"
+                    Margin="0,0,0,12">
+                <StackPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="{Binding AssetDisplayName}" Style="{DynamicResource Type.Body}" FontWeight="SemiBold" />
+                        <Border Grid.Column="1" Style="{DynamicResource Border.Badge}">
+                            <TextBlock Text="{Binding AssetTypeLabel}" Style="{DynamicResource Type.MonoSmall}" />
+                        </Border>
+                    </Grid>
+                    <TextBlock Text="{Binding OriginalPath}"
+                               Style="{DynamicResource Type.MonoSmall}"
+                               TextTrimming="CharacterEllipsis"
+                               ToolTip="{Binding OriginalPath}"
+                               Margin="0,4,0,0" />
+                    <TextBlock Text="{Binding ExpectedExtensionsLabel, StringFormat='Accepted extensions: {0}'}"
+                               Style="{DynamicResource Type.Caption}"
+                               Margin="0,4,0,0" />
+                </StackPanel>
+            </Border>
+
+            <!-- Candidate Path Picker -->
+            <TextBlock Text="Replacement File" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="8" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="8" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBox Grid.Column="0"
+                         Text="{Binding CandidatePath, UpdateSourceTrigger=PropertyChanged}"
+                         Tag="Choose replacement file path..." />
+                <Button Grid.Column="2" Style="{DynamicResource Button.Secondary}" Content="Browse..." Command="{Binding BrowseCandidateCommand}" />
+                <Button Grid.Column="4" Style="{DynamicResource Button.Secondary}" Content="Validate" Command="{Binding ValidateCandidateCommand}" />
+            </Grid>
+
+            <!-- Validation Error -->
+            <Border Background="{DynamicResource Status.ErrorSubtle}"
+                    BorderBrush="{DynamicResource Status.Error}"
+                    BorderThickness="1"
+                    CornerRadius="{DynamicResource Radius.SM}"
+                    Padding="10,8"
+                    Margin="0,12,0,0"
+                    Visibility="{Binding ValidationError, Converter={StaticResource NullToVis}}">
+                <TextBlock Text="{Binding ValidationError}"
+                           Style="{DynamicResource Type.Label}"
+                           Foreground="{DynamicResource Status.Error}"
+                           TextWrapping="Wrap" />
+            </Border>
+
+            <!-- Validation Success -->
+            <Border Background="{DynamicResource Status.SuccessSubtle}"
+                    BorderBrush="{DynamicResource Status.Success}"
+                    BorderThickness="1"
+                    CornerRadius="{DynamicResource Radius.SM}"
+                    Padding="10,8"
+                    Margin="0,12,0,0"
+                    Visibility="{Binding ValidationSuccessSummary, Converter={StaticResource NullToVis}}">
+                <TextBlock Text="{Binding ValidationSuccessSummary}"
+                           Style="{DynamicResource Type.Label}"
+                           Foreground="{DynamicResource Status.Success}"
+                           TextWrapping="Wrap" />
+            </Border>
+
+            <!-- Shorter Duration Warning (requires explicit user confirmation) -->
+            <Border Background="{DynamicResource Status.WarningSubtle}"
+                    BorderBrush="{DynamicResource Status.Warning}"
+                    BorderThickness="1"
+                    CornerRadius="{DynamicResource Radius.SM}"
+                    Padding="10,8"
+                    Margin="0,10,0,0"
+                    Visibility="{Binding HasDurationMismatchWarning, Converter={StaticResource BoolToVis}}">
+                <StackPanel>
+                    <TextBlock Text="{Binding DurationWarningMessage}"
+                               Style="{DynamicResource Type.Label}"
+                               Foreground="{DynamicResource Status.Warning}"
+                               TextWrapping="Wrap"
+                               Margin="0,0,0,8" />
+                    <CheckBox IsChecked="{Binding AcknowledgeDurationWarning}"
+                              Content="I understand referencing clips will clamp or loop at the shorter duration" />
+                </StackPanel>
+            </Border>
+
+            <!-- Footer Actions -->
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
+                <Button Style="{DynamicResource Button.Secondary}"
+                        Content="Cancel"
+                        IsCancel="True"
+                        Command="{Binding CancelCommand}"
+                        MinWidth="84"
+                        Margin="0,0,8,0" />
+                <Button Style="{DynamicResource Button.Primary}"
+                        Content="Apply Relink"
+                        IsDefault="True"
+                        Command="{Binding ConfirmCommand}"
+                        MinWidth="112" />
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</Window>

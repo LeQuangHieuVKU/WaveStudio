@@ -1,0 +1,260 @@
+<UserControl x:Class="WaveStudio.App.Views.TimelineView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:models="clr-namespace:WaveStudio.Core.Models;assembly=WaveStudio.Core"
+             xmlns:controls="clr-namespace:WaveStudio.App.Controls"
+             Tag="Timeline"
+             Background="{DynamicResource Surface.Panel}"
+             AllowDrop="True"
+             Drop="OnTimelineDrop"
+             SnapsToDevicePixels="True">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="32" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Timeline Toolbar (32px) -->
+        <Border Grid.Row="0"
+                Background="{DynamicResource Surface.PanelElevated}"
+                BorderBrush="{DynamicResource Border.Subtle}"
+                BorderThickness="0,0,0,1"
+                Padding="8,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <!-- + Add Track Dropdown -->
+                    <Button x:Name="AddTrackButton"
+                            Style="{DynamicResource Button.Secondary}"
+                            Height="24"
+                            MinHeight="24"
+                            Padding="8,0"
+                            Click="OnAddTrackButtonClick"
+                            Margin="0,0,6,0">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Style="{DynamicResource Icon.14}" Width="11" Height="11" Data="{DynamicResource Icon.Plus}" Margin="0,0,4,0" />
+                            <TextBlock Text="Track" Style="{DynamicResource Type.Caption}" Foreground="{DynamicResource Text.Primary}" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <Button.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem Header="Audio Track" Command="{Binding Timeline.AddTrackCommand}" CommandParameter="{x:Static models:TrackType.Audio}" />
+                                <MenuItem Header="Image Track" Command="{Binding Timeline.AddTrackCommand}" CommandParameter="{x:Static models:TrackType.Image}" />
+                                <MenuItem Header="GIF Track" Command="{Binding Timeline.AddTrackCommand}" CommandParameter="{x:Static models:TrackType.Gif}" />
+                                <MenuItem Header="Video Track" Command="{Binding Timeline.AddTrackCommand}" CommandParameter="{x:Static models:TrackType.Video}" />
+                                <MenuItem Header="Visualizer Track" Command="{Binding Timeline.AddTrackCommand}" CommandParameter="{x:Static models:TrackType.Visualizer}" />
+                                <MenuItem Header="Effect Track" Command="{Binding Timeline.AddTrackCommand}" CommandParameter="{x:Static models:TrackType.Effect}" />
+                                <MenuItem Header="Text &amp; Branding Track" Command="{Binding Timeline.AddTrackCommand}" CommandParameter="{x:Static models:TrackType.Text}" />
+                            </ContextMenu>
+                        </Button.ContextMenu>
+                    </Button>
+
+                    <Button Style="{DynamicResource Button.IconCompact}"
+                            Command="{Binding Timeline.SplitAtPlayheadCommand}"
+                            ToolTip="Split Selected Clip at Playhead"
+                            Margin="0,0,2,0">
+                        <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.Split}" />
+                    </Button>
+                    <Button Style="{DynamicResource Button.IconCompact}"
+                            Command="{Binding Timeline.DuplicateSelectedClipCommand}"
+                            ToolTip="Duplicate Selected Clip (Ctrl+D)"
+                            Margin="0,0,2,0">
+                        <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.Duplicate}" />
+                    </Button>
+                    <Button Style="{DynamicResource Button.IconCompact}"
+                            Command="{Binding Timeline.DeleteSelectedClipCommand}"
+                            ToolTip="Delete Selected Clip (Delete)"
+                            Margin="0,0,6,0">
+                        <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.Trash}" />
+                    </Button>
+
+                    <Border Width="1" Height="16" Background="{DynamicResource Border.Subtle}" Margin="0,0,6,0" />
+
+                    <ToggleButton Style="{DynamicResource Button.Toggle}"
+                                  Height="24"
+                                  IsChecked="{Binding Timeline.IsSnapEnabled}"
+                                  ToolTip="Toggle Magnetic Snapping (Playhead, Clips, Beats)"
+                                  Margin="0,0,4,0">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Style="{DynamicResource Icon.14}" Width="12" Height="12" Data="{DynamicResource Icon.Magnet}" Margin="0,0,4,0" />
+                            <TextBlock Text="Snap" Style="{DynamicResource Type.Caption}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </ToggleButton>
+
+                    <ToggleButton Style="{DynamicResource Button.Toggle}"
+                                  Height="24"
+                                  IsChecked="{Binding Timeline.ShowBeatMarkers}"
+                                  ToolTip="Show / Hide Beat Markers"
+                                  Margin="0,0,4,0">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Style="{DynamicResource Icon.14}" Width="12" Height="12" Data="{DynamicResource Icon.Beat}" Margin="0,0,4,0" />
+                            <TextBlock Text="Beats" Style="{DynamicResource Type.Caption}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </ToggleButton>
+
+                    <ToggleButton Style="{DynamicResource Button.Toggle}"
+                                  Height="24"
+                                  IsChecked="{Binding Timeline.ShowFrequencyEnergyStrip}"
+                                  ToolTip="Toggle Bass / Mid / Treble Energy Strip on Audio Track"
+                                  Margin="0,0,6,0">
+                        <TextBlock Text="EQ" Style="{DynamicResource Type.MonoSmall}" VerticalAlignment="Center" />
+                    </ToggleButton>
+
+                    <Button Style="{DynamicResource Button.IconCompact}"
+                            Command="{Binding Timeline.SetWorkAreaInCommand}"
+                            ToolTip="Set Work Area In to Playhead"
+                            Margin="0,0,2,0">
+                        <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.BracketIn}" />
+                    </Button>
+                    <Button Style="{DynamicResource Button.IconCompact}"
+                            Command="{Binding Timeline.SetWorkAreaOutCommand}"
+                            ToolTip="Set Work Area Out to Playhead">
+                        <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.BracketOut}" />
+                    </Button>
+                </StackPanel>
+
+                <!-- Right: Fit + Zoom -->
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Style="{DynamicResource Button.Ghost}"
+                            Content="Fit"
+                            Height="24"
+                            MinHeight="24"
+                            Padding="6,0"
+                            Click="OnFitTimelineClick"
+                            Margin="0,0,6,0" />
+                    <Slider Width="110"
+                            Minimum="10"
+                            Maximum="1000"
+                            Value="{Binding Timeline.ZoomPercent}" />
+                    <TextBlock Text="{Binding Timeline.ZoomPercent, StringFormat='{}{0:F0}%'}"
+                               Style="{DynamicResource Type.MonoSmall}"
+                               Width="42"
+                               TextAlignment="Right"
+                               VerticalAlignment="Center"
+                               Margin="6,0,0,0" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Track Headers (220px) + Ruler / Waveform / Clip Lanes -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="220" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Left Column: Track Header Rows -->
+            <Border Grid.Column="0"
+                    Background="{DynamicResource Surface.Panel}"
+                    BorderBrush="{DynamicResource Border.Subtle}"
+                    BorderThickness="0,0,1,0">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="28" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <Border Grid.Row="0"
+                            Background="{DynamicResource Surface.PanelElevated}"
+                            BorderBrush="{DynamicResource Border.Subtle}"
+                            BorderThickness="0,0,0,1"
+                            Padding="10,0">
+                        <TextBlock Text="TRACKS" Style="{DynamicResource Type.Section}" VerticalAlignment="Center" />
+                    </Border>
+
+                    <ScrollViewer x:Name="TrackHeaderScroll"
+                                  Grid.Row="1"
+                                  VerticalScrollBarVisibility="Hidden"
+                                  ScrollChanged="OnTrackHeaderScrollChanged">
+                        <ItemsControl ItemsSource="{Binding Timeline.Tracks}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <controls:TrackHeaderRowControl Height="{Binding LaneHeight}"
+                                                                    TrackName="{Binding Name}"
+                                                                    TrackType="{Binding Type}"
+                                                                    IsTrackVisible="{Binding IsVisible, Mode=TwoWay}"
+                                                                    IsTrackMuted="{Binding IsMuted, Mode=TwoWay}"
+                                                                    IsTrackLocked="{Binding IsLocked, Mode=TwoWay}"
+                                                                    IsTargetedBySelectedEffect="{Binding IsTargetedBySelectedEffect}"
+                                                                    MoveUpCommand="{Binding MoveUpCommand}"
+                                                                    MoveDownCommand="{Binding MoveDownCommand}" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </Grid>
+            </Border>
+
+            <!-- Right Column: Ruler + Virtualized Clip Lanes + Audio Waveform Overlay -->
+            <Grid Grid.Column="1" Background="{DynamicResource Surface.TimelineLane}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="28" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <controls:TimelineRulerControl x:Name="RulerControl"
+                                               Grid.Row="0"
+                                               PixelsPerSecond="{Binding Timeline.PixelsPerSecond}"
+                                               HorizontalScrollOffset="{Binding Timeline.HorizontalScrollOffset}"
+                                               DurationUs="{Binding Timeline.DurationUs}"
+                                               PlayheadUs="{Binding PlayheadUs, Mode=TwoWay}"
+                                               WorkAreaStartUs="{Binding Timeline.WorkAreaStartUs, Mode=TwoWay}"
+                                               WorkAreaEndUs="{Binding Timeline.WorkAreaEndUs, Mode=TwoWay}"
+                                               BeatTimestampsUs="{Binding Timeline.BeatTimestampsUs}"
+                                               ShowBeatMarkers="{Binding Timeline.ShowBeatMarkers}"
+                                               PlayheadScrubbed="OnPlayheadScrubbed"
+                                               WorkAreaDragCompleted="OnWorkAreaDragCompleted" />
+
+                <Grid Grid.Row="1" ClipToBounds="True">
+                    <controls:ClipLaneHost x:Name="LaneHost"
+                                           PixelsPerSecond="{Binding Timeline.PixelsPerSecond}"
+                                           HorizontalScrollOffset="{Binding Timeline.HorizontalScrollOffset}"
+                                           VerticalScrollOffset="{Binding Timeline.VerticalScrollOffset}"
+                                           PlayheadUs="{Binding PlayheadUs}"
+                                           SelectedClipId="{Binding Timeline.SelectedClipId}"
+                                           BeatTimestampsUs="{Binding Timeline.BeatTimestampsUs}"
+                                           ShowBeatMarkers="{Binding Timeline.ShowBeatMarkers}"
+                                           ActiveSnapGuideUs="{Binding Timeline.ActiveSnapGuideUs}"
+                                           ActiveSnapLabel="{Binding Timeline.ActiveSnapLabel}"
+                                           ClipSelected="OnClipSelected"
+                                           ClipMovePreview="OnClipMovePreview"
+                                           ClipMoveCommitted="OnClipMoveCommitted"
+                                           ClipTrimStartCommitted="OnClipTrimStartCommitted"
+                                           ClipTrimEndCommitted="OnClipTrimEndCommitted"
+                                           ClipContextMenuRequested="OnClipContextMenuRequested"
+                                           ZoomWheelRequested="OnZoomWheelRequested" />
+
+                    <!-- Audio Waveform Envelope Overlay aligned to Audio lane -->
+                    <controls:WaveformTrackRenderer x:Name="WaveformOverlay"
+                                                    VerticalAlignment="Bottom"
+                                                    PixelsPerSecond="{Binding Timeline.PixelsPerSecond}"
+                                                    HorizontalScrollOffset="{Binding Timeline.HorizontalScrollOffset}"
+                                                    AudioStartUs="{Binding Timeline.AudioStartUs}"
+                                                    AudioDurationUs="{Binding Timeline.AudioDurationUs}"
+                                                    PeakMin="{Binding Timeline.PeakMin}"
+                                                    PeakMax="{Binding Timeline.PeakMax}"
+                                                    BeatTimestampsUs="{Binding Timeline.BeatTimestampsUs}"
+                                                    ShowBeatMarkers="{Binding Timeline.ShowBeatMarkers}"
+                                                    BassEnergy="{Binding Timeline.BassEnergy}"
+                                                    MidEnergy="{Binding Timeline.MidEnergy}"
+                                                    TrebleEnergy="{Binding Timeline.TrebleEnergy}"
+                                                    ShowFrequencyEnergyStrip="{Binding Timeline.ShowFrequencyEnergyStrip}" />
+                </Grid>
+
+                <!-- Horizontal Timeline Scrollbar -->
+                <ScrollBar x:Name="HorizontalScrollBar"
+                           Grid.Row="2"
+                           Orientation="Horizontal"
+                           Minimum="0"
+                           Maximum="2000"
+                           ViewportSize="400"
+                           Value="{Binding Timeline.HorizontalScrollOffset, Mode=TwoWay}" />
+            </Grid>
+        </Grid>
+    </Grid>
+</UserControl>

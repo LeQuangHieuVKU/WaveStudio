@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Threading;
 using WaveStudio.App.Services;
 using WaveStudio.Engine.Interop;
 using WaveStudio.ViewModels;
@@ -11,6 +12,7 @@ namespace WaveStudio.App.Views;
 public partial class StudioWorkspaceView : UserControl
 {
     private readonly WriteableBitmapPreviewSurface _previewSurface = new();
+    private readonly DispatcherTimer _playbackPollTimer;
     private StudioWorkspaceViewModel? _boundWorkspace;
     private PreviewRenderLoop? _renderLoop;
 
@@ -20,6 +22,19 @@ public partial class StudioWorkspaceView : UserControl
         PreviewSurfaceHost.Content = _previewSurface.VisualElement;
         DataContextChanged += OnDataContextChanged;
         Unloaded += OnUnloaded;
+
+        _playbackPollTimer = new DispatcherTimer(DispatcherPriority.Render)
+        {
+            Interval = TimeSpan.FromMilliseconds(16)
+        };
+        _playbackPollTimer.Tick += (_, _) =>
+        {
+            if (_boundWorkspace is { IsPlaying: true })
+            {
+                _boundWorkspace.PollPlaybackState();
+            }
+        };
+        _playbackPollTimer.Start();
     }
 
     public void AttachEngineBridge(IEngineBridge? engineBridge)
@@ -171,6 +186,7 @@ public partial class StudioWorkspaceView : UserControl
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        _playbackPollTimer.Stop();
         StopAndDisposeRenderLoop();
     }
 

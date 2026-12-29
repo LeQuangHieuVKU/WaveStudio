@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using WaveStudio.Core.Abstractions;
+using WaveStudio.Core.Media;
 using WaveStudio.Core.Shortcuts;
 using WaveStudio.Engine.Interop;
 using WaveStudio.ViewModels.Dialogs;
@@ -26,6 +27,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     private readonly IThemeController _themeController;
     private readonly IShortcutRegistry _shortcutRegistry;
     private readonly IEngineBridge? _engineBridge;
+    private readonly IMediaProbeProvider? _mediaProbeProvider;
+    private readonly IAssetMetadataCacheRepository? _metadataCache;
+    private readonly MediaRelinkValidator? _relinkValidator;
 
     public MainWindowViewModel(
         IProjectIndexRepository projectIndex,
@@ -40,7 +44,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         IToastService toastService,
         IThemeController themeController,
         IShortcutRegistry shortcutRegistry,
-        IEngineBridge? engineBridge = null)
+        IEngineBridge? engineBridge = null,
+        IMediaProbeProvider? mediaProbeProvider = null,
+        IAssetMetadataCacheRepository? metadataCache = null,
+        MediaRelinkValidator? relinkValidator = null)
     {
         _projectSaver = projectSaver;
         _projectIndex = projectIndex;
@@ -52,6 +59,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         _themeController = themeController;
         _shortcutRegistry = shortcutRegistry;
         _engineBridge = engineBridge;
+        _mediaProbeProvider = mediaProbeProvider;
+        _metadataCache = metadataCache;
+        _relinkValidator = relinkValidator;
 
         Layout = new WorkspaceLayoutViewModel(layoutRepository);
         Hub = new ProjectHubViewModel(
@@ -170,7 +180,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
             _toastService,
             _themeController,
             NavigateToHub,
-            _engineBridge);
+            _engineBridge,
+            _mediaProbeProvider,
+            _metadataCache,
+            _relinkValidator);
 
         workspace.PropertyChanged += OnActiveWorkspacePropertyChanged;
         ActiveWorkspace = workspace;

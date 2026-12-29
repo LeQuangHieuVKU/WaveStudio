@@ -6,6 +6,7 @@ using Serilog.Events;
 using WaveStudio.App.Services;
 using WaveStudio.App.Views;
 using WaveStudio.Core.Abstractions;
+using WaveStudio.Core.Media;
 using WaveStudio.Core.Migrations;
 using WaveStudio.Core.Shortcuts;
 using WaveStudio.Engine.Interop;
@@ -130,6 +131,7 @@ public partial class App : Application
         services.AddSingleton<ITemplateRepository, TemplateRepository>();
         services.AddSingleton<IPreferencesRepository, PreferencesRepository>();
         services.AddSingleton<IWorkspaceLayoutRepository, WorkspaceLayoutRepository>();
+        services.AddSingleton<IAssetMetadataCacheRepository, AssetMetadataCacheRepository>();
 
         // Persistence
         services.AddSingleton<BackupRotator>();
@@ -142,6 +144,8 @@ public partial class App : Application
         // Core & Native Engine
         services.AddSingleton<IShortcutRegistry, DefaultShortcutRegistry>();
         services.AddSingleton<IEngineBridge, NativeEngineBridge>();
+        services.AddSingleton<MediaRelinkValidator>();
+        services.AddSingleton<IMediaProbeProvider, EngineMediaProbeProvider>();
 
         // WPF Services
         services.AddSingleton<IThemeService, ThemeService>();

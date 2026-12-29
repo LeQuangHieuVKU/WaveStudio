@@ -1,0 +1,126 @@
+<UserControl x:Class="WaveStudio.App.Controls.HardwareInfoPopupContent"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Width="340"
+             SnapsToDevicePixels="True">
+    <Border Style="{DynamicResource Border.DialogChrome}" Padding="14">
+        <StackPanel>
+            <!-- Header -->
+            <Grid Margin="0,0,0,10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Path Style="{DynamicResource Icon.16}" Data="{DynamicResource Icon.Gpu}" Margin="0,0,8,0" />
+                    <TextBlock Text="HARDWARE AND ENCODERS" Style="{DynamicResource Type.Section}" VerticalAlignment="Center" />
+                </StackPanel>
+                <Border Grid.Column="1" Style="{DynamicResource Border.Badge}">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse Width="7"
+                                 Height="7"
+                                 Fill="{Binding StatusDotBrush, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                 Margin="0,0,6,0" />
+                        <TextBlock Text="{Binding ActiveBackendLabel, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                   Style="{DynamicResource Type.MonoSmall}"
+                                   Foreground="{DynamicResource Text.Primary}" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- Active GPU / Software Adapter -->
+            <Border Background="{DynamicResource Surface.Panel}"
+                    BorderBrush="{DynamicResource Border.Subtle}"
+                    BorderThickness="1"
+                    CornerRadius="{DynamicResource Radius.SM}"
+                    Padding="10,8"
+                    Margin="0,0,0,10">
+                <StackPanel>
+                    <TextBlock Text="RENDERING ADAPTER" Style="{DynamicResource Type.Section}" Margin="0,0,0,4" />
+                    <TextBlock Text="{Binding AdapterName, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                               Style="{DynamicResource Type.Body}"
+                               FontWeight="SemiBold"
+                               TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding AdapterDetails, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                               Style="{DynamicResource Type.MonoSmall}"
+                               Margin="0,2,0,8" />
+
+                    <TextBlock Text="Adapter Preference" Style="{DynamicResource Type.Caption}" Margin="0,0,0,4" />
+                    <ComboBox ItemsSource="{Binding AdapterPreferenceOptions, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                              SelectedItem="{Binding SelectedAdapterPreference, RelativeSource={RelativeSource AncestorType=UserControl}, Mode=TwoWay}" />
+                </StackPanel>
+            </Border>
+
+            <!-- FFmpeg Status -->
+            <Border Background="{DynamicResource Surface.Panel}"
+                    BorderBrush="{DynamicResource Border.Subtle}"
+                    BorderThickness="1"
+                    CornerRadius="{DynamicResource Radius.SM}"
+                    Padding="10,8"
+                    Margin="0,0,0,10">
+                <StackPanel>
+                    <Grid Margin="0,0,0,4">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="MANAGED FFMPEG" Style="{DynamicResource Type.Section}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1"
+                                   Text="{Binding FfmpegVersionLabel, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                   Style="{DynamicResource Type.MonoSmall}"
+                                   Foreground="{Binding FfmpegStatusBrush, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+                    </Grid>
+                    <TextBlock Text="{Binding FfmpegPathLabel, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                               Style="{DynamicResource Type.Caption}"
+                               TextTrimming="CharacterEllipsis"
+                               ToolTip="{Binding FfmpegPathLabel, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+                </StackPanel>
+            </Border>
+
+            <!-- Runtime H.264 Encoder Badges -->
+            <TextBlock Text="H.264 ENCODER AVAILABILITY" Style="{DynamicResource Type.Section}" Margin="0,0,0,6" />
+            <ItemsControl ItemsSource="{Binding EncoderBadges, RelativeSource={RelativeSource AncestorType=UserControl}}" Margin="0,0,0,10">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <WrapPanel />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border Background="{DynamicResource Surface.Panel}"
+                                BorderBrush="{DynamicResource Border.Subtle}"
+                                BorderThickness="1"
+                                CornerRadius="{DynamicResource Radius.XS}"
+                                Padding="8,4"
+                                Margin="0,0,6,6"
+                                ToolTip="{Binding Details}">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Ellipse Width="6"
+                                         Height="6"
+                                         Margin="0,0,6,0">
+                                    <Ellipse.Style>
+                                        <Style TargetType="{x:Type Ellipse}">
+                                            <Setter Property="Fill" Value="{DynamicResource Text.Muted}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsAvailable}" Value="True">
+                                                    <Setter Property="Fill" Value="{DynamicResource Status.Success}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Ellipse.Style>
+                                </Ellipse>
+                                <TextBlock Text="{Binding Name}" Style="{DynamicResource Type.MonoSmall}" Foreground="{DynamicResource Text.Primary}" />
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <!-- Footer Action -->
+            <Button Style="{DynamicResource Button.Secondary}"
+                    Content="Open Hardware &amp; FFmpeg Settings..."
+                    Command="{Binding OpenSettingsCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                    HorizontalAlignment="Stretch" />
+        </StackPanel>
+    </Border>
+</UserControl>

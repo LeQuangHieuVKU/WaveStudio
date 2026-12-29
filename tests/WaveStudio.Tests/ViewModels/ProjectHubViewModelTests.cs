@@ -683,6 +683,15 @@ internal sealed class FakeDialogService : IDialogService
     public Task<bool> ShowSettingsDialogAsync(SettingsDialogViewModel viewModel) =>
         Task.FromResult(true);
 
+    public Func<RelinkMediaDialogViewModel, Task<bool>>? RelinkMediaHandler { get; set; }
+    public Func<ReplaceAudioDialogViewModel, bool>? ReplaceAudioHandler { get; set; }
+
+    public Task<bool> ShowRelinkMediaDialogAsync(RelinkMediaDialogViewModel viewModel) =>
+        RelinkMediaHandler is not null ? RelinkMediaHandler(viewModel) : Task.FromResult(false);
+
+    public Task<bool> ShowReplaceAudioDialogAsync(ReplaceAudioDialogViewModel viewModel) =>
+        Task.FromResult(ReplaceAudioHandler?.Invoke(viewModel) ?? true);
+
     public Task<string?> ShowRenameProjectDialogAsync(string currentName) =>
         Task.FromResult<string?>($"{currentName} Renamed");
 

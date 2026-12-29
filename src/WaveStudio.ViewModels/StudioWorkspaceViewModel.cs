@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.Input;
 using WaveStudio.Core.Abstractions;
 using WaveStudio.Core.Commands;
 using WaveStudio.Core.Common;
+using WaveStudio.Core.Media;
 using WaveStudio.Core.Models;
 using WaveStudio.Core.Serialization;
 using WaveStudio.Engine.Interop;
@@ -14,12 +15,26 @@ namespace WaveStudio.ViewModels;
 
 public sealed partial class TrackRowViewModel : ObservableObject
 {
-    public TrackRowViewModel(Track track)
+    private readonly Action<Track, bool, bool, bool>? _onFlagsChanged;
+    private readonly Action<TrackRowViewModel>? _onMoveUp;
+    private readonly Action<TrackRowViewModel>? _onMoveDown;
+    private bool _suppressCallbacks;
+
+    public TrackRowViewModel(
+        Track track,
+        Action<Track, bool, bool, bool>? onFlagsChanged = null,
+        Action<TrackRowViewModel>? onMoveUp = null,
+        Action<TrackRowViewModel>? onMoveDown = null)
     {
         Track = track;
+        _onFlagsChanged = onFlagsChanged;
+        _onMoveUp = onMoveUp;
+        _onMoveDown = onMoveDown;
+        _suppressCallbacks = true;
         _isVisible = track.IsVisible;
         _isMuted = track.IsMuted;
         _isLocked = track.IsLocked;
+        _suppressCallbacks = false;
     }
 
     public Track Track { get; }
@@ -29,6 +44,7 @@ public sealed partial class TrackRowViewModel : ObservableObject
     public int ZOrder => Track.ZOrder;
     public bool SupportsMute => Track.Type is TrackType.Audio or TrackType.Video;
     public bool IsAudioTrack => Track.Type == TrackType.Audio;
+    public double LaneHeight => Track.Type == TrackType.Audio ? 64.0 : 44.0;
 
     public string TrackColorToken => Track.Type switch
     {
@@ -51,9 +67,57 @@ public sealed partial class TrackRowViewModel : ObservableObject
     [ObservableProperty]
     private bool _isLocked;
 
-    partial void OnIsVisibleChanged(bool value) => Track.IsVisible = value;
-    partial void OnIsMutedChanged(bool value) => Track.IsMuted = value;
-    partial void OnIsLockedChanged(bool value) => Track.IsLocked = value;
+    [ObservableProperty]
+    private bool _isTargetedBySelectedEffect;
+
+    partial void OnIsVisibleChanged(bool value)
+    {
+        if (_suppressCallbacks) return;
+        if (_onFlagsChanged is not null) _onFlagsChanged(Track, value, IsMuted, IsLocked);
+        else Track.IsVisible = value;
+    }
+
+    partial void OnIsMutedChanged(bool value)
+    {
+        if (_suppressCallbacks) return;
+        if (_onFlagsChanged is not null) _onFlagsChanged(Track, IsVisible, value, IsLocked);
+        else Track.IsMuted = value;
+    }
+
+    partial void OnIsLockedChanged(bool value)
+    {
+        if (_suppressCallbacks) return;
+        if (_onFlagsChanged is not null) _onFlagsChanged(Track, IsVisible, IsMuted, value);
+        else Track.IsLocked = value;
+    }
+
+    [RelayCommand]
+    private void MoveUp() => _onMoveUp?.Invoke(this);
+
+    [RelayCommand]
+    private void MoveDown() => _onMoveDown?.Invoke(this);
+}
+
+internal sealed class DefaultFallbackMediaProbeProvider : IMediaProbeProvider
+{
+    public Task<MediaProbeResult> ProbeAsync(string filePath, MediaAssetType? expectedType = null, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+        {
+            return Task.FromResult(new MediaProbeResult(false, false, false, null, null, null, null, null, "File not found."));
+        }
+
+        MediaAssetType? classified = MediaTypeClassifier.ClassifyExtension(filePath);
+        if (classified is null)
+        {
+            return Task.FromResult(new MediaProbeResult(true, true, false, null, null, null, null, null, "Unsupported file extension."));
+        }
+
+        long? defaultDuration = classified is MediaAssetType.Audio or MediaAssetType.Video or MediaAssetType.Gif
+            ? 30_000_000L
+            : null;
+        return Task.FromResult(new MediaProbeResult(true, true, true, classified, defaultDuration, null, null));
+    }
 }
 
 public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDisposable
@@ -80,7 +144,10 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
         IToastService toastService,
         IThemeController themeController,
         Action navigateToHub,
-        IEngineBridge? engineBridge = null)
+        IEngineBridge? engineBridge = null,
+        IMediaProbeProvider? mediaProbeProvider = null,
+        IAssetMetadataCacheRepository? metadataCache = null,
+        MediaRelinkValidator? relinkValidator = null)
     {
         Project = project;
         ProjectDirectory = projectDirectory;
@@ -101,11 +168,41 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
         Inspector = new InspectorShellViewModel();
         Inspector.BindProject(Project, CommandHistory, OnProjectMutated);
 
+        Timeline = new TimelineViewModel(
+            Project,
+            ProjectDirectory,
+            CommandHistory,
+            _toastService,
+            OnProjectMutated,
+            OnTimelineSelectionChanged,
+            _engineBridge);
+
+        Layers = new LayersPanelViewModel(Project, CommandHistory, OnProjectMutated);
+
+        Assets = new AssetsPanelViewModel(
+            Project,
+            ProjectDirectory,
+            CommandHistory,
+            relinkValidator ?? new MediaRelinkValidator(),
+            mediaProbeProvider ?? new DefaultFallbackMediaProbeProvider(),
+            metadataCache,
+            _dialogService,
+            _filePicker,
+            _toastService,
+            OnProjectMutated,
+            asset => Timeline.DropAssetAt(asset, null, PlayheadUs),
+            assetId => Timeline.RefreshAudioAnalysisAsync(assetId));
+
         _durationUs = Math.Max(project.ComputeEntireProjectDurationUs(), 30_000_000);
         SyncTracksFromProject();
         UpdateDerivedProperties();
         RefreshCapabilitiesLabel();
         PushSnapshotToEngine();
+
+        if (!string.IsNullOrWhiteSpace(Project.PrimaryAudioAssetId))
+        {
+            _ = Timeline.RefreshAudioAnalysisAsync(Project.PrimaryAudioAssetId);
+        }
     }
 
     public Project Project { get; }
@@ -113,6 +210,9 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
     public CommandHistory CommandHistory { get; }
     public WorkspaceLayoutViewModel Layout { get; }
     public InspectorShellViewModel Inspector { get; }
+    public AssetsPanelViewModel Assets { get; }
+    public LayersPanelViewModel Layers { get; }
+    public TimelineViewModel Timeline { get; }
 
     public ObservableCollection<TrackRowViewModel> Tracks { get; } = [];
 
@@ -159,16 +259,48 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
     private long _durationUs;
 
     [ObservableProperty]
-    private double _timelineZoomPercent = 100;
+    private double _bassLevel;
 
     [ObservableProperty]
-    private bool _snapEnabled = true;
+    private double _midLevel;
+
+    [ObservableProperty]
+    private double _trebleLevel;
+
+    [ObservableProperty]
+    private bool _isBeatActive;
 
     [ObservableProperty]
     private TrackRowViewModel? _selectedTrack;
 
     [ObservableProperty]
     private string _statusMessage = "Ready";
+
+    public double TimelineZoomPercent
+    {
+        get => Timeline.ZoomPercent;
+        set
+        {
+            if (Math.Abs(Timeline.ZoomPercent - value) > 0.01)
+            {
+                Timeline.ZoomPercent = value;
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    public bool SnapEnabled
+    {
+        get => Timeline.IsSnapEnabled;
+        set
+        {
+            if (Timeline.IsSnapEnabled != value)
+            {
+                Timeline.IsSnapEnabled = value;
+                OnPropertyChanged();
+            }
+        }
+    }
 
     public string ProjectName => Project.Name;
     public string ProjectTitleWithDirty => IsDirty ? $"{Project.Name} *" : Project.Name;
@@ -197,6 +329,11 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
     public event EventHandler? PreviewInvalidated;
     public event EventHandler? ProjectSaved;
     public event EventHandler? FitCanvasRequested;
+
+    partial void OnPlayheadUsChanged(long value)
+    {
+        Timeline.PlayheadUs = value;
+    }
 
     partial void OnSelectedTrackChanged(TrackRowViewModel? value)
     {
@@ -243,7 +380,7 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
             AspectPreset: Project.Canvas.AspectPreset,
             Fps: Project.Canvas.Fps,
             DurationUs: Project.ComputeEntireProjectDurationUs(),
-            HasMissingMedia: false,
+            HasMissingMedia: Assets.HasMissingMedia,
             CreatedAtUtc: Project.CreatedAtUtc,
             UpdatedAtUtc: now,
             LastOpenedAtUtc: now);
@@ -260,6 +397,7 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
     {
         if (CommandHistory.Undo())
         {
+            OnProjectMutated();
             StatusMessage = "Undone";
         }
     }
@@ -269,6 +407,7 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
     {
         if (CommandHistory.Redo())
         {
+            OnProjectMutated();
             StatusMessage = "Redone";
         }
     }
@@ -276,15 +415,35 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
     [RelayCommand]
     public void TogglePlayPause()
     {
-        IsPlaying = !IsPlaying;
-        StatusMessage = IsPlaying ? "Playing" : "Paused";
+        if (IsPlaying)
+        {
+            TryEngineCall(() => _engineBridge?.Pause());
+            IsPlaying = false;
+            StatusMessage = "Paused";
+        }
+        else
+        {
+            TryEngineCall(() =>
+            {
+                _engineBridge?.Seek(PlayheadUs);
+                _engineBridge?.Play();
+            });
+            IsPlaying = true;
+            StatusMessage = "Playing";
+        }
     }
 
     [RelayCommand]
     public void StopPlayback()
     {
+        TryEngineCall(() => _engineBridge?.Stop());
         IsPlaying = false;
         PlayheadUs = Project.WorkArea.StartUs;
+        TryEngineCall(() => _engineBridge?.Seek(PlayheadUs));
+        BassLevel = 0;
+        MidLevel = 0;
+        TrebleLevel = 0;
+        IsBeatActive = false;
         StatusMessage = "Stopped";
         PreviewInvalidated?.Invoke(this, EventArgs.Empty);
     }
@@ -292,9 +451,71 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
     [RelayCommand]
     public void GoToStart()
     {
-        PlayheadUs = 0;
+        SeekTo(0);
         StatusMessage = "Playhead at 00:00.000";
+    }
+
+    public void SeekTo(long timeUs)
+    {
+        long clamped = Math.Max(0, timeUs);
+        PlayheadUs = clamped;
+        TryEngineCall(() => _engineBridge?.Seek(clamped));
+        PollPlaybackState(updatePlayheadFromEngine: false);
         PreviewInvalidated?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void PollPlaybackState(bool updatePlayheadFromEngine = true)
+    {
+        if (_engineBridge is null || !_engineBridge.IsInitialized)
+        {
+            return;
+        }
+
+        WsPlaybackState state;
+        try
+        {
+            if (_engineBridge.GetPlaybackState(out state) != WsStatus.Ok)
+            {
+                return;
+            }
+        }
+        catch (EntryPointNotFoundException)
+        {
+            return;
+        }
+
+        BassLevel = Math.Clamp(state.BassLevel, 0f, 1f);
+        MidLevel = Math.Clamp(state.MidLevel, 0f, 1f);
+        TrebleLevel = Math.Clamp(state.TrebleLevel, 0f, 1f);
+        IsBeatActive = state.BeatActive != 0;
+
+        if (updatePlayheadFromEngine && IsPlaying)
+        {
+            long nextUs = Math.Max(0, state.TimeUs);
+            if (LoopWorkArea && Project.WorkArea.EndUs > Project.WorkArea.StartUs && nextUs >= Project.WorkArea.EndUs)
+            {
+                nextUs = Project.WorkArea.StartUs;
+                TryEngineCall(() => _engineBridge.Seek(nextUs));
+            }
+
+            if (nextUs != PlayheadUs)
+            {
+                PlayheadUs = nextUs;
+                PreviewInvalidated?.Invoke(this, EventArgs.Empty);
+            }
+        }
+    }
+
+    private static void TryEngineCall(Action call)
+    {
+        try
+        {
+            call();
+        }
+        catch (EntryPointNotFoundException)
+        {
+            // Gracefully tolerate older Phase 1 wavestudio_engine.dll until Phase 2 FFI DLL is rebuilt.
+        }
     }
 
     [RelayCommand]
@@ -308,19 +529,19 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
     [RelayCommand]
     public void AdjustTimelineZoom(double delta)
     {
-        TimelineZoomPercent = Math.Clamp(TimelineZoomPercent + delta, 10, 1000);
+        TimelineZoomPercent = Math.Clamp(TimelineZoomPercent + delta, TimelineViewModel.MinZoomPercent, TimelineViewModel.MaxZoomPercent);
     }
 
     [RelayCommand]
     public void DeleteSelectedClip()
     {
-        _toastService.ShowInfo("Timeline Clip Editing", "Select a clip on the timeline to delete it (clip placement arrives in Phase 2).");
+        Timeline.DeleteSelectedClip();
     }
 
     [RelayCommand]
     public void DuplicateSelectedClip()
     {
-        _toastService.ShowInfo("Timeline Clip Editing", "Select a clip on the timeline to duplicate it (clip placement arrives in Phase 2).");
+        Timeline.DuplicateSelectedClip();
     }
 
     [RelayCommand]
@@ -426,11 +647,29 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
         PreviewInvalidated?.Invoke(this, EventArgs.Empty);
     }
 
+    private void OnTimelineSelectionChanged(Track? track, Clip? clip)
+    {
+        Layers.UpdateEffectTargetHighlights(track, clip?.Effect);
+        if (track is not null)
+        {
+            Inspector.SelectTrack(track);
+        }
+        else
+        {
+            Inspector.ShowProjectSettings();
+        }
+    }
+
     private void OnProjectMutated()
     {
         IsDirty = true;
         ProjectRevision++;
-        DurationUs = Math.Max(Project.ComputeEntireProjectDurationUs(), 30_000_000);
+        DurationUs = Math.Max(Project.ComputeEntireProjectDurationUs(), Math.Max(Project.WorkArea.EndUs, 30_000_000));
+        SyncTracksFromProject();
+        Assets.Refresh();
+        Layers.Refresh();
+        Timeline.SyncFromProject();
+        Inspector.RefreshFromProject();
         UpdateDerivedProperties();
         PushSnapshotToEngine();
     }
@@ -477,12 +716,18 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
             bool gpu = json.Contains("\"dx12\"", StringComparison.OrdinalIgnoreCase) &&
                        !json.Contains("placeholder", StringComparison.OrdinalIgnoreCase);
             IsGpuBackend = gpu;
-            RenderBackendLabel = gpu ? "DX12 GPU Ready" : "Studio Preview (Phase 1)";
+            RenderBackendLabel = gpu ? "DX12 GPU Ready" : "Studio Preview";
         }
     }
 
     public void Dispose()
     {
+        if (IsPlaying)
+        {
+            TryEngineCall(() => _engineBridge?.Stop());
+            IsPlaying = false;
+        }
+
         CommandHistory.StateChanged -= OnCommandHistoryStateChanged;
     }
 }
