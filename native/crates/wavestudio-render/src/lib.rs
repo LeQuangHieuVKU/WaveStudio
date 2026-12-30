@@ -684,13 +684,101 @@ fn evaluate_image_filter(clip: &Clip, clip_local_us: TimeUs) -> Option<ImageFilt
     })
 }
 
-fn evaluate_text_config(clip: &Clip, clip_local_us: TimeUs) -> Option<TextConfig> {
+fn compute_project_duration_us(state: &EngineProjectState) -> TimeUs {
+    // Prefer primary audio track/clip duration, then longest enabled clip end, then work_area.end_us.
+    let mut audio_end: TimeUs = 0;
+    let mut max_end: TimeUs = 0;
+    for track in &state.tracks {
+        for clip in &track.clips {
+            if !clip.enabled {
+                continue;
+            }
+            let end_us = clip.start_us.saturating_add(clip.duration_us);
+            if track.track_type == TrackType::Audio && end_us > audio_end {
+                audio_end = end_us;
+            }
+            if end_us > max_end {
+                max_end = end_us;
+            }
+        }
+    }
+    if audio_end > 0 {
+        audio_end
+    } else if state.work_area.end_us > 0 {
+        state.work_area.end_us
+    } else {
+        max_end
+    }
+}
+
+fn format_clock_mm_ss(time_us: TimeUs) -> String {
+    let total_secs = (time_us.max(0) / 1_000_000) as u64;
+    let hours = total_secs / 3600;
+    let mins = (total_secs % 3600) / 60;
+    let secs = total_secs % 60;
+    if hours > 0 {
+        format!("{hours}:{mins:02}:{secs:02}")
+    } else {
+        format!("{mins}:{secs:02}")
+    }
+}
+
+fn resolve_dynamic_text_tokens(
+    raw: &str,
+    time_us: TimeUs,
+    total_duration_us: TimeUs,
+    project_name: &str,
+) -> String {
+    if !raw.contains('{') {
+        return raw.to_owned();
+    }
+    let current = format_clock_mm_ss(time_us);
+    let remaining = format_clock_mm_ss(total_duration_us.saturating_sub(time_us));
+    let total = format_clock_mm_ss(total_duration_us);
+
+    // Case-insensitive token replacement matching Avee Player live clock tokens
+    let mut out = raw.to_owned();
+    for (needle, replacement) in [
+        ("{timecurrent}", current.as_str()),
+        ("{timeremaining}", remaining.as_str()),
+        ("{timelength}", total.as_str()),
+        ("{timetotal}", total.as_str()),
+        ("{duration}", total.as_str()),
+        ("{title}", project_name),
+        ("{tracktitle}", project_name),
+        ("{artistortitle}", project_name),
+    ] {
+        loop {
+            let lower = out.to_ascii_lowercase();
+            let Some(idx) = lower.find(needle) else {
+                break;
+            };
+            out.replace_range(idx..idx + needle.len(), replacement);
+        }
+    }
+    out
+}
+
+fn evaluate_text_config(
+    clip: &Clip,
+    clip_local_us: TimeUs,
+    time_us: TimeUs,
+    project_duration_us: TimeUs,
+    project_name: &str,
+) -> Option<TextConfig> {
     let base = clip.text.as_ref()?;
+    let resolved_content =
+        resolve_dynamic_text_tokens(&base.content, time_us, project_duration_us, project_name);
     if !clip.has_animation_track_prefix("text.") {
-        return Some(base.clone());
+        if resolved_content == base.content {
+            return Some(base.clone());
+        }
+        let mut cloned = base.clone();
+        cloned.content = resolved_content;
+        return Some(cloned);
     }
     Some(TextConfig {
-        content: base.content.clone(),
+        content: resolved_content,
         font_family: base.font_family.clone(),
         font_size: clip.eval_float_prop("text.fontSize", clip_local_us, base.font_size, None),
         font_weight: base.font_weight,
@@ -1469,6 +1557,8 @@ impl UnifiedCompositor {
         }
 
         self.ensure_targets(target_width, target_height);
+        let project_duration_us = compute_project_duration_us(state);
+        let project_name = state.name.as_str();
 
         // 1. Sort visible tracks ascending by zOrder (bottom -> top) with deterministic tie-breaker.
         let mut sorted_tracks: Vec<(usize, &wavestudio_core::Track)> = state
@@ -1492,7 +1582,13 @@ impl UnifiedCompositor {
                 }
                 TrackType::Text => {
                     let clip_local_us = (time_us - clip.start_us).max(0);
-                    if let Some(text_cfg) = evaluate_text_config(clip, clip_local_us) {
+                    if let Some(text_cfg) = evaluate_text_config(
+                        clip,
+                        clip_local_us,
+                        time_us,
+                        project_duration_us,
+                        project_name,
+                    ) {
                         let _ = self.text_rasterizer.get_or_rasterize(
                             &self.device,
                             &self.queue,
@@ -1622,6 +1718,8 @@ impl UnifiedCompositor {
                     &mut encoder,
                     clip,
                     time_us,
+                    project_duration_us,
+                    project_name,
                     audio,
                     target_width,
                     target_height,
@@ -1652,6 +1750,8 @@ impl UnifiedCompositor {
                     &mut encoder,
                     clip,
                     time_us,
+                    project_duration_us,
+                    project_name,
                     audio,
                     target_width,
                     target_height,
@@ -1919,6 +2019,8 @@ impl UnifiedCompositor {
         encoder: &mut wgpu::CommandEncoder,
         clip: &Clip,
         time_us: TimeUs,
+        project_duration_us: TimeUs,
+        project_name: &str,
         audio: &FrameAudioState,
         target_width: u32,
         target_height: u32,
@@ -1963,7 +2065,13 @@ impl UnifiedCompositor {
                 }
             }
             TrackType::Text => {
-                if let Some(text_cfg) = evaluate_text_config(clip, clip_local_us) {
+                if let Some(text_cfg) = evaluate_text_config(
+                    clip,
+                    clip_local_us,
+                    time_us,
+                    project_duration_us,
+                    project_name,
+                ) {
                     if let Some(entry) =
                         self.lookup_cached_text(&text_cfg, target_width, target_height)
                     {

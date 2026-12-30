@@ -2106,17 +2106,14 @@ public static class ExternalProjectConverter
     private static string ResolveAveeTextPlaceholders(string raw, string projectName)
     {
         if (string.IsNullOrWhiteSpace(raw)) return projectName;
+        // Preserve live dynamic clock tokens ({TimeCurrent}, {TimeRemaining}, {TimeLength}, {TimeTotal}, {Duration})
+        // so Rust UnifiedCompositor counts up/down live on every frame in both Preview and Export!
         string s = raw
             .Replace("{Title}", projectName, StringComparison.OrdinalIgnoreCase)
             .Replace("{TrackTitle}", projectName, StringComparison.OrdinalIgnoreCase)
             .Replace("{ArtistOrTitle}", projectName, StringComparison.OrdinalIgnoreCase)
             .Replace("{Artist}", "WaveStudio", StringComparison.OrdinalIgnoreCase)
             .Replace("{Album}", string.Empty, StringComparison.OrdinalIgnoreCase)
-            .Replace("{TimeCurrent}", "00:00", StringComparison.OrdinalIgnoreCase)
-            .Replace("{TimeRemaining}", "03:00", StringComparison.OrdinalIgnoreCase)
-            .Replace("{TimeLength}", "03:00", StringComparison.OrdinalIgnoreCase)
-            .Replace("{TimeTotal}", "03:00", StringComparison.OrdinalIgnoreCase)
-            .Replace("{Duration}", "03:00", StringComparison.OrdinalIgnoreCase)
             .Trim();
         return string.IsNullOrWhiteSpace(s) ? projectName : s;
     }

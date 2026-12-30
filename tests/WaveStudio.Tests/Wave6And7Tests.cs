@@ -366,8 +366,9 @@ public sealed class Wave6And7Tests
             // 2. Mask-based song title `thay tbh` (1000069182) MUST be recovered!
             Assert.Contains(project.Tracks, t => t.Name.Contains("thay tbh", StringComparison.OrdinalIgnoreCase));
 
-            // 3. No unresolved `{TimeRemaining}` placeholder!
-            Assert.DoesNotContain(project.Tracks, t => t.Clips.Any(c => c.Text?.Content.Contains("{TimeRemaining}", StringComparison.OrdinalIgnoreCase) == true));
+            // 3. Live dynamic clock tokens `{TimeCurrent}` (count-up) and `{TimeRemaining}` (countdown) MUST be preserved for Rust live rendering!
+            Assert.Contains(project.Tracks, t => t.Clips.Any(c => c.Text?.Content == "{TimeCurrent}"));
+            Assert.Contains(project.Tracks, t => t.Clips.Any(c => c.Text?.Content == "{TimeRemaining}"));
 
             // 4. Center Spectrum bars must be Hollow=true & sharp (smoothing <= 0.15)
             Clip hollowBars = project.Tracks.Where(t => t.Type == TrackType.Visualizer).SelectMany(t => t.Clips)

@@ -1688,3 +1688,40 @@ fn avee_linear_hz_and_flip_input_place_bass_hump_deterministically() {
     assert!(l_left > l_right, "expected linear 65Hz hump on left half (left={l_left}, right={l_right})");
     assert!(r_right > r_left, "expected flip_input hump on right half (left={r_left}, right={r_right})");
 }
+
+#[test]
+fn dynamic_time_current_and_time_remaining_text_tokens_tick_deterministically() {
+    let mut comp = UnifiedCompositor::new(AdapterMode::WarpSoftware).unwrap();
+    let w = 320u32;
+    let h = 120u32;
+    let audio = FrameAudioState::default();
+
+    let mut project = empty_project(
+        w,
+        h,
+        vec![Track {
+            id: "t_clock".to_owned(),
+            name: "Clock".to_owned(),
+            track_type: TrackType::Text,
+            z_order: 10,
+            is_visible: true,
+            is_muted: false,
+            is_locked: false,
+            clips: vec![make_text_clip("c_clock", "{TimeCurrent} - {TimeRemaining}", 0.5, 42.0)],
+        }],
+    );
+    project.tracks[0].clips[0].duration_us = 203_000_000; // 3:23 song
+    project.work_area.end_us = 203_000_000;
+
+    let mut t0 = vec![0u8; (w * h * 4) as usize];
+    let mut t75_preview = vec![0u8; (w * h * 4) as usize];
+    let mut t75_export = vec![0u8; (w * h * 4) as usize];
+    comp.render_preview_frame(&project, 0, &audio, &EmptyMediaProvider, w, h, false, &mut t0).unwrap();
+    comp.render_preview_frame(&project, 75_000_000, &audio, &EmptyMediaProvider, w, h, false, &mut t75_preview).unwrap();
+    comp.render_export_frame(&project, 75_000_000, &audio, &EmptyMediaProvider, w, h, &mut t75_export).unwrap();
+
+    // Must render visible pixels, change cleanly from 0:00-3:23 to 1:15-2:08, and match Preview == Export!
+    assert!(t75_preview.chunks_exact(4).any(|p| p[0] > 200));
+    assert_ne!(fnv1a_hash(&t0), fnv1a_hash(&t75_preview));
+    assert_eq!(fnv1a_hash(&t75_preview), fnv1a_hash(&t75_export));
+}
