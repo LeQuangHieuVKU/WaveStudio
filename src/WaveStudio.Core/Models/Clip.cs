@@ -62,7 +62,9 @@ public sealed class ImageFilterSettings
     public double HueDegrees { get; set; } = 0.0;
     public string TintColor { get; set; } = "#FFFFFF00";
     public bool CircularMask { get; set; } = false;
+    public double CornerRadius { get; set; } = 0.0;
     public bool BlackKeyAlpha { get; set; } = false;
+    public EffectBlendMode BlendMode { get; set; } = EffectBlendMode.Normal;
 }
 
 public sealed class Clip

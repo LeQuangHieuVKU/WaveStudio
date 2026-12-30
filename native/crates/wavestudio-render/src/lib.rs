@@ -292,6 +292,10 @@ pub struct UnifiedCompositor {
     blit_bgl: wgpu::BindGroupLayout,
     blit_straight_pipeline: wgpu::RenderPipeline,
     blit_premul_pipeline: wgpu::RenderPipeline,
+    blit_add_pipeline: wgpu::RenderPipeline,
+    blit_screen_pipeline: wgpu::RenderPipeline,
+    _solid_white_tex: wgpu::Texture,
+    solid_white_view: wgpu::TextureView,
     spectrum_bgl: wgpu::BindGroupLayout,
     spectrum_pipeline: wgpu::RenderPipeline,
     circle_bgl: wgpu::BindGroupLayout,
@@ -678,7 +682,9 @@ fn evaluate_image_filter(clip: &Clip, clip_local_us: TimeUs) -> Option<ImageFilt
         saturation: clip.eval_float_prop("appearance.saturation", clip_local_us, base.saturation, None),
         blur_radius_px: clip.eval_float_prop("appearance.blur", clip_local_us, base.blur_radius_px, None),
         circular_mask: clip.eval_bool_prop("appearance.circularMask", clip_local_us, base.circular_mask),
+        corner_radius: base.corner_radius,
         black_key_alpha: base.black_key_alpha,
+        blend_mode: base.blend_mode,
         hue_degrees: clip.eval_float_prop("appearance.hue", clip_local_us, base.hue_degrees, None),
         tint_color: clip.eval_color_prop("appearance.tintColor", clip_local_us, &base.tint_color),
     })
@@ -1112,6 +1118,78 @@ impl UnifiedCompositor {
             &blit_shader,
             Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
         );
+        let blit_add_pipeline = create_pipeline(
+            &device,
+            "blit_add_pipeline",
+            &blit_bgl,
+            &blit_shader,
+            Some(wgpu::BlendState {
+                color: wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::SrcAlpha,
+                    dst_factor: wgpu::BlendFactor::One,
+                    operation: wgpu::BlendOperation::Add,
+                },
+                alpha: wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::One,
+                    dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                    operation: wgpu::BlendOperation::Add,
+                },
+            }),
+        );
+        let blit_screen_pipeline = create_pipeline(
+            &device,
+            "blit_screen_pipeline",
+            &blit_bgl,
+            &blit_shader,
+            Some(wgpu::BlendState {
+                color: wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::OneMinusDst,
+                    dst_factor: wgpu::BlendFactor::One,
+                    operation: wgpu::BlendOperation::Add,
+                },
+                alpha: wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::One,
+                    dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                    operation: wgpu::BlendOperation::Add,
+                },
+            }),
+        );
+
+        // 1×1 opaque white texture for procedural UI solids (Avee progress bars, dashes, frames)
+        let solid_white_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("ws_solid_white_1x1"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &solid_white_tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &[255u8, 255, 255, 255],
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4),
+                rows_per_image: Some(1),
+            },
+            wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+        );
+        let solid_white_view = solid_white_tex.create_view(&wgpu::TextureViewDescriptor::default());
 
         // 2. Visualizer Spectrum pipeline
         let spectrum_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -1311,6 +1389,10 @@ impl UnifiedCompositor {
             blit_bgl,
             blit_straight_pipeline,
             blit_premul_pipeline,
+            blit_add_pipeline,
+            blit_screen_pipeline,
+            _solid_white_tex: solid_white_tex,
+            solid_white_view,
             spectrum_bgl,
             spectrum_pipeline,
             circle_bgl,
@@ -1937,7 +2019,7 @@ impl UnifiedCompositor {
         premultiplied: bool,
         image_filter: Option<(&ImageFilterConfig, u32, u32)>,
     ) {
-        let (filter_a, filter_b, hue_rad, tint_color) = match image_filter {
+        let (filter_a, filter_b, hue_rad, corner_radius, tint_color, blend_mode) = match image_filter {
             Some((f, tex_w, tex_h)) => (
                 [
                     f.brightness.clamp(-1.0, 1.0) as f32,
@@ -1952,20 +2034,30 @@ impl UnifiedCompositor {
                     if f.black_key_alpha { 1.0 } else { 0.0 },
                 ],
                 (f.hue_degrees.clamp(-180.0, 180.0).to_radians()) as f32,
+                f.corner_radius.clamp(0.0, 0.5) as f32,
                 parse_hex_rgba_f32(&f.tint_color),
+                f.blend_mode,
             ),
             None => (
                 [0.0, 1.0, 1.0, 0.0],
                 [0.0, 0.0, 0.0, 0.0],
                 0.0,
+                0.0,
                 [0.0, 0.0, 0.0, 0.0],
+                EffectBlendMode::Normal,
             ),
         };
+        let is_screen = !premultiplied && blend_mode == EffectBlendMode::Screen;
         let uniforms = BlitTransformUniforms {
             affine_a,
-            affine_b: [affine_v[0], affine_v[1], hue_rad, 0.0],
+            affine_b: [affine_v[0], affine_v[1], hue_rad, corner_radius],
             uv_rect,
-            params: [opacity, if premultiplied { 1.0 } else { 0.0 }, 0.0, 0.0],
+            params: [
+                opacity,
+                if premultiplied { 1.0 } else { 0.0 },
+                if is_screen { 1.0 } else { 0.0 },
+                0.0,
+            ],
             filter_a,
             filter_b,
             tint_color,
@@ -2007,7 +2099,11 @@ impl UnifiedCompositor {
         pass.set_pipeline(if premultiplied {
             &self.blit_premul_pipeline
         } else {
-            &self.blit_straight_pipeline
+            match blend_mode {
+                EffectBlendMode::Add => &self.blit_add_pipeline,
+                EffectBlendMode::Screen => &self.blit_screen_pipeline,
+                EffectBlendMode::Normal => &self.blit_straight_pipeline,
+            }
         });
         pass.set_bind_group(0, &bg, &[]);
         pass.draw(0..6, 0..1);
@@ -2037,7 +2133,38 @@ impl UnifiedCompositor {
 
         match clip.clip_type {
             TrackType::Image | TrackType::Gif | TrackType::Video => {
-                if let Some(entry) = self.media_textures.get(&clip.id) {
+                let is_solid_white = clip.asset_id.as_deref() == Some("__ws_solid_white__");
+                let is_solid_black = clip.asset_id.as_deref() == Some("__ws_solid_black__");
+                if is_solid_white || is_solid_black {
+                    let fit = clip.fit_mode.unwrap_or(FitMode::Stretch);
+                    let crop = clip.crop.unwrap_or_default();
+                    let ((aff_a, aff_v), uv_rect) = compute_media_affine_and_uv(
+                        target_width,
+                        target_height,
+                        target_width,
+                        target_height,
+                        &tr,
+                        fit,
+                        crop,
+                    );
+                    let mut eval_filter = evaluate_image_filter(clip, clip_local_us)
+                        .unwrap_or_default();
+                    if is_solid_black && eval_filter.tint_color == "#FFFFFF00" {
+                        eval_filter.tint_color = "#000000FF".to_owned();
+                    }
+                    self.encode_blit_pass(
+                        encoder,
+                        &self.solid_white_view,
+                        &self.nearest_sampler,
+                        dst_view,
+                        aff_a,
+                        aff_v,
+                        uv_rect,
+                        opacity,
+                        false,
+                        Some((&eval_filter, 1, 1)),
+                    );
+                } else if let Some(entry) = self.media_textures.get(&clip.id) {
                     let fit = clip.fit_mode.unwrap_or(FitMode::Cover);
                     let crop = clip.crop.unwrap_or_default();
                     let ((aff_a, aff_v), uv_rect) = compute_media_affine_and_uv(

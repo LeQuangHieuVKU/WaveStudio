@@ -121,7 +121,18 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let dist = length(in.local_uv - vec2<f32>(0.5, 0.5));
         let mask = 1.0 - smoothstep(0.485, 0.5, dist);
         alpha = alpha * mask;
+    } else if (u.affine_b.w > 0.001) {
+        // Rounded-rectangle UV SDF mask (corner_radius in [0..0.5]) for Avee portrait frames & album covers
+        let r = clamp(u.affine_b.w, 0.001, 0.5);
+        let p = abs(in.local_uv - vec2<f32>(0.5, 0.5)) - (vec2<f32>(0.5, 0.5) - vec2<f32>(r, r));
+        let sdf = length(max(p, vec2<f32>(0.0, 0.0))) + min(max(p.x, p.y), 0.0) - r;
+        let mask = 1.0 - smoothstep(-0.006, 0.004, sdf);
+        alpha = alpha * mask;
     }
 
+    // Screen blend pipeline uses premultiplied-rgb factor (`src_rgb * alpha`), so premultiply when params.z > 0.5
+    if (u.params.z > 0.5) {
+        return vec4<f32>(rgb * alpha, alpha);
+    }
     return vec4<f32>(rgb, alpha);
 }

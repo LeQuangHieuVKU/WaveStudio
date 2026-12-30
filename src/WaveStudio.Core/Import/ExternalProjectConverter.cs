@@ -4,6 +4,7 @@ using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using System.Xml.Linq;
+using WaveStudio.Core.Animation;
 using WaveStudio.Core.Commands;
 using WaveStudio.Core.Media;
 using WaveStudio.Core.Models;
@@ -473,11 +474,30 @@ public static class ExternalProjectConverter
                     if (idx > 0 && idx < compositions.Count) refCompIdx = idx;
                 }
 
-                // Extract ColorCorrection filter to apply to referenced composition's images
+                // Extract ColorCorrection filter or rounded-corner MaskImage hint to apply to child composition
                 ImageFilterSettings? nextFilter = parentFilter;
                 if (ot.Equals("ColorCorrection", StringComparison.OrdinalIgnoreCase))
                 {
                     nextFilter = ExtractAveeColorCorrection(el);
+                }
+                else if (refCompIdx is int maskedTargetIdx &&
+                         ParseCompositionRef(maskImage) is int maskCompIdx &&
+                         CompositionHasRealVisualContent(compositions, maskedTargetIdx) &&
+                         maskCompIdx != compIndex)
+                {
+                    nextFilter = new ImageFilterSettings
+                    {
+                        Brightness = parentFilter?.Brightness ?? 0.0,
+                        Contrast = parentFilter?.Contrast ?? 1.0,
+                        Saturation = parentFilter?.Saturation ?? 1.0,
+                        BlurRadiusPx = parentFilter?.BlurRadiusPx ?? 0.0,
+                        CircularMask = parentFilter?.CircularMask ?? false,
+                        CornerRadius = Math.Max(parentFilter?.CornerRadius ?? 0.0, 0.055),
+                        BlackKeyAlpha = parentFilter?.BlackKeyAlpha ?? false,
+                        BlendMode = parentFilter?.BlendMode ?? EffectBlendMode.Normal,
+                        HueDegrees = parentFilter?.HueDegrees ?? 0.0,
+                        TintColor = parentFilter?.TintColor ?? "#FFFFFF00"
+                    };
                 }
 
                 if (refCompIdx is int childIdx && childIdx != compIndex)
@@ -633,6 +653,7 @@ public static class ExternalProjectConverter
     {
         (double localPx, double localPy) = ReadAveeVec2(el, "position", 0.5, 0.5);
         (double localSx, double localSy) = ReadAveeVec2(el, "scale", 1.0, 1.0);
+        (double alignX, double alignY) = ReadAveeVec2(el, "alignmentPosition", 0.5, 0.5);
         double localRot = ReadAveeDouble(el, "rotation", 0.0);
         AveeParentTransform world = parentTransform.Compose(localPx, localPy, localSx, localSy, localRot);
         double px = Math.Clamp(world.CenterX, 0.02, 0.98);
@@ -640,10 +661,30 @@ public static class ExternalProjectConverter
         double normScale = world.EffectiveUniformScale;
         double worldRotDeg = world.RotationDeg;
         bool hasBeatScale = HasAveeBeatMeasure(el, "measureScale");
-        bool hasBeatShake = HasAveeBeatMeasure(el, "MeasurePos");
+        bool hasBeatShake = HasAveeBeatMeasure(el, "MeasurePos") || HasAveeMeasureKind(el, "MeasurePos", "ConstantShake");
+        string? mScaleWhat = ReadAveeMeasureWhat(el, "measureScale");
+        string? mPosWhat = ReadAveeMeasureWhat(el, "MeasurePos");
+        string? mRotWhat = ReadAveeMeasureWhat(el, "measureRot");
 
         if (ot.Equals("Image", StringComparison.OrdinalIgnoreCase) || ot.Equals("ImageElement", StringComparison.OrdinalIgnoreCase))
         {
+            // Avee internal vignette texture -> real WaveStudio Vignette effect
+            if (string.Equals(customImage, "internalres:vignette80", StringComparison.OrdinalIgnoreCase))
+            {
+                AddTrackWithClip(project, ref z, TrackType.Effect, "VIZ Vignette", new Clip
+                {
+                    Id = $"clp_{Guid.NewGuid():N}",
+                    Name = "VIZ Vignette",
+                    Type = TrackType.Effect,
+                    DurationUs = durationUs,
+                    SourceOutUs = durationUs,
+                    TimingBehavior = TimingBehavior.FullTrack,
+                    Effect = EffectPayload.CreateVignette()
+                });
+                converted.Add("internalres:vignette80 -> Vignette Effect");
+                return;
+            }
+
             // Avee background dimmer (`internalres:black` full-screen with alpha 0.2..0.8): darken preceding background clip!
             if (string.Equals(customImage, "internalres:black", StringComparison.OrdinalIgnoreCase) &&
                 world.BoxW >= 0.90 && world.BoxH >= 0.90)
@@ -663,11 +704,84 @@ public static class ExternalProjectConverter
                 return;
             }
 
+            // Avee procedural UI solids (`internalres:white` / `internalres:black`): progress bar frame, hollow hole,
+            // live `TrackPosition` progress fill, and `1:15 - 2:08` dash!
+            if ((string.Equals(customImage, "internalres:white", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(customImage, "internalres:black", StringComparison.OrdinalIgnoreCase)) &&
+                world.BoxH <= 0.15 &&
+                (world.BoxW <= 0.85 || string.Equals(mScaleWhat, "TrackPosition", StringComparison.OrdinalIgnoreCase)))
+            {
+                bool isBlackSolid = string.Equals(customImage, "internalres:black", StringComparison.OrdinalIgnoreCase);
+                bool isTrackProgress = string.Equals(mScaleWhat, "TrackPosition", StringComparison.OrdinalIgnoreCase);
+                double targetW = isTrackProgress
+                    ? Math.Clamp(ReadAveeNestedDouble(el, "measureScale", "A", 0.42) * parentTransform.BoxW, 0.02, 1.0)
+                    : Math.Clamp(localSx * parentTransform.BoxW, 0.004, 1.0);
+                double targetH = Math.Clamp(localSy * parentTransform.BoxH, 0.003, 0.15);
+
+                Transform2D solidTr = new()
+                {
+                    X = ModulatedFloat.From(px),
+                    Y = ModulatedFloat.From(py),
+                    Scale = ModulatedFloat.From(isTrackProgress ? 0.002 : targetW),
+                    ScaleY = ModulatedFloat.From(targetH),
+                    Rotation = ModulatedFloat.From(worldRotDeg),
+                    AnchorX = Math.Clamp(alignX, 0.0, 1.0),
+                    AnchorY = Math.Clamp(alignY, 0.0, 1.0),
+                    Opacity = ModulatedFloat.From(1.0)
+                };
+
+                ClipAnimation? solidAnim = null;
+                if (isTrackProgress)
+                {
+                    solidAnim = new ClipAnimation
+                    {
+                        Tracks =
+                        [
+                            new AnimationTrack
+                            {
+                                Id = $"anim_{Guid.NewGuid():N}",
+                                PropertyId = "transform.scale",
+                                ValueType = PropertyValueType.Vector2,
+                                Keyframes =
+                                [
+                                    new Keyframe { Id = $"kf_{Guid.NewGuid():N}", TimeUs = 0, Value = AnimationValue.FromVector2(0.002, targetH), Interpolation = InterpolationMode.Linear, Easing = EasingDefinition.Linear },
+                                    new Keyframe { Id = $"kf_{Guid.NewGuid():N}", TimeUs = durationUs, Value = AnimationValue.FromVector2(targetW, targetH), Interpolation = InterpolationMode.Linear, Easing = EasingDefinition.Linear }
+                                ]
+                            }
+                        ]
+                    };
+                }
+
+                string solidLabel = isTrackProgress
+                    ? "VIZ Progress Fill"
+                    : !string.IsNullOrWhiteSpace(elemName) && !elemName.Equals("Image", StringComparison.OrdinalIgnoreCase)
+                        ? elemName
+                        : isBlackSolid ? "VIZ Progress Inner" : (targetW <= 0.03 ? "VIZ Time Dash" : "VIZ Progress Frame");
+
+                AddTrackWithClip(project, ref z, TrackType.Image, solidLabel, new Clip
+                {
+                    Id = $"clp_{Guid.NewGuid():N}",
+                    Name = solidLabel,
+                    Type = TrackType.Image,
+                    AssetId = isBlackSolid ? "__ws_solid_black__" : "__ws_solid_white__",
+                    DurationUs = durationUs,
+                    SourceOutUs = durationUs,
+                    TimingBehavior = TimingBehavior.FullTrack,
+                    EndBehavior = EndBehavior.HoldLastFrame,
+                    FitMode = FitMode.Stretch,
+                    Transform = solidTr,
+                    ImageFilter = new ImageFilterSettings { TintColor = isBlackSolid ? "#000000FF" : "#FFFFFF00" },
+                    Animation = solidAnim
+                });
+                converted.Add($"{customImage} -> {solidLabel}");
+                return;
+            }
+
             if (string.IsNullOrWhiteSpace(customImage) ||
                 customImage.StartsWith("composition:", StringComparison.OrdinalIgnoreCase) ||
                 customImage.StartsWith("internalres:", StringComparison.OrdinalIgnoreCase))
             {
-                // Pre-comp already expanded, or internal Avee placeholder texture — skip noise
+                // Pre-comp already expanded, or unsupported internal Avee placeholder texture — skip noise
                 return;
             }
 
@@ -686,7 +800,13 @@ public static class ExternalProjectConverter
                 FitMode fit = (cropToFit || isFullScreenBg) ? FitMode.Cover : FitMode.Contain;
 
                 string blendMode = ReadAveeString(el, "blendMode") ?? string.Empty;
+                bool isScreen = blendMode.Equals("Screen", StringComparison.OrdinalIgnoreCase);
                 bool isAdditiveOverlay = parentAdditive || IsAdditiveBlendMode(blendMode);
+                EffectBlendMode gpuBlend = isScreen
+                    ? EffectBlendMode.Screen
+                    : isAdditiveOverlay
+                        ? EffectBlendMode.Add
+                        : (inheritedFilter?.BlendMode ?? EffectBlendMode.Normal);
 
                 // Read Avee HSLA color `h s l a`: e.g. `lưới` has lightness 0.24 (subtle grid!), `nền` has lightness 0.72,
                 // and rounded portrait backing (`1000046204`) has `(0,0,0,1)` black tint!
@@ -697,8 +817,9 @@ public static class ExternalProjectConverter
                     ? Math.Clamp(hslaL * 1.15, 0.14, 1.0)
                     : 1.0;
 
+                double cornerRadius = isFullScreenBg ? 0.0 : (inheritedFilter?.CornerRadius ?? 0.0);
                 ImageFilterSettings? imgFilter = inheritedFilter;
-                if (isAdditiveOverlay || isBlackTintedShape || (isFullScreenBg && hslaL < 0.90))
+                if (isAdditiveOverlay || isBlackTintedShape || cornerRadius > 0.001 || (isFullScreenBg && hslaL < 0.90))
                 {
                     imgFilter = new ImageFilterSettings
                     {
@@ -707,13 +828,17 @@ public static class ExternalProjectConverter
                         Saturation = inheritedFilter?.Saturation ?? 1.0,
                         BlurRadiusPx = inheritedFilter?.BlurRadiusPx ?? 0.0,
                         CircularMask = inheritedFilter?.CircularMask ?? false,
+                        CornerRadius = cornerRadius,
                         BlackKeyAlpha = isAdditiveOverlay,
+                        BlendMode = gpuBlend,
                         TintColor = isBlackTintedShape ? "#000000FF" : (inheritedFilter?.TintColor ?? "#FFFFFF00")
                     };
                 }
 
-                Transform2D tr = BuildTransform(px, py, normScale, hasBeatScale);
+                Transform2D tr = BuildTransform(px, py, normScale, hasBeatScale, hasBeatShake);
+                tr.Rotation = ModulatedFloat.From(worldRotDeg);
                 tr.Opacity = ModulatedFloat.From(imgOpacity);
+                ClipAnimation? imgAnim = BuildAveeMotionAnimation(el, mRotWhat, mPosWhat, px, py, worldRotDeg, durationUs);
                 AddTrackWithClip(project, ref z, trackType, trackLabel, new Clip
                 {
                     Id = $"clp_{Guid.NewGuid():N}",
@@ -726,7 +851,8 @@ public static class ExternalProjectConverter
                     EndBehavior = trackType == TrackType.Gif ? EndBehavior.Loop : EndBehavior.HoldLastFrame,
                     FitMode = fit,
                     Transform = tr,
-                    ImageFilter = imgFilter
+                    ImageFilter = imgFilter,
+                    Animation = imgAnim
                 });
                 converted.Add($"{trackType} '{trackLabel}' ({Path.GetFileName(found.ExtractedPath)})");
             }
@@ -921,11 +1047,15 @@ public static class ExternalProjectConverter
                     ? TextAlignment.Right
                     : TextAlignment.Center;
             double textX = align == TextAlignment.Left ? Math.Max(px, 0.025) : align == TextAlignment.Right ? Math.Min(px, 0.975) : px;
-            double textY = Math.Clamp(py, 0.05, 0.96);
+            bool isClockToken = cleanText.Contains("{TimeCurrent}", StringComparison.OrdinalIgnoreCase)
+                || cleanText.Contains("{TimeRemaining}", StringComparison.OrdinalIgnoreCase)
+                || cleanText.Contains("{TimeLength}", StringComparison.OrdinalIgnoreCase);
+            double textY = isClockToken ? Math.Clamp(py - 0.032, 0.04, 0.96) : Math.Clamp(py, 0.05, 0.96);
             string label = !string.IsNullOrWhiteSpace(elemName) && !elemName.Equals("Text", StringComparison.OrdinalIgnoreCase)
                 ? elemName
                 : (cleanText.Length > 24 ? cleanText[..24] : cleanText);
 
+            Transform2D textTr = BuildTransform(textX, textY, 1.0, hasBeatScale);
             AddTrackWithClip(project, ref z, TrackType.Text, label, new Clip
             {
                 Id = $"clp_{Guid.NewGuid():N}",
@@ -935,7 +1065,7 @@ public static class ExternalProjectConverter
                 SourceOutUs = durationUs,
                 TimingBehavior = TimingBehavior.FullTrack,
                 // Avee fontSize is already final display height; keep Scale=1.0 so text isn't shrunk in half!
-                Transform = BuildTransform(textX, textY, 1.0, hasBeatScale),
+                Transform = textTr,
                 Text = new TextPayload
                 {
                     Content = cleanText,
@@ -1873,8 +2003,15 @@ public static class ExternalProjectConverter
         }
     };
 
-    private static Transform2D BuildTransform(double x, double y, double scale, bool beatModulateScale)
+    private static Transform2D BuildTransform(double x, double y, double scale, bool beatModulateScale, bool beatShakePos = false)
     {
+        ModulatedFloat xProp = ModulatedFloat.From(Math.Clamp(x, 0.0, 1.0));
+        ModulatedFloat yProp = ModulatedFloat.From(Math.Clamp(y, 0.0, 1.0));
+        if (beatShakePos)
+        {
+            xProp.Modulations.Add(new FloatModulation { Source = AudioModulationSource.Beat, Amount = 0.006, Min = 0.0, Max = 1.0 });
+            yProp.Modulations.Add(new FloatModulation { Source = AudioModulationSource.Beat, Amount = -0.004, Min = 0.0, Max = 1.0 });
+        }
         ModulatedFloat scaleProp = ModulatedFloat.From(Math.Clamp(scale, 0.05, 4.0));
         if (beatModulateScale)
         {
@@ -1888,17 +2025,83 @@ public static class ExternalProjectConverter
         }
         return new Transform2D
         {
-            X = ModulatedFloat.From(Math.Clamp(x, 0.0, 1.0)),
-            Y = ModulatedFloat.From(Math.Clamp(y, 0.0, 1.0)),
+            X = xProp,
+            Y = yProp,
             Scale = scaleProp,
             Opacity = ModulatedFloat.From(1.0)
         };
     }
 
+    private static string? ReadAveeMeasureWhat(JsonElement obj, string propName)
+    {
+        if (obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(propName, out JsonElement m) && m.ValueKind == JsonValueKind.Object)
+        {
+            return ReadAveeString(m, "measureWhat");
+        }
+        return null;
+    }
+
+    private static bool HasAveeMeasureKind(JsonElement obj, string propName, string substring)
+    {
+        string? what = ReadAveeMeasureWhat(obj, propName);
+        return !string.IsNullOrWhiteSpace(what) && what.Contains(substring, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static ClipAnimation? BuildAveeMotionAnimation(
+        JsonElement el,
+        string? mRotWhat,
+        string? mPosWhat,
+        double startX,
+        double startY,
+        double startRotDeg,
+        long durationUs)
+    {
+        List<AnimationTrack> tracks = [];
+        double durSec = Math.Max(1.0, durationUs / 1_000_000.0);
+
+        if (!string.IsNullOrWhiteSpace(mRotWhat) &&
+            (mRotWhat.Contains("TotalTime", StringComparison.OrdinalIgnoreCase)))
+        {
+            bool backward = mRotWhat.Contains("Backward", StringComparison.OrdinalIgnoreCase);
+            double speed = Math.Clamp(ReadAveeNestedDouble(el, "measureRot", "A", 0.15), 0.02, 2.0);
+            double endRot = startRotDeg + (backward ? -1.0 : 1.0) * speed * 180.0 * durSec;
+            tracks.Add(new AnimationTrack
+            {
+                Id = $"anim_{Guid.NewGuid():N}",
+                PropertyId = "transform.rotation",
+                ValueType = PropertyValueType.Float,
+                Keyframes =
+                [
+                    new Keyframe { Id = $"kf_{Guid.NewGuid():N}", TimeUs = 0, Value = AnimationValue.FromFloat(startRotDeg), Interpolation = InterpolationMode.Linear, Easing = EasingDefinition.Linear },
+                    new Keyframe { Id = $"kf_{Guid.NewGuid():N}", TimeUs = durationUs, Value = AnimationValue.FromFloat(endRot), Interpolation = InterpolationMode.Linear, Easing = EasingDefinition.Linear }
+                ]
+            });
+        }
+
+        if (string.Equals(mPosWhat, "TrackPosition", StringComparison.OrdinalIgnoreCase))
+        {
+            double dx = ReadAveeNestedDouble(el, "MeasurePos", "A", 0.40);
+            double dy = ReadAveeNestedDouble(el, "MeasurePos", "B", 0.0);
+            tracks.Add(new AnimationTrack
+            {
+                Id = $"anim_{Guid.NewGuid():N}",
+                PropertyId = "transform.position",
+                ValueType = PropertyValueType.Vector2,
+                Keyframes =
+                [
+                    new Keyframe { Id = $"kf_{Guid.NewGuid():N}", TimeUs = 0, Value = AnimationValue.FromVector2(startX, startY), Interpolation = InterpolationMode.Linear, Easing = EasingDefinition.Linear },
+                    new Keyframe { Id = $"kf_{Guid.NewGuid():N}", TimeUs = durationUs, Value = AnimationValue.FromVector2(Math.Clamp(startX + dx, 0.0, 1.0), Math.Clamp(startY + dy, 0.0, 1.0)), Interpolation = InterpolationMode.Linear, Easing = EasingDefinition.Linear }
+                ]
+            });
+        }
+
+        return tracks.Count > 0 ? new ClipAnimation { Tracks = tracks } : null;
+    }
+
     private static void NormalizeVizTrackZOrder(Project project)
     {
         // Keep opaque JPG/GIF backgrounds below Visualizers so music bars are never buried underneath opaque photos,
-        // while keeping transparent PNG branding/text overlays, Text, and Effects cleanly on top.
+        // while keeping UI progress bars, transparent PNG branding/text overlays, Text, and Effects cleanly on top.
         static int Bucket(Track t)
         {
             if (t.Type == TrackType.Effect) return 4;
@@ -1907,9 +2110,10 @@ public static class ExternalProjectConverter
             if (t.Type is TrackType.Image or TrackType.Gif)
             {
                 Clip? c = t.Clips.FirstOrDefault();
+                if (c?.AssetId is "__ws_solid_white__" or "__ws_solid_black__") return 3; // UI progress bar & dash on top!
                 double s = c?.Transform?.Scale.Value ?? 1.0;
                 if (c?.FitMode == FitMode.Cover && s >= 0.90) return 0; // Full-screen backgrounds at very bottom
-                if (c?.ImageFilter?.BlackKeyAlpha == true) return 1;     // Screen/Add overlays above backgrounds, below Visualizers
+                if (c?.ImageFilter?.BlackKeyAlpha == true || c?.ImageFilter?.BlendMode is EffectBlendMode.Add or EffectBlendMode.Screen) return 1;
                 if (s <= 0.36) return 3;                                 // Tiny corner logos/stickers above Visualizers
                 return 1;                                                // Medium album-art/frame layers below Visualizers
             }

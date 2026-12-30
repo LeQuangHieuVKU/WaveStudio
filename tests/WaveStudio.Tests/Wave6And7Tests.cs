@@ -359,9 +359,17 @@ public sealed class Wave6And7Tests
             Assert.True(res.Success);
             Project project = res.ConvertedProject!;
 
-            // 1. Additive GIF `gif sao ảnh` MUST inherit BlackKeyAlpha from BlurEffect bm=Add so it doesn't black out left half!
+            // 1. Additive GIF `gif sao ảnh` MUST inherit GPU Add blend mode + BlackKeyAlpha so it doesn't black out left half!
             Clip gifClip = project.Tracks.Where(t => t.Type == TrackType.Gif).SelectMany(t => t.Clips).First();
             Assert.True(gifClip.ImageFilter?.BlackKeyAlpha == true);
+            Assert.Equal(EffectBlendMode.Add, gifClip.ImageFilter!.BlendMode);
+
+            // 1b. Rounded-square masked portrait (`ảnh 1.1`) gets CornerRadius > 0 & TrackPosition progress bar gets real v2 scale keyframes!
+            Assert.Contains(project.Tracks, t => t.Clips.Any(c => c.ImageFilter is { CornerRadius: > 0.01 }));
+            Clip progressFill = project.Tracks.SelectMany(t => t.Clips).Single(c => c.Name == "VIZ Progress Fill");
+            Assert.Equal("__ws_solid_white__", progressFill.AssetId);
+            Assert.NotNull(progressFill.Animation);
+            Assert.Contains(progressFill.Animation!.Tracks, at => at.PropertyId == "transform.scale" && at.Keyframes.Count == 2);
 
             // 2. Mask-based song title `thay tbh` (1000069182) MUST be recovered!
             Assert.Contains(project.Tracks, t => t.Name.Contains("thay tbh", StringComparison.OrdinalIgnoreCase));
@@ -384,7 +392,7 @@ public sealed class Wave6And7Tests
             Assert.Contains(bottomWaves, w => w.Visualizer!.FlipInput);
             Assert.Contains(bottomWaves, w => !w.Visualizer!.FlipInput);
 
-            // Render a real visual inspection frame via live Rust engine into scratch if requested
+            // Render a real visual inspection frame at t=12s (40% progress bar + live 0:12 - 0:18 clock!)
             string? dumpPpm = Environment.GetEnvironmentVariable("WS_DUMP_VIZ_PPM");
             if (!string.IsNullOrWhiteSpace(dumpPpm))
             {
@@ -394,7 +402,7 @@ public sealed class Wave6And7Tests
                 string snap = ProjectSerializer.Serialize(project);
                 Assert.Equal(WaveStudio.Engine.Interop.WsStatus.Ok, bridge.ApplyProjectSnapshot(1, snap, tmpAssets));
                 const int w = 960, h = 540;
-                Assert.Equal(WaveStudio.Engine.Interop.WsStatus.Ok, bridge.RenderPreviewFrame(500_000, w, h, pool, out _, bgraSwizzle: false));
+                Assert.Equal(WaveStudio.Engine.Interop.WsStatus.Ok, bridge.RenderPreviewFrame(12_000_000, w, h, pool, out _, bgraSwizzle: false));
                 Assert.True(pool.TryCopyFront((pixels, _, _, _) =>
                 {
                     using FileStream fs = File.Create(dumpPpm);

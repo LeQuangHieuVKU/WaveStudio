@@ -694,6 +694,10 @@ pub struct TextConfig {
     pub shadow_color: String,
 }
 
+fn default_blend_normal() -> EffectBlendMode {
+    EffectBlendMode::Normal
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImageFilterConfig {
@@ -708,7 +712,11 @@ pub struct ImageFilterConfig {
     #[serde(default)]
     pub circular_mask: bool,
     #[serde(default)]
+    pub corner_radius: f64,
+    #[serde(default)]
     pub black_key_alpha: bool,
+    #[serde(default = "default_blend_normal")]
+    pub blend_mode: EffectBlendMode,
     #[serde(default, deserialize_with = "null_to_default")]
     pub hue_degrees: f64,
     #[serde(default = "default_tint_color", deserialize_with = "null_to_tint_color")]
@@ -723,7 +731,9 @@ impl Default for ImageFilterConfig {
             saturation: 1.0,
             blur_radius_px: 0.0,
             circular_mask: false,
+            corner_radius: 0.0,
             black_key_alpha: false,
+            blend_mode: EffectBlendMode::Normal,
             hue_degrees: 0.0,
             tint_color: default_tint_color(),
         }
