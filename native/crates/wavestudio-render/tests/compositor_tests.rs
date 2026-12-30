@@ -87,6 +87,8 @@ fn make_visualizer_clip(id: &str, style: VisualizerStyle) -> Clip {
             bar_gap: 2.0,
             corner_radius: 2.0,
             mirrored: false,
+            flip_input: false,
+            linear_frequency: false,
             radius: None,
             baseline: None,
             line_thickness: Some(4.0),
@@ -1598,4 +1600,89 @@ fn animated_visualizer_rotation_and_color_preview_equals_export() {
 
     assert_eq!(fnv1a_hash(&t1000_preview), fnv1a_hash(&t1000_export));
     assert_ne!(fnv1a_hash(&t0_preview), fnv1a_hash(&t1000_preview));
+}
+
+#[test]
+fn avee_linear_hz_and_flip_input_place_bass_hump_deterministically() {
+    let mut comp = UnifiedCompositor::new(AdapterMode::WarpSoftware).unwrap();
+    let w = 256u32;
+    let h = 128u32;
+    // Spike around ~65 Hz (log bin ~22) while 150-350 Hz stays quiet
+    let mut audio = FrameAudioState::default();
+    audio.spectrum_bins[21] = 0.9;
+    audio.spectrum_bins[22] = 1.0;
+    audio.spectrum_bins[23] = 0.9;
+
+    let mut left_clip = make_visualizer_clip("c_lin_left", VisualizerStyle::Waveform);
+    let v_l = left_clip.visualizer.as_mut().unwrap();
+    v_l.linear_frequency = true;
+    v_l.frequency_min_hz = 0.0;
+    v_l.frequency_max_hz = 300.0;
+    v_l.mirrored = false;
+    v_l.flip_input = false;
+    v_l.smoothing = 0.80;
+
+    let mut right_clip = left_clip.clone();
+    right_clip.id = "c_lin_right".to_owned();
+    right_clip.visualizer.as_mut().unwrap().flip_input = true;
+
+    let proj_l = empty_project(
+        w,
+        h,
+        vec![Track {
+            id: "tl".to_owned(),
+            name: "LinL".to_owned(),
+            track_type: TrackType::Visualizer,
+            z_order: 10,
+            is_visible: true,
+            is_muted: false,
+            is_locked: false,
+            clips: vec![left_clip],
+        }],
+    );
+    let proj_r = empty_project(
+        w,
+        h,
+        vec![Track {
+            id: "tr".to_owned(),
+            name: "LinR".to_owned(),
+            track_type: TrackType::Visualizer,
+            z_order: 10,
+            is_visible: true,
+            is_muted: false,
+            is_locked: false,
+            clips: vec![right_clip],
+        }],
+    );
+
+    let mut buf_l = vec![0u8; (w * h * 4) as usize];
+    let mut buf_l_exp = vec![0u8; (w * h * 4) as usize];
+    let mut buf_r = vec![0u8; (w * h * 4) as usize];
+    comp.render_preview_frame(&proj_l, 0, &audio, &EmptyMediaProvider, w, h, false, &mut buf_l).unwrap();
+    comp.render_export_frame(&proj_l, 0, &audio, &EmptyMediaProvider, w, h, &mut buf_l_exp).unwrap();
+    comp.render_preview_frame(&proj_r, 0, &audio, &EmptyMediaProvider, w, h, false, &mut buf_r).unwrap();
+
+    assert_eq!(fnv1a_hash(&buf_l), fnv1a_hash(&buf_l_exp));
+    assert_ne!(fnv1a_hash(&buf_l), fnv1a_hash(&buf_r));
+
+    // With linear 0..300 Hz and 65 Hz spike, left half must have higher vertical displacement above baseline (0.58*h) than right half (and vice versa when flip_input=true)
+    let baseline_y = ((h as f32) * 0.58) as u32;
+    let count_upper = |buf: &[u8], x0: u32, x1: u32| -> usize {
+        let mut n = 0;
+        for y in 0..baseline_y.saturating_sub(6) {
+            for x in x0..x1 {
+                let off = ((y * w + x) * 4) as usize;
+                if buf[off] > 80 || buf[off + 1] > 80 || buf[off + 2] > 80 {
+                    n += 1;
+                }
+            }
+        }
+        n
+    };
+    let l_left = count_upper(&buf_l, 0, w / 2);
+    let l_right = count_upper(&buf_l, w / 2, w);
+    let r_left = count_upper(&buf_r, 0, w / 2);
+    let r_right = count_upper(&buf_r, w / 2, w);
+    assert!(l_left > l_right, "expected linear 65Hz hump on left half (left={l_left}, right={l_right})");
+    assert!(r_right > r_left, "expected flip_input hump on right half (left={r_left}, right={r_right})");
 }

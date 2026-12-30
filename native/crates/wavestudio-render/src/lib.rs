@@ -94,10 +94,14 @@ impl FrameAudioState {
         let mut spectrum_bins = [0.0f32; 128];
         for (i, slot) in spectrum_bins.iter_mut().enumerate() {
             let u = i as f64 / 127.0;
-            // Calm, musical bass-led bell curve breathing at 120 BPM (no frantic racing ripples)
-            let bass_curve = (-(u * 2.6).powi(2)).exp();
-            let mid_swell = 0.35 * (-((u - 0.38) * 4.5).powi(2)).exp() * (0.65 + 0.35 * (t * 1.8).sin());
-            *slot = (0.06 + bass_curve * (0.28 + 0.52 * beat_env) + mid_swell).clamp(0.03, 0.95) as f32;
+            // Realistic music spectrum: warm 55-95 Hz kick/bass peak (u ≈ 0.15..0.24) tapering smoothly to quiet highs
+            let kick_peak = (-((u - 0.18) / 0.11).powi(2)).exp();
+            let sub_body = 0.45 * (-(u / 0.14).powi(2)).exp();
+            let mid_swell = 0.22
+                * (-((u - 0.42) / 0.16).powi(2)).exp()
+                * (0.65 + 0.35 * (t * 1.8).sin());
+            *slot = (0.015 + (kick_peak + sub_body) * (0.28 + 0.56 * beat_env) + mid_swell)
+                .clamp(0.01, 0.95) as f32;
         }
 
         let mut waveform_samples = [0.0f32; 128];
@@ -376,17 +380,38 @@ fn resample_bars_for_visualizer(
     } else {
         count
     };
+    let lin_lo_hz = viz.frequency_min_hz.clamp(0.0, 15_000.0);
+    let lin_hi_hz = viz.frequency_max_hz.clamp(lin_lo_hz + 20.0, 22_000.0);
     for i in 0..sample_count {
-        let t = if sample_count > 1 {
+        let mut t = if sample_count > 1 {
             (i as f64) / ((sample_count - 1) as f64)
         } else {
             0.0
         };
-        let pos = (lo_f + t * span).clamp(0.0, 127.0);
-        let i0 = pos.floor() as usize;
-        let i1 = (i0 + 1).min(127);
-        let frac = (pos - (i0 as f64)) as f32;
-        let raw = audio.spectrum_bins[i0] * (1.0 - frac) + audio.spectrum_bins[i1] * frac;
+        if viz.flip_input && !mirrored {
+            t = 1.0 - t;
+        }
+        let raw = if viz.linear_frequency {
+            // Avee Player `hzLinearFactor=1`: linear Hz axis (e.g. 0..300 Hz) with natural <20Hz DC rolloff
+            // so 55-95 Hz kick/bass peaks cleanly on left-center and tapers into a sleek horizon line!
+            let hz = lin_lo_hz + t * (lin_hi_hz - lin_lo_hz);
+            if hz < 20.0 {
+                let dc_roll = (hz / 20.0).clamp(0.0, 1.0).powf(1.5) as f32;
+                audio.spectrum_bins[0] * dc_roll
+            } else {
+                let pos = hz_to_log_bin(hz).clamp(0.0, 127.0);
+                let i0 = pos.floor() as usize;
+                let i1 = (i0 + 1).min(127);
+                let frac = (pos - (i0 as f64)) as f32;
+                audio.spectrum_bins[i0] * (1.0 - frac) + audio.spectrum_bins[i1] * frac
+            }
+        } else {
+            let pos = (lo_f + t * span).clamp(0.0, 127.0);
+            let i0 = pos.floor() as usize;
+            let i1 = (i0 + 1).min(127);
+            let frac = (pos - (i0 as f64)) as f32;
+            audio.spectrum_bins[i0] * (1.0 - frac) + audio.spectrum_bins[i1] * frac
+        };
         let gated = (raw - 0.012).max(0.0);
         let shaped = (gated * sens).clamp(0.0, 1.0).powf(0.78);
         if mirrored && count >= 4 {
@@ -2251,11 +2276,18 @@ impl UnifiedCompositor {
                 pass.draw(0..3, 0..1);
             }
             VisualizerStyle::Waveform => {
-                let region_h = (short_edge * viz_size.clamp(0.05, 1.5) * scale_factor) as f32;
-                let use_spectrum_curve = viz.frequency_max_hz < 15_500.0 || viz.smoothing >= 0.65;
+                let use_spectrum_curve =
+                    viz.linear_frequency || viz.frequency_max_hz < 15_500.0 || viz.smoothing >= 0.65;
+                let region_h = (short_edge
+                    * viz_size.clamp(0.05, 1.5)
+                    * if use_spectrum_curve {
+                        scale_factor.min(1.0)
+                    } else {
+                        scale_factor
+                    }) as f32;
                 let width_ratio = if use_spectrum_curve { 1.0 } else { 0.88 };
                 let region_w = (f64::from(target_width) * width_ratio * scale_factor)
-                    .min(f64::from(target_width)) as f32;
+                    .min(f64::from(target_width) * 1.45) as f32;
                 let line_thick = (viz.line_thickness.unwrap_or(2.6) * short_scale).max(1.5) as f32;
                 let amplitude = viz.amplitude.unwrap_or(1.0).max(0.1) as f32;
                 let (sample_count, packed_samples) = if use_spectrum_curve {

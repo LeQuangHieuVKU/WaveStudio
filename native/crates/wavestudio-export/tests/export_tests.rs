@@ -115,6 +115,8 @@ fn sample_project(w: u32, h: u32) -> EngineProjectState {
                         bar_gap: 2.0,
                         corner_radius: 2.0,
                         mirrored: false,
+                        flip_input: false,
+                        linear_frequency: false,
                         radius: None,
                         baseline: None,
                         line_thickness: None,

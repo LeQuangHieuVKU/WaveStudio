@@ -27,6 +27,8 @@ public sealed class VisualizerPayload
     public double BarGap { get; set; } = 2.0;
     public double CornerRadius { get; set; } = 2.0;
     public bool Mirrored { get; set; }
+    public bool FlipInput { get; set; }
+    public bool LinearFrequency { get; set; }
     public double? LineThickness { get; set; }
     public double? Amplitude { get; set; }
     public string AudioSource { get; set; } = "ProjectAudio";

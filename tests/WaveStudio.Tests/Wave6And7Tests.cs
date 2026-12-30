@@ -109,14 +109,22 @@ public sealed class Wave6And7Tests
                       "compositions": [
                         {
                           "elements": [
-                            { "objType": "AudioProvider", "sampleProvider": { "v": "Spectrum2" }, "sampleOutCount": { "v": 63 }, "lowerHz": { "v": 15 }, "higherHz": { "v": 350 }, "smooth": { "v": 3 }, "filterRadius": { "v": 20 } },
+                            { "objType": "AudioProvider", "sampleProvider": { "v": "Spectrum2" }, "sampleOutCount": { "v": 63 }, "lowerHz": { "v": 0.1 }, "higherHz": { "v": 350 }, "hzLinearFactor": { "v": 1 }, "outputMultiplier": { "v": 0.1 }, "smooth": { "v": 3 }, "filterRadius": { "v": 20 } },
                             { "objType": "BlurEffect", "visible": { "v": 1 }, "blendMode": { "v": "PreMulAlpha" }, "color": { "v": -16777216 }, "sourceCompositionIndex": { "v": 1 } },
+                            { "objType": "Image", "visible": { "v": 1 }, "position": { "v": "0.68 0.50" }, "scale": { "v": "1.0 1.0" }, "rotation": { "v": 0 }, "customImage": { "v": "composition:2" } },
+                            { "objType": "Image", "visible": { "v": 1 }, "position": { "v": "0.32 0.50" }, "scale": { "v": "1.0 1.0" }, "rotation": { "v": 180 }, "customImage": { "v": "composition:2" } },
                             { "objType": "Text", "visible": { "v": 1 }, "position": { "v": "0.015 0.92" }, "scale": { "v": "0.5 0.5" }, "text": { "v": "NHAC TET 2027" }, "fontSize": { "v": 61 }, "color": { "v": -1 } }
                           ]
                         },
                         {
                           "elements": [
-                            { "objType": "Bars", "visible": { "v": 1 }, "position": { "v": "0.5 0.63" }, "scale": { "v": "2.0 2.0" }, "audioProviderIndex": { "v": 1 }, "ShapePath": { "v": "HorizontalLine" }, "Segment1": { "v": "Line", "colorFrom": { "v": -1 } }, "Segment2": { "v": "Line", "colorFrom": { "v": -1 } } }
+                            { "objType": "Bars", "visible": { "v": 1 }, "position": { "v": "0.5 0.63" }, "scale": { "v": "2.0 2.0" }, "heightScale": { "v": 3 }, "audioProviderIndex": { "v": 1 }, "ShapePath": { "v": "HorizontalLine" }, "Segment1": { "v": "Line", "colorFrom": { "v": -1 }, "barHeightMultiplier": { "v": 1 } }, "Segment2": { "v": "Line", "colorFrom": { "v": -1 }, "barHeightMultiplier": { "v": -1 } } },
+                            { "objType": "Bars", "visible": { "v": 1 }, "position": { "v": "0.6 0.63" }, "scale": { "v": "2.0 2.0" }, "heightScale": { "v": 3 }, "audioProviderIndex": { "v": 1 }, "ShapePath": { "v": "HorizontalLine" }, "Segment1": { "v": "Line", "colorFrom": { "v": -1 }, "barHeightMultiplier": { "v": 1 } }, "Segment2": { "v": "Line", "colorFrom": { "v": -1 }, "barHeightMultiplier": { "v": -1 } } }
+                          ]
+                        },
+                        {
+                          "elements": [
+                            { "objType": "Bars", "visible": { "v": 1 }, "position": { "v": "0.5 0.5" }, "scale": { "v": "0.5 0.5" }, "rotation": { "v": 90 }, "audioProviderIndex": { "v": 1 }, "ShapePath": { "v": "HorizontalLine" }, "Segment1": { "v": "Bars", "colorFrom": { "v": -1 } } }
                           ]
                         }
                       ]
@@ -126,11 +134,12 @@ public sealed class Wave6And7Tests
             ExternalConversionResult lineRes = ExternalProjectConverter.ConvertFile(lineViz);
             Assert.True(lineRes.Success);
             Assert.DoesNotContain(lineRes.ConvertedProject!.Tracks, t => t.Type == TrackType.Effect); // Black PreMulAlpha shadow does NOT blow out canvas with white Glow!
-            Clip ribbon = lineRes.ConvertedProject.Tracks.Single(t => t.Type == TrackType.Visualizer).Clips[0];
-            Assert.Equal(VisualizerStyle.Waveform, ribbon.Visualizer!.Style);
-            Assert.True(ribbon.Visualizer.Mirrored);
-            Assert.Equal(0.5, ribbon.Transform!.X.Value, 2);
-            Assert.Equal(0.63, ribbon.Transform.Y.Value, 2);
+            List<Clip> vizClips = lineRes.ConvertedProject.Tracks.Where(t => t.Type == TrackType.Visualizer).Select(t => t.Clips[0]).ToList();
+            Assert.Equal(4, vizClips.Count); // 2 staggered silk ribbons + 2 mirrored vertical 90°/270° twin bars!
+            Assert.Contains(vizClips, c => c.Visualizer!.Style == VisualizerStyle.Waveform && c.Visualizer.LinearFrequency && c.Visualizer.Mirrored && Math.Abs(c.Transform!.X.Value - 0.5) < 0.02);
+            Assert.Contains(vizClips, c => c.Visualizer!.Style == VisualizerStyle.Waveform && Math.Abs(c.Transform!.X.Value - 0.6) < 0.02);
+            Assert.Contains(vizClips, c => c.Visualizer!.Style == VisualizerStyle.Spectrum && Math.Abs(c.Transform!.X.Value - 0.68) < 0.02 && Math.Abs(c.Transform.Rotation.Value - 90.0) < 0.1);
+            Assert.Contains(vizClips, c => c.Visualizer!.Style == VisualizerStyle.Spectrum && Math.Abs(c.Transform!.X.Value - 0.32) < 0.02 && Math.Abs(c.Transform.Rotation.Value - 270.0) < 0.1);
             Clip title = lineRes.ConvertedProject.Tracks.Single(t => t.Type == TrackType.Text).Clips[0];
             Assert.Equal(TextAlignment.Left, title.Text!.Alignment);
             Assert.Equal(1.0, title.Transform!.Scale.Value, 2);

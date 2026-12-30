@@ -486,6 +486,10 @@ pub struct VisualizerConfig {
     #[serde(default)]
     pub mirrored: bool,
     #[serde(default)]
+    pub flip_input: bool,
+    #[serde(default)]
+    pub linear_frequency: bool,
+    #[serde(default)]
     pub radius: Option<f64>,
     #[serde(default)]
     pub baseline: Option<f64>,

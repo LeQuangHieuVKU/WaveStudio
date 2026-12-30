@@ -135,21 +135,36 @@ public static class ExternalProjectConverter
         int HigherHz,
         bool Mirrored,
         double Smooth,
-        int FilterRadius);
+        int FilterRadius,
+        double OutputMultiplier,
+        bool LinearFrequency);
 
-    private readonly record struct AveeParentTransform(double CenterX, double CenterY, double BoxW, double BoxH)
+    private readonly record struct AveeParentTransform(double CenterX, double CenterY, double BoxW, double BoxH, double RotationDeg)
     {
-        public static AveeParentTransform Identity => new(0.5, 0.5, 1.0, 1.0);
+        public static AveeParentTransform Identity => new(0.5, 0.5, 1.0, 1.0, 0.0);
 
-        public AveeParentTransform Compose(double localX, double localY, double localSx, double localSy)
+        public AveeParentTransform Compose(double localX, double localY, double localSx, double localSy, double localRotDeg = 0.0)
         {
             // Avee uses 0.0 on one axis to mean "aspect-locked square box" on a 16:9 canvas (9/16 = 0.5625)
             double childW = localSx <= 0.001 && localSy > 0.001 ? localSy * 0.5625 : (localSx <= 0.001 ? 1.0 : Math.Abs(localSx));
             double childH = localSy <= 0.001 && localSx > 0.001 ? localSx : (localSy <= 0.001 ? 1.0 : Math.Abs(localSy));
 
-            double wx = CenterX + (localX - 0.5) * BoxW;
-            double wy = CenterY + (localY - 0.5) * BoxH;
-            return new AveeParentTransform(wx, wy, BoxW * childW, BoxH * childH);
+            double dx = (localX - 0.5) * BoxW;
+            double dy = (localY - 0.5) * BoxH;
+            if (Math.Abs(RotationDeg) > 0.01)
+            {
+                double rad = RotationDeg * Math.PI / 180.0;
+                double c = Math.Cos(rad);
+                double s = Math.Sin(rad);
+                double rx = dx * c - dy * s;
+                double ry = dx * s + dy * c;
+                dx = rx;
+                dy = ry;
+            }
+            double wx = CenterX + dx;
+            double wy = CenterY + dy;
+            double rot = ((RotationDeg + localRotDeg) % 360.0 + 360.0) % 360.0;
+            return new AveeParentTransform(wx, wy, BoxW * childW, BoxH * childH, rot);
         }
 
         public double EffectiveUniformScale => Math.Clamp(Math.Min(BoxW, BoxH), 0.05, 3.0);
@@ -197,7 +212,7 @@ public static class ExternalProjectConverter
 
             // 2. Flatten composition graph starting from compositions[0] (master output) in exact bottom-to-top Z-order
             HashSet<int> visitedComps = [];
-            HashSet<int> expandedComps = [];
+            HashSet<(int Comp, int X, int Y, int W, int H, int Rot)> expandedComps = [];
             FlattenAveeComposition(
                 compositions,
                 compIndex: 0,
@@ -223,7 +238,7 @@ public static class ExternalProjectConverter
             {
                 for (int ci = 1; ci < compositions.Count; ci++)
                 {
-                    if (expandedComps.Contains(ci)) continue;
+                    if (expandedComps.Any(k => k.Comp == ci)) continue;
                     FlattenAveeComposition(
                         compositions,
                         ci,
@@ -301,12 +316,14 @@ public static class ExternalProjectConverter
                 string sp = ReadAveeString(el, "sampleProvider") ?? "Spectrum2";
                 bool isWave = sp.Contains("Waveform", StringComparison.OrdinalIgnoreCase);
                 int count = Math.Clamp(ReadAveeInt(el, "sampleOutCount", 64), 8, 256);
-                int low = Math.Clamp((int)Math.Round(ReadAveeDouble(el, "lowerHz", 30.0)), 20, 10000);
+                int low = Math.Clamp((int)Math.Floor(ReadAveeDouble(el, "lowerHz", 30.0)), 0, 10000);
                 int high = Math.Clamp((int)Math.Round(ReadAveeDouble(el, "higherHz", 12000.0)), Math.Max(low + 20, 100), 22000);
                 bool mirror = ReadAveeInt(el, "mirrorSamples", 0) != 0;
                 int filterRadius = ReadAveeInt(el, "filterRadius", 2);
                 double smooth = Math.Clamp(ReadAveeDouble(el, "smooth", 1.5) / 3.2 + (filterRadius >= 10 ? 0.25 : 0.0), 0.35, 0.94);
-                list.Add(new AveeAudioProviderSpec(isWave, count, low, high, mirror, smooth, filterRadius));
+                double outMult = Math.Clamp(ReadAveeDouble(el, "outputMultiplier", 0.25), 0.05, 3.0);
+                bool linearHz = ReadAveeDouble(el, "hzLinearFactor", 0.0) >= 0.5;
+                list.Add(new AveeAudioProviderSpec(isWave, count, low, high, mirror, smooth, filterRadius, outMult, linearHz));
             }
         }
         return list;
@@ -316,7 +333,7 @@ public static class ExternalProjectConverter
         List<JsonElement> compositions,
         int compIndex,
         HashSet<int> activeStack,
-        HashSet<int> expandedComps,
+        HashSet<(int Comp, int X, int Y, int W, int H, int Rot)> expandedComps,
         List<AveeAudioProviderSpec> audioProviders,
         Dictionary<string, ExtractedVizAsset>? extractedAssets,
         Dictionary<string, MediaAsset> createdAssetsByEntry,
@@ -331,8 +348,16 @@ public static class ExternalProjectConverter
         AveeParentTransform parentTransform,
         ImageFilterSettings? parentFilter)
     {
-        // Expand each Avee pre-composition AT MOST ONCE in painter's order (avoids duplicating Bars/Images referenced by multiple Blur/MotionBlur passes)
-        if (compIndex < 0 || compIndex >= compositions.Count || !expandedComps.Add(compIndex))
+        // Deduplicate by (compIndex, quantized world transform): skips duplicate BlurEffect passes at the
+        // same transform while preserving mirrored twin placements (e.g. left x=0.32 rot=180 + right x=0.68 rot=0)!
+        var placementKey = (
+            compIndex,
+            (int)Math.Round(parentTransform.CenterX * 50.0),
+            (int)Math.Round(parentTransform.CenterY * 50.0),
+            (int)Math.Round(parentTransform.BoxW * 20.0),
+            (int)Math.Round(parentTransform.BoxH * 20.0),
+            ((int)Math.Round(parentTransform.RotationDeg) % 360 + 360) % 360);
+        if (compIndex < 0 || compIndex >= compositions.Count || activeStack.Contains(compIndex) || !expandedComps.Add(placementKey))
         {
             return;
         }
@@ -365,7 +390,8 @@ public static class ExternalProjectConverter
 
                 (double lx, double ly) = ReadAveeVec2(el, "position", 0.5, 0.5);
                 (double lsx, double lsy) = ReadAveeVec2(el, "scale", 1.0, 1.0);
-                AveeParentTransform composed = parentTransform.Compose(lx, ly, lsx, lsy);
+                double lrot = ReadAveeDouble(el, "rotation", 0.0);
+                AveeParentTransform composed = parentTransform.Compose(lx, ly, lsx, lsy, lrot);
 
                 // Check if this element references a child pre-composition (`composition:N` or `sourceCompositionIndex`)
                 string? customImage = ReadAveeString(el, "customImage");
@@ -499,10 +525,12 @@ public static class ExternalProjectConverter
     {
         (double localPx, double localPy) = ReadAveeVec2(el, "position", 0.5, 0.5);
         (double localSx, double localSy) = ReadAveeVec2(el, "scale", 1.0, 1.0);
-        AveeParentTransform world = parentTransform.Compose(localPx, localPy, localSx, localSy);
+        double localRot = ReadAveeDouble(el, "rotation", 0.0);
+        AveeParentTransform world = parentTransform.Compose(localPx, localPy, localSx, localSy, localRot);
         double px = Math.Clamp(world.CenterX, 0.02, 0.98);
         double py = Math.Clamp(world.CenterY, 0.02, 0.98);
         double normScale = world.EffectiveUniformScale;
+        double worldRotDeg = world.RotationDeg;
         bool hasBeatScale = HasAveeBeatMeasure(el, "measureScale");
         bool hasBeatShake = HasAveeBeatMeasure(el, "MeasurePos");
 
@@ -620,21 +648,47 @@ public static class ExternalProjectConverter
 
             int barCount = ReadAveeInt(el, "barCount", ap?.SampleOutCount ?? 64);
             double barWidthNorm = ReadAveeNestedDouble(el, "Segment1", "barWidth", 0.65);
-            double barThickness = Math.Clamp(barWidthNorm * 7.0, 3.5, 14.0);
-            double heightScale = Math.Abs(ReadAveeDouble(el, "heightScale", 1.2));
-            double intensity = isLineRibbon
-                ? Math.Clamp(heightScale * 0.35, 0.70, 1.15)
-                : Math.Clamp(heightScale * 0.48, 0.55, 1.45);
-            double smoothing = Math.Clamp(ap?.Smooth ?? (isLineRibbon ? 0.86 : 0.72), isLineRibbon ? 0.74 : 0.58, 0.94);
+            double barThickness = Math.Clamp(barWidthNorm * 7.0, 3.0, 14.0);
+            double barGap = Math.Clamp((1.0 - Math.Clamp(barWidthNorm, 0.15, 0.98)) * 5.0, 0.5, 4.5);
+            double heightScale = ReadAveeDouble(el, "heightScale", 1.2);
+            double barHeightMult = ReadAveeNestedDouble(el, "Segment1", "barHeightMultiplier", 1.0);
+            double effectiveSignedHeight = heightScale * barHeightMult;
+            bool flipInput = ReadAveeInt(el, "flipInput", 0) != 0;
 
-            // For edge-to-edge Avee horizontal lines (`scale >= 1.5`), center X at 0.5 so ribbon spans 100% width cleanly
-            double vizX = isLineRibbon && Math.Max(localSx, localSy) >= 1.5 ? 0.5 : px;
-            double clampedY = Math.Clamp(py, 0.14, 0.86);
+            // Calibrate Avee gain using `heightScale * barHeightMultiplier * AudioProvider.outputMultiplier`
+            double rawGain = Math.Abs(effectiveSignedHeight) * (ap?.OutputMultiplier ?? 0.25);
+            double intensity = isLineRibbon
+                ? Math.Clamp(0.24 + Math.Sqrt(rawGain) * 0.95, 0.30, 1.15)
+                : Math.Clamp(0.32 + Math.Sqrt(rawGain) * 1.05, 0.35, 1.35);
+            double smoothing = Math.Clamp(ap?.Smooth ?? (isLineRibbon ? 0.86 : 0.72), isLineRibbon ? 0.74 : 0.52, 0.94);
+
+            // Exact Avee orientation: preserve rotation (90° vertical bars, 180° inverted mirror waves).
+            // A negative single-segment height grows downward == 180° rotation + flipInput toggle!
+            double finalRotDeg = worldRotDeg;
+            if (!hasDualMirroredRibbon && effectiveSignedHeight < -0.001)
+            {
+                finalRotDeg = (finalRotDeg + 180.0) % 360.0;
+                flipInput = !flipInput;
+            }
+            if (Math.Abs(finalRotDeg) < 0.01 || Math.Abs(finalRotDeg - 360.0) < 0.01)
+            {
+                finalRotDeg = 0.0;
+            }
+
+            // Preserve Avee dual-offset silk ribbon X (e.g. 0.50 & 0.60 in visualizer_23.viz) & edge Y (e.g. 1.0 -> 0.98)
+            double vizX = px;
+            double clampedY = Math.Clamp(py, 0.02, 0.98);
+            double transformScale = style switch
+            {
+                VisualizerStyle.Waveform => Math.Clamp(world.BoxW * 0.60, 0.35, 1.25),
+                VisualizerStyle.Spectrum => Math.Clamp(world.BoxW * 0.85, 0.28, 1.15),
+                _ => 1.0
+            };
             double vizSize = style switch
             {
                 VisualizerStyle.Circle => Math.Clamp(normScale * 0.72, 0.26, 0.72),
-                VisualizerStyle.Waveform => 0.26, // Elegant ~280px ribbon envelope height matching Avee Line waves!
-                _ => Math.Clamp(normScale * 0.85, 0.28, 0.95)
+                VisualizerStyle.Waveform => 0.24,
+                _ => Math.Clamp(0.38 * Math.Clamp(world.BoxH / Math.Max(world.BoxW, 0.2), 0.5, 1.5), 0.20, 0.52)
             };
 
             string label = !string.IsNullOrWhiteSpace(elemName) && !elemName.Equals("Bars/Segments", StringComparison.OrdinalIgnoreCase)
@@ -646,6 +700,9 @@ public static class ExternalProjectConverter
                     _ => "VIZ Spectrum"
                 };
 
+            Transform2D vizTr = BuildTransform(vizX, clampedY, transformScale, hasBeatScale);
+            vizTr.Rotation = ModulatedFloat.From(finalRotDeg);
+
             Clip clip = new()
             {
                 Id = $"clp_{Guid.NewGuid():N}",
@@ -654,7 +711,7 @@ public static class ExternalProjectConverter
                 DurationUs = durationUs,
                 SourceOutUs = durationUs,
                 TimingBehavior = TimingBehavior.FullTrack,
-                Transform = BuildTransform(vizX, clampedY, 1.0, hasBeatScale),
+                Transform = vizTr,
                 Visualizer = new VisualizerPayload
                 {
                     Style = style,
@@ -663,11 +720,13 @@ public static class ExternalProjectConverter
                     Size = vizSize,
                     BarCount = Math.Clamp(barCount, 16, 128),
                     BarThickness = barThickness,
-                    BarGap = 2.0,
-                    LineThickness = 2.6,
+                    BarGap = barGap,
+                    LineThickness = 2.2,
                     Amplitude = 0.9,
-                    CornerRadius = seg1Type.Contains("Round", StringComparison.OrdinalIgnoreCase) ? 4.0 : 2.0,
+                    CornerRadius = seg1Type.Contains("Round", StringComparison.OrdinalIgnoreCase) ? 6.0 : 0.5,
                     Mirrored = hasDualMirroredRibbon || (ap?.Mirrored ?? false),
+                    FlipInput = flipInput,
+                    LinearFrequency = ap?.LinearFrequency ?? false,
                     FrequencyMinHz = ap?.LowerHz ?? 30,
                     FrequencyMaxHz = ap?.HigherHz ?? 12000,
                     Smoothing = smoothing,
