@@ -1635,29 +1635,7 @@ impl UnifiedCompositor {
         target_width: u32,
         target_height: u32,
     ) -> Option<&crate::text::CachedTextEntry> {
-        let scaled_font_size =
-            (scale_by_short_edge(cfg.font_size.max(4.0), target_width, target_height) as f32)
-                .max(6.0);
-        let color_rgba = parse_hex_rgba_u8_for_lookup(&cfg.color);
-        let weight = match cfg.font_weight {
-            wavestudio_core::TextWeight::Regular => 0,
-            wavestudio_core::TextWeight::Medium => 1,
-            wavestudio_core::TextWeight::SemiBold => 2,
-            wavestudio_core::TextWeight::Bold => 3,
-        };
-        let alignment = match cfg.alignment {
-            wavestudio_core::TextAlignment::Left => 0,
-            wavestudio_core::TextAlignment::Center => 1,
-            wavestudio_core::TextAlignment::Right => 2,
-        };
-        self.text_rasterizer.get_cached(
-            &cfg.content,
-            &cfg.font_family,
-            scaled_font_size.to_bits(),
-            weight,
-            alignment,
-            color_rgba,
-        )
+        self.text_rasterizer.get_cached(cfg, target_width, target_height)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2124,10 +2102,6 @@ impl UnifiedCompositor {
             }
         }
     }
-}
-
-fn parse_hex_rgba_u8_for_lookup(hex: &str) -> [u8; 4] {
-    crate::color::parse_hex_rgba_u8(hex)
 }
 
 fn create_single_uniform_bgl(device: &wgpu::Device, label: &str) -> wgpu::BindGroupLayout {

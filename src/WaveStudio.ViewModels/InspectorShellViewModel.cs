@@ -82,7 +82,72 @@ public sealed partial class InspectorShellViewModel : ObservableObject
     [ObservableProperty] private string _audioModulationTarget = "Scale";
     [ObservableProperty] private string _audioModulationSource = "None";
     [ObservableProperty] private double _audioModulationAmount = 0.25;
-    public IReadOnlyList<string> AvailableFontFamilies { get; } = ["Segoe UI", "Segoe UI Variable Display", "Cascadia Mono", "Consolas", "Arial", "Impact"];
+    private static readonly string[] CuratedMusicFonts =
+    [
+        "Anton",
+        "Bebas Neue",
+        "Montserrat",
+        "Oswald",
+        "Be Vietnam Pro",
+        "Chakra Petch",
+        "Poppins",
+        "Barlow Condensed",
+        "Bangers",
+        "Playfair Display",
+        "Dancing Script",
+        "Pacifico",
+        "Impact",
+        "Arial Black",
+        "Segoe UI Black",
+        "Bahnschrift",
+        "Franklin Gothic Heavy",
+        "Roboto",
+        "Segoe UI",
+        "Segoe UI Variable Display",
+        "Calibri",
+        "Candara",
+        "Trebuchet MS",
+        "Verdana",
+        "Arial",
+        "Georgia",
+        "Cambria",
+        "Constantia",
+        "Times New Roman",
+        "Gabriola",
+        "Cascadia Mono",
+        "Consolas"
+    ];
+
+    private static IReadOnlyList<string> s_availableFontFamilies = CuratedMusicFonts;
+
+    public static void RegisterSystemFonts(IEnumerable<string> installedFontFamilies)
+    {
+        HashSet<string> installed = new(installedFontFamilies.Where(f => !string.IsNullOrWhiteSpace(f)).Select(f => f.Trim()), StringComparer.OrdinalIgnoreCase);
+        List<string> merged = [];
+        HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+
+        // Pin curated popular music-visualizer fonts that are installed first (plus standard Windows defaults)
+        foreach (string font in CuratedMusicFonts)
+        {
+            if ((installed.Count == 0 || installed.Contains(font)) && seen.Add(font))
+            {
+                merged.Add(font);
+            }
+        }
+
+        // Append all remaining installed Windows/Vietnamese fonts (UTM, SVN, iCiel, Google Fonts, etc.)
+        foreach (string font in installed.OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
+        {
+            if (seen.Add(font))
+            {
+                merged.Add(font);
+            }
+        }
+
+        s_availableFontFamilies = merged.Count > 0 ? merged : CuratedMusicFonts;
+    }
+
+    public IReadOnlyList<string> AvailableFontFamilies => s_availableFontFamilies;
 
     public ObservableCollection<EffectTargetTrackOption> AvailableTargetTracks { get; } = [];
 
@@ -218,8 +283,15 @@ public sealed partial class InspectorShellViewModel : ObservableObject
     [ObservableProperty] private string _textFontFamily = "Segoe UI";
     [ObservableProperty] private double _textFontSize = 42.0;
     [ObservableProperty] private TextFontWeight _textFontWeight = TextFontWeight.SemiBold;
+    [ObservableProperty] private bool _textIsBold;
+    [ObservableProperty] private bool _textIsItalic;
+    [ObservableProperty] private bool _textUppercase;
     [ObservableProperty] private TextAlignment _textAlignment = TextAlignment.Center;
     [ObservableProperty] private string _textColor = "#FFFFFF";
+    [ObservableProperty] private double _textStrokeWidthPx;
+    [ObservableProperty] private string _textStrokeColor = "#000000";
+    [ObservableProperty] private bool _textShadowEnabled;
+    [ObservableProperty] private string _textShadowColor = "#000000";
 
     public bool IsEmpty => ContextKind == InspectorContextKind.None;
     public bool IsProjectSettings => ContextKind == InspectorContextKind.ProjectSettings;
@@ -525,8 +597,15 @@ public sealed partial class InspectorShellViewModel : ObservableObject
             TextFontFamily = txt.FontFamily;
             TextFontSize = txt.FontSize;
             TextFontWeight = txt.FontWeight;
+            TextIsBold = txt.FontWeight == TextFontWeight.Bold;
+            TextIsItalic = txt.IsItalic;
+            TextUppercase = txt.Uppercase;
             TextAlignment = txt.Alignment;
             TextColor = txt.Color;
+            TextStrokeWidthPx = Math.Round(txt.StrokeWidthPx, 1);
+            TextStrokeColor = txt.StrokeColor;
+            TextShadowEnabled = txt.ShadowEnabled;
+            TextShadowColor = txt.ShadowColor;
         }
     }
 
@@ -682,7 +761,26 @@ public sealed partial class InspectorShellViewModel : ObservableObject
     partial void OnBassPulseBandChanged(FrequencyBand value) { if (!_syncingFromModel) CommitEffectProperties(); }
     partial void OnBeatFlashBlendModeChanged(EffectBlendMode value) { if (!_syncingFromModel) CommitEffectProperties(); }
     partial void OnTextFontFamilyChanged(string value) { if (!_syncingFromModel) CommitTextProperties(); }
-    partial void OnTextFontWeightChanged(TextFontWeight value) { if (!_syncingFromModel) CommitTextProperties(); }
+    partial void OnTextFontWeightChanged(TextFontWeight value)
+    {
+        if (!_syncingFromModel)
+        {
+            _syncingFromModel = true;
+            TextIsBold = value == TextFontWeight.Bold;
+            _syncingFromModel = false;
+            CommitTextProperties();
+        }
+    }
+    partial void OnTextIsBoldChanged(bool value)
+    {
+        if (!_syncingFromModel)
+        {
+            TextFontWeight = value ? TextFontWeight.Bold : TextFontWeight.Regular;
+        }
+    }
+    partial void OnTextIsItalicChanged(bool value) { if (!_syncingFromModel) CommitTextProperties(); }
+    partial void OnTextUppercaseChanged(bool value) { if (!_syncingFromModel) CommitTextProperties(); }
+    partial void OnTextShadowEnabledChanged(bool value) { if (!_syncingFromModel) CommitTextProperties(); }
     partial void OnTextAlignmentChanged(TextAlignment value) { if (!_syncingFromModel) CommitTextProperties(); }
 
     // --- Explicit Commit Methods (1 Atomic Undo per Drag/Commit) ---
@@ -905,11 +1003,17 @@ public sealed partial class InspectorShellViewModel : ObservableObject
         {
             c.Text ??= new TextPayload();
             c.Text.Content = TextContent;
-            c.Text.FontFamily = string.IsNullOrWhiteSpace(TextFontFamily) ? "Segoe UI" : TextFontFamily;
+            c.Text.FontFamily = string.IsNullOrWhiteSpace(TextFontFamily) ? "Segoe UI" : TextFontFamily.Trim();
             c.Text.FontSize = Math.Clamp(TextFontSize, 8.0, 240.0);
             c.Text.FontWeight = TextFontWeight;
+            c.Text.IsItalic = TextIsItalic;
+            c.Text.Uppercase = TextUppercase;
             c.Text.Alignment = TextAlignment;
             c.Text.Color = TextColor;
+            c.Text.StrokeWidthPx = Math.Clamp(TextStrokeWidthPx, 0.0, 12.0);
+            c.Text.StrokeColor = string.IsNullOrWhiteSpace(TextStrokeColor) ? "#000000" : TextStrokeColor;
+            c.Text.ShadowEnabled = TextShadowEnabled;
+            c.Text.ShadowColor = string.IsNullOrWhiteSpace(TextShadowColor) ? "#000000" : TextShadowColor;
         }));
 
         _onProjectMutated?.Invoke();

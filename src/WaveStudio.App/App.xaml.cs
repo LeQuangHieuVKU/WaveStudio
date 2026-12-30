@@ -29,6 +29,25 @@ public partial class App : Application
         ConfigureLogging();
         Log.Information("WaveStudio starting up (PID={ProcessId}).", Environment.ProcessId);
 
+        // Register bundled OFL music-video fonts + all installed Windows/Vietnamese fonts for the Text Inspector
+        List<string> discoveredFonts = [];
+        string bundledFontsDir = Path.Combine(AppContext.BaseDirectory, "Assets", "Fonts");
+        if (Directory.Exists(bundledFontsDir))
+        {
+            foreach (System.Windows.Media.FontFamily family in System.Windows.Media.Fonts.GetFontFamilies(bundledFontsDir))
+            {
+                foreach (string name in family.FamilyNames.Values)
+                {
+                    if (!string.IsNullOrWhiteSpace(name))
+                    {
+                        discoveredFonts.Add(name);
+                    }
+                }
+            }
+        }
+        discoveredFonts.AddRange(System.Windows.Media.Fonts.SystemFontFamilies.Select(f => f.Source));
+        InspectorShellViewModel.RegisterSystemFonts(discoveredFonts);
+
         DispatcherUnhandledException += (_, args) =>
         {
             Log.Error(args.Exception, "Unhandled WPF dispatcher exception.");

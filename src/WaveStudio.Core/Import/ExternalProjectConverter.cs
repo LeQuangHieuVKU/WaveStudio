@@ -728,7 +728,9 @@ public static class ExternalProjectConverter
                     FontSize = fontSize,
                     FontWeight = TextFontWeight.Bold,
                     Alignment = align,
-                    Color = color
+                    Color = color,
+                    ShadowEnabled = true,
+                    ShadowColor = "#000000"
                 }
             });
             converted.Add($"Text -> '{cleanText}'");

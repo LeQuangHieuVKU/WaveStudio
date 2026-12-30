@@ -606,6 +606,10 @@ pub enum TextAlignment {
     Right,
 }
 
+fn default_black() -> String {
+    "#000000".to_owned()
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TextConfig {
@@ -618,9 +622,21 @@ pub struct TextConfig {
     #[serde(default)]
     pub font_weight: TextWeight,
     #[serde(default)]
+    pub is_italic: bool,
+    #[serde(default)]
+    pub uppercase: bool,
+    #[serde(default)]
     pub alignment: TextAlignment,
     #[serde(default = "default_white")]
     pub color: String,
+    #[serde(default)]
+    pub stroke_width_px: f64,
+    #[serde(default = "default_black")]
+    pub stroke_color: String,
+    #[serde(default)]
+    pub shadow_enabled: bool,
+    #[serde(default = "default_black")]
+    pub shadow_color: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

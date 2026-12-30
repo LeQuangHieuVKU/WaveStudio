@@ -328,8 +328,42 @@
                                  LostKeyboardFocus="OnTextLostFocus"
                                  Margin="0,0,0,8" />
                         <TextBlock Text="Font Family" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
-                        <ComboBox ItemsSource="{Binding Inspector.AvailableFontFamilies}" SelectedItem="{Binding Inspector.TextFontFamily}" Margin="0,0,0,8" />
-                        <controls:LabeledScrubSlider Label="Font Size" Minimum="8" Maximum="200" Step="1" DecimalPlaces="0" UnitSuffix="px" Value="{Binding Inspector.TextFontSize, Mode=TwoWay}" ValueCommitted="OnTextCommitted" />
+                        <ComboBox ItemsSource="{Binding Inspector.AvailableFontFamilies}"
+                                  SelectedItem="{Binding Inspector.TextFontFamily}"
+                                  Text="{Binding Inspector.TextFontFamily, UpdateSourceTrigger=LostFocus}"
+                                  IsEditable="True"
+                                  IsTextSearchEnabled="True"
+                                  Margin="0,0,0,8" />
+
+                        <!-- Quick Style Toggles: Bold / Italic / UPPERCASE / Drop Shadow -->
+                        <WrapPanel Margin="0,0,0,8">
+                            <ToggleButton Style="{DynamicResource Button.Toggle}"
+                                          IsChecked="{Binding Inspector.TextIsBold}"
+                                          ToolTip="Bold"
+                                          Width="34" Height="26" Margin="0,0,4,0">
+                                <TextBlock Text="B" FontWeight="Bold" VerticalAlignment="Center" />
+                            </ToggleButton>
+                            <ToggleButton Style="{DynamicResource Button.Toggle}"
+                                          IsChecked="{Binding Inspector.TextIsItalic}"
+                                          ToolTip="Italic"
+                                          Width="34" Height="26" Margin="0,0,4,0">
+                                <TextBlock Text="I" FontStyle="Italic" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            </ToggleButton>
+                            <ToggleButton Style="{DynamicResource Button.Toggle}"
+                                          IsChecked="{Binding Inspector.TextUppercase}"
+                                          ToolTip="Uppercase (ALL CAPS)"
+                                          Width="40" Height="26" Margin="0,0,4,0">
+                                <TextBlock Text="AA" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            </ToggleButton>
+                            <ToggleButton Style="{DynamicResource Button.Toggle}"
+                                          IsChecked="{Binding Inspector.TextShadowEnabled}"
+                                          ToolTip="Drop Shadow"
+                                          Padding="8,0" Height="26">
+                                <TextBlock Text="Shadow" VerticalAlignment="Center" />
+                            </ToggleButton>
+                        </WrapPanel>
+
+                        <controls:LabeledScrubSlider Label="Font Size" Minimum="8" Maximum="240" Step="1" DecimalPlaces="0" UnitSuffix="px" Value="{Binding Inspector.TextFontSize, Mode=TwoWay}" ValueCommitted="OnTextCommitted" />
                         <Grid Margin="0,6,0,8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
@@ -345,8 +379,17 @@
                                 <ComboBox ItemsSource="{Binding Inspector.AvailableTextAlignments}" SelectedItem="{Binding Inspector.TextAlignment}" />
                             </StackPanel>
                         </Grid>
-                        <TextBlock Text="Color" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
-                        <controls:ColorSwatchPicker HexColor="{Binding Inspector.TextColor, Mode=TwoWay}" ColorCommitted="OnTextColorCommitted" LostKeyboardFocus="OnTextLostFocus" />
+                        <TextBlock Text="Text Color" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                        <controls:ColorSwatchPicker HexColor="{Binding Inspector.TextColor, Mode=TwoWay}" ColorCommitted="OnTextColorCommitted" LostKeyboardFocus="OnTextLostFocus" Margin="0,0,0,8" />
+
+                        <controls:LabeledScrubSlider Label="Outline / Stroke" Minimum="0" Maximum="10" Step="0.5" DecimalPlaces="1" UnitSuffix="px" Value="{Binding Inspector.TextStrokeWidthPx, Mode=TwoWay}" ValueCommitted="OnTextCommitted" />
+                        <TextBlock Text="Outline Color" Style="{DynamicResource Type.Label}" Margin="0,6,0,4" />
+                        <controls:ColorSwatchPicker HexColor="{Binding Inspector.TextStrokeColor, Mode=TwoWay}" ColorCommitted="OnTextColorCommitted" LostKeyboardFocus="OnTextLostFocus" Margin="0,0,0,8" />
+
+                        <StackPanel Visibility="{Binding Inspector.TextShadowEnabled, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="Shadow Color" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
+                            <controls:ColorSwatchPicker HexColor="{Binding Inspector.TextShadowColor, Mode=TwoWay}" ColorCommitted="OnTextColorCommitted" LostKeyboardFocus="OnTextLostFocus" />
+                        </StackPanel>
                     </StackPanel>
                 </controls:InspectorSectionControl>
 

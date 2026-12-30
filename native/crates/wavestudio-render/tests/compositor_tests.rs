@@ -134,8 +134,14 @@ fn make_text_clip(id: &str, content: &str, y_norm: f64, font_size: f64) -> Clip 
             font_family: "Segoe UI".to_owned(),
             font_size,
             font_weight: TextWeight::Bold,
+            is_italic: false,
+            uppercase: false,
             alignment: TextAlignment::Center,
             color: "#FFFFFF".to_owned(),
+            stroke_width_px: 0.0,
+            stroke_color: "#000000".to_owned(),
+            shadow_enabled: false,
+            shadow_color: "#000000".to_owned(),
         }),
         image_filter: None,
     }
@@ -1067,4 +1073,75 @@ fn visualizer_honors_hz_range_and_spatial_smoothing_deterministically() {
     let high_lit = high_preview.chunks_exact(4).filter(|p| p[2] > 40).count();
     assert!(bass_lit > high_lit + 50, "30-350Hz range must respond strongly to bass bin while 4k-12kHz stays quiet (bass={bass_lit}, high={high_lit})");
     assert_eq!(fnv1a_hash(&bass_preview), fnv1a_hash(&bass_export));
+}
+
+#[test]
+fn text_italic_uppercase_stroke_and_shadow_render_deterministically() {
+    let mut comp = UnifiedCompositor::new(AdapterMode::WarpSoftware).unwrap();
+    let w = 480u32;
+    let h = 270u32;
+    let audio = FrameAudioState::default();
+
+    let mut plain_clip = make_text_clip("c_plain", "nhac tet 2027", 0.5, 56.0);
+    plain_clip.text.as_mut().unwrap().font_family = "Impact".to_owned();
+
+    let mut styled_clip = make_text_clip("c_styled", "nhac tet 2027", 0.5, 56.0);
+    if let Some(t) = styled_clip.text.as_mut() {
+        t.font_family = "Impact".to_owned();
+        t.font_weight = TextWeight::Bold;
+        t.is_italic = true;
+        t.uppercase = true;
+        t.color = "#FFFFFF".to_owned();
+        t.stroke_width_px = 4.0;
+        t.stroke_color = "#FF0000".to_owned();
+        t.shadow_enabled = true;
+        t.shadow_color = "#0000FF".to_owned();
+    }
+
+    let proj_plain = empty_project(
+        w,
+        h,
+        vec![Track {
+            id: "t_plain".to_owned(),
+            name: "Plain".to_owned(),
+            track_type: TrackType::Text,
+            z_order: 10,
+            is_visible: true,
+            is_muted: false,
+            is_locked: false,
+            clips: vec![plain_clip],
+        }],
+    );
+    let proj_styled = empty_project(
+        w,
+        h,
+        vec![Track {
+            id: "t_styled".to_owned(),
+            name: "Styled".to_owned(),
+            track_type: TrackType::Text,
+            z_order: 10,
+            is_visible: true,
+            is_muted: false,
+            is_locked: false,
+            clips: vec![styled_clip],
+        }],
+    );
+
+    let mut plain_buf = vec![0u8; (w * h * 4) as usize];
+    let mut styled_preview = vec![0u8; (w * h * 4) as usize];
+    let mut styled_export = vec![0u8; (w * h * 4) as usize];
+
+    comp.render_frame(&proj_plain, 0, &audio, &EmptyMediaProvider, w, h, false, &mut plain_buf).unwrap();
+    comp.render_frame(&proj_styled, 0, &audio, &EmptyMediaProvider, w, h, false, &mut styled_preview).unwrap();
+    comp.render_export_frame(&proj_styled, 0, &audio, &EmptyMediaProvider, w, h, &mut styled_export).unwrap();
+
+    // Styled output must differ from plain text, include white fill + red outline + blue shadow pixels, and match Export 100%.
+    assert_ne!(fnv1a_hash(&plain_buf), fnv1a_hash(&styled_preview));
+    let white_fill = styled_preview.chunks_exact(4).filter(|p| p[0] > 200 && p[1] > 200 && p[2] > 200).count();
+    let red_stroke = styled_preview.chunks_exact(4).filter(|p| p[0] > 160 && p[1] < 40 && p[2] < 40).count();
+    let blue_shadow = styled_preview.chunks_exact(4).filter(|p| p[2] > 80 && p[0] < 40 && p[1] < 40).count();
+    assert!(white_fill > 30, "expected white fill pixels, got {white_fill}");
+    assert!(red_stroke > 30, "expected red outline pixels, got {red_stroke}");
+    assert!(blue_shadow > 10, "expected blue drop-shadow pixels, got {blue_shadow}");
+    assert_eq!(fnv1a_hash(&styled_preview), fnv1a_hash(&styled_export));
 }

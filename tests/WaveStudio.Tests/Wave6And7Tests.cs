@@ -2,9 +2,12 @@ using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Text;
 using WaveStudio.Core.Abstractions;
+using WaveStudio.Core.Commands;
 using WaveStudio.Core.Import;
 using WaveStudio.Core.Models;
+using WaveStudio.Core.Serialization;
 using WaveStudio.Core.Shortcuts;
+using WaveStudio.ViewModels;
 using WaveStudio.ViewModels.Dialogs;
 using Xunit;
 
@@ -244,5 +247,89 @@ public sealed class Wave6And7Tests
         vm.ResetShortcutsCommand.Execute(null);
         Assert.Equal("Space", playRow.GestureText);
         Assert.Null(vm.BuildPreferences().ShortcutOverridesJson);
+    }
+
+    [Fact]
+    public void TextTypography_MusicFontsItalicUppercaseStrokeShadow_CommitRoundTripAndUndo()
+    {
+        InspectorShellViewModel.RegisterSystemFonts(["Anton", "Montserrat", "Be Vietnam Pro", "Impact", "UTM Avo", "SVN-Gilroy", "impact", "Segoe UI"]);
+
+        Project project = Project.CreateDefault("TypographyTest");
+        Track textTrack = new()
+        {
+            Id = "t_text",
+            Name = "Title",
+            Type = TrackType.Text,
+            ZOrder = 10,
+            Clips =
+            [
+                new Clip
+                {
+                    Id = "c_title",
+                    Name = "Title",
+                    Type = TrackType.Text,
+                    DurationUs = 10_000_000,
+                    SourceOutUs = 10_000_000,
+                    Transform = new(),
+                    Text = new TextPayload { Content = "Nhac Tet 2027" }
+                }
+            ]
+        };
+        project.Tracks.Add(textTrack);
+
+        CommandHistory history = new();
+        InspectorShellViewModel inspector = new();
+        inspector.BindProject(project, history, () => { });
+        inspector.SelectClip(textTrack, textTrack.Clips[0]);
+
+        // Curated music fonts pinned at top, custom installed Vietnamese fonts appended & deduplicated
+        Assert.Equal("Anton", inspector.AvailableFontFamilies[0]);
+        Assert.Contains("Montserrat", inspector.AvailableFontFamilies);
+        Assert.Contains("Be Vietnam Pro", inspector.AvailableFontFamilies);
+        Assert.Contains("Impact", inspector.AvailableFontFamilies);
+        Assert.Contains("UTM Avo", inspector.AvailableFontFamilies);
+        Assert.Contains("SVN-Gilroy", inspector.AvailableFontFamilies);
+        Assert.Equal(1, inspector.AvailableFontFamilies.Count(f => string.Equals(f, "Impact", StringComparison.OrdinalIgnoreCase)));
+
+        inspector.TextFontFamily = "UTM Avo";
+        inspector.TextFontSize = 72;
+        inspector.TextIsBold = true;
+        inspector.TextIsItalic = true;
+        inspector.TextUppercase = true;
+        inspector.TextColor = "#FFD700";
+        inspector.TextStrokeWidthPx = 3.5;
+        inspector.TextStrokeColor = "#111111";
+        inspector.TextShadowEnabled = true;
+        inspector.TextShadowColor = "#000000";
+
+        TextPayload committed = textTrack.Clips[0].Text!;
+        Assert.Equal("UTM Avo", committed.FontFamily);
+        Assert.Equal(72, committed.FontSize);
+        Assert.Equal(TextFontWeight.Bold, committed.FontWeight);
+        Assert.True(committed.IsItalic);
+        Assert.True(committed.Uppercase);
+        Assert.Equal("#FFD700", committed.Color);
+        Assert.Equal(3.5, committed.StrokeWidthPx);
+        Assert.Equal("#111111", committed.StrokeColor);
+        Assert.True(committed.ShadowEnabled);
+        Assert.Equal("#000000", committed.ShadowColor);
+
+        // JSON round-trip preserves all typography fields
+        string json = ProjectSerializer.Serialize(project);
+        Project roundTripped = ProjectSerializer.Deserialize(json).Value!;
+        TextPayload rt = roundTripped.Tracks.Single(t => t.Id == "t_text").Clips[0].Text!;
+        Assert.Equal("UTM Avo", rt.FontFamily);
+        Assert.True(rt.IsItalic);
+        Assert.True(rt.Uppercase);
+        Assert.Equal(3.5, rt.StrokeWidthPx);
+        Assert.Equal("#111111", rt.StrokeColor);
+        Assert.True(rt.ShadowEnabled);
+
+        // Undo reverts the last typography edit cleanly
+        Assert.True(history.CanUndo);
+        history.Undo();
+        inspector.RefreshFromProject();
+        Assert.Equal("#000000", textTrack.Clips[0].Text!.ShadowColor);
+        Assert.False(textTrack.Clips[0].Text!.ShadowEnabled);
     }
 }
