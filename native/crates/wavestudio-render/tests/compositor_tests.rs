@@ -1,12 +1,13 @@
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use wavestudio_core::{
-    AspectPreset, CanvasConfig, Clip, EffectBlendMode, EffectConfig, EffectTargeting,
-    EffectTargetingMode, EndBehavior, EngineProjectState, FadeOutCurve, FitMode, FrequencyBand,
-    ImageFilterConfig, ModulatedFloat, TextAlignment, TextConfig, TextWeight, TimeUs,
-    TimingBehavior, Track, TrackType, Transform, VisualizerConfig, VisualizerStyle, WorkArea,
-    CURRENT_SCHEMA_VERSION,
+    AnimationTrack, AnimationValue, AspectPreset, CanvasConfig, Clip, ClipAnimation,
+    EasingDefinition, EasingPreset, EffectBlendMode, EffectConfig, EffectTargeting,
+    EffectTargetingMode, EndBehavior, EngineProjectState, ExtrapolationMode, FadeOutCurve, FitMode,
+    FrequencyBand, ImageFilterConfig, InterpolationMode, Keyframe, ModulatedFloat,
+    PropertyValueType, TextAlignment, TextConfig, TextWeight, TimeUs, TimingBehavior, Track,
+    TrackType, Transform, VisualizerConfig, VisualizerStyle, WorkArea, CURRENT_SCHEMA_VERSION,
 };
 use wavestudio_render::{
     list_dx12_adapters, AdapterMode, EmptyMediaProvider, FrameAudioState, FrameMediaProvider,
@@ -74,6 +75,7 @@ fn make_visualizer_clip(id: &str, style: VisualizerStyle) -> Clip {
             y: ModulatedFloat::constant(0.58),
             scale: ModulatedFloat::constant(1.0),
             opacity: ModulatedFloat::constant(1.0),
+            ..Transform::default()
         }),
         visualizer: Some(VisualizerConfig {
             style,
@@ -100,6 +102,7 @@ fn make_visualizer_clip(id: &str, style: VisualizerStyle) -> Clip {
         effect: None,
         text: None,
         image_filter: None,
+        animation: None,
     }
 }
 
@@ -126,6 +129,7 @@ fn make_text_clip(id: &str, content: &str, y_norm: f64, font_size: f64) -> Clip 
             y: ModulatedFloat::constant(y_norm),
             scale: ModulatedFloat::constant(1.0),
             opacity: ModulatedFloat::constant(1.0),
+            ..Transform::default()
         }),
         visualizer: None,
         effect: None,
@@ -144,6 +148,7 @@ fn make_text_clip(id: &str, content: &str, y_norm: f64, font_size: f64) -> Clip 
             shadow_color: "#000000".to_owned(),
         }),
         image_filter: None,
+        animation: None,
     }
 }
 
@@ -170,6 +175,7 @@ fn make_image_clip(id: &str, fit_mode: FitMode) -> Clip {
         effect: None,
         text: None,
         image_filter: None,
+        animation: None,
     }
 }
 
@@ -318,6 +324,7 @@ fn all_below_bass_pulse_leaves_text_above_unaffected() {
                         }),
                         text: None,
                         image_filter: None,
+                        animation: None,
                     }],
                 },
                 Track {
@@ -476,6 +483,7 @@ fn specific_track_beat_flash_is_alpha_masked_and_isolates_target() {
                         }),
                         text: None,
                         image_filter: None,
+                        animation: None,
                     }],
                 },
             ],
@@ -618,6 +626,7 @@ fn preview_and_export_produce_identical_pixel_hash_at_same_resolution() {
                     }),
                     text: None,
                     image_filter: None,
+                    animation: None,
                 }],
             },
             Track {
@@ -752,6 +761,7 @@ fn effect_respects_timeline_start_end_boundaries() {
         }),
         text: None,
         image_filter: None,
+        animation: None,
     };
 
     let project = empty_project(
@@ -901,6 +911,7 @@ fn particles_glow_and_vignette_render_deterministically_preview_equals_export() 
                     }),
                     text: None,
                     image_filter: None,
+                    animation: None,
                 }],
             },
             Track {
@@ -937,6 +948,7 @@ fn particles_glow_and_vignette_render_deterministically_preview_equals_export() 
                     }),
                     text: None,
                     image_filter: None,
+                    animation: None,
                 }],
             },
         ],
@@ -966,6 +978,7 @@ fn image_designer_filter_blur_grade_and_circular_mask_preview_equals_export() {
         blur_radius_px: 4.0,
         circular_mask: true,
         black_key_alpha: false,
+        ..ImageFilterConfig::default()
     });
 
     let project = empty_project(
@@ -1144,4 +1157,445 @@ fn text_italic_uppercase_stroke_and_shadow_render_deterministically() {
     assert!(red_stroke > 30, "expected red outline pixels, got {red_stroke}");
     assert!(blue_shadow > 10, "expected blue drop-shadow pixels, got {blue_shadow}");
     assert_eq!(fnv1a_hash(&styled_preview), fnv1a_hash(&styled_export));
+}
+
+fn make_kf(
+    time_us: TimeUs,
+    value: AnimationValue,
+    interpolation: InterpolationMode,
+    preset: EasingPreset,
+) -> Keyframe {
+    Keyframe {
+        id: format!("kf_{time_us}"),
+        time_us,
+        value,
+        interpolation,
+        easing: EasingDefinition::from_preset(preset),
+        extra: BTreeMap::new(),
+    }
+}
+
+#[test]
+fn animated_image_affine_transform_hue_and_tint_preview_equals_export() {
+    let mut comp = UnifiedCompositor::new(AdapterMode::WarpSoftware).unwrap();
+    let w = 240u32;
+    let h = 160u32;
+
+    let mut clip = make_image_clip("img_affine", FitMode::Contain);
+    clip.animation = Some(ClipAnimation {
+        tracks: vec![
+            AnimationTrack {
+                id: "t_rot".to_owned(),
+                property_id: "transform.rotation".to_owned(),
+                value_type: PropertyValueType::Float,
+                extrapolation_before: ExtrapolationMode::Hold,
+                extrapolation_after: ExtrapolationMode::Hold,
+                keyframes: vec![
+                    make_kf(0, AnimationValue::float(0.0), InterpolationMode::CubicBezier, EasingPreset::EaseInOut),
+                    make_kf(1_000_000, AnimationValue::float(45.0), InterpolationMode::Linear, EasingPreset::Linear),
+                ],
+                extra: BTreeMap::new(),
+            },
+            AnimationTrack {
+                id: "t_skew".to_owned(),
+                property_id: "transform.skew".to_owned(),
+                value_type: PropertyValueType::Vector2,
+                extrapolation_before: ExtrapolationMode::Hold,
+                extrapolation_after: ExtrapolationMode::Hold,
+                keyframes: vec![
+                    make_kf(0, AnimationValue::vec2(0.0, 0.0), InterpolationMode::Linear, EasingPreset::Linear),
+                    make_kf(1_000_000, AnimationValue::vec2(18.0, -8.0), InterpolationMode::Linear, EasingPreset::Linear),
+                ],
+                extra: BTreeMap::new(),
+            },
+            AnimationTrack {
+                id: "t_scale".to_owned(),
+                property_id: "transform.scale".to_owned(),
+                value_type: PropertyValueType::Vector2,
+                extrapolation_before: ExtrapolationMode::Hold,
+                extrapolation_after: ExtrapolationMode::Hold,
+                keyframes: vec![
+                    make_kf(0, AnimationValue::vec2(0.6, 0.6), InterpolationMode::Linear, EasingPreset::Linear),
+                    make_kf(1_000_000, AnimationValue::vec2(0.9, 0.45), InterpolationMode::Linear, EasingPreset::Linear),
+                ],
+                extra: BTreeMap::new(),
+            },
+            AnimationTrack {
+                id: "t_anchor".to_owned(),
+                property_id: "transform.anchor".to_owned(),
+                value_type: PropertyValueType::Vector2,
+                extrapolation_before: ExtrapolationMode::Hold,
+                extrapolation_after: ExtrapolationMode::Hold,
+                keyframes: vec![
+                    make_kf(0, AnimationValue::vec2(0.5, 0.5), InterpolationMode::Linear, EasingPreset::Linear),
+                    make_kf(1_000_000, AnimationValue::vec2(0.25, 0.75), InterpolationMode::Linear, EasingPreset::Linear),
+                ],
+                extra: BTreeMap::new(),
+            },
+            AnimationTrack {
+                id: "t_hue".to_owned(),
+                property_id: "appearance.hue".to_owned(),
+                value_type: PropertyValueType::Float,
+                extrapolation_before: ExtrapolationMode::Hold,
+                extrapolation_after: ExtrapolationMode::Hold,
+                keyframes: vec![
+                    make_kf(0, AnimationValue::float(0.0), InterpolationMode::Linear, EasingPreset::Linear),
+                    make_kf(1_000_000, AnimationValue::float(120.0), InterpolationMode::Linear, EasingPreset::Linear),
+                ],
+                extra: BTreeMap::new(),
+            },
+            AnimationTrack {
+                id: "t_tint".to_owned(),
+                property_id: "appearance.tintColor".to_owned(),
+                value_type: PropertyValueType::Color,
+                extrapolation_before: ExtrapolationMode::Hold,
+                extrapolation_after: ExtrapolationMode::Hold,
+                keyframes: vec![
+                    make_kf(0, AnimationValue::color("#0000FF00"), InterpolationMode::Linear, EasingPreset::Linear),
+                    make_kf(1_000_000, AnimationValue::color("#0000FF99"), InterpolationMode::Linear, EasingPreset::Linear),
+                ],
+                extra: BTreeMap::new(),
+            },
+        ],
+        extra: BTreeMap::new(),
+    });
+
+    let project = empty_project(
+        w,
+        h,
+        vec![Track {
+            id: "t_img".to_owned(),
+            name: "Animated Image".to_owned(),
+            track_type: TrackType::Image,
+            z_order: 10,
+            is_visible: true,
+            is_muted: false,
+            is_locked: false,
+            clips: vec![clip],
+        }],
+    );
+
+    // Pure red square so hue shift + tint + rotation/skew/anchor are clearly observable
+    let mut frames = HashMap::new();
+    frames.insert(
+        "img_affine".to_owned(),
+        (64, 64, make_solid_rgba(64, 64, [230, 20, 20, 255])),
+    );
+    let media = InMemoryMediaProvider { frames };
+    let audio = FrameAudioState::default();
+
+    let mut t0_preview = vec![0u8; (w * h * 4) as usize];
+    let mut t500_preview = vec![0u8; (w * h * 4) as usize];
+    let mut t500_export = vec![0u8; (w * h * 4) as usize];
+    let mut t1000_preview = vec![0u8; (w * h * 4) as usize];
+    let mut t1000_export = vec![0u8; (w * h * 4) as usize];
+
+    comp.render_preview_frame(&project, 0, &audio, &media, w, h, false, &mut t0_preview).unwrap();
+    comp.render_preview_frame(&project, 500_000, &audio, &media, w, h, false, &mut t500_preview).unwrap();
+    comp.render_export_frame(&project, 500_000, &audio, &media, w, h, &mut t500_export).unwrap();
+    comp.render_preview_frame(&project, 1_000_000, &audio, &media, w, h, false, &mut t1000_preview).unwrap();
+    comp.render_export_frame(&project, 1_000_000, &audio, &media, w, h, &mut t1000_export).unwrap();
+
+    // Bit-identical Preview == Export at every animated timestamp
+    assert_eq!(fnv1a_hash(&t500_preview), fnv1a_hash(&t500_export));
+    assert_eq!(fnv1a_hash(&t1000_preview), fnv1a_hash(&t1000_export));
+
+    // Must visibly evolve across timestamps
+    assert_ne!(fnv1a_hash(&t0_preview), fnv1a_hash(&t500_preview));
+    assert_ne!(fnv1a_hash(&t500_preview), fnv1a_hash(&t1000_preview));
+
+    // At t=0: dominant red pixels; at t=1.0s: hue +120deg turns red->green + blue tint -> strong G & B channels!
+    let red_at_0 = t0_preview.chunks_exact(4).filter(|p| p[0] > 180 && p[1] < 50 && p[2] < 50).count();
+    let cool_at_1 = t1000_preview.chunks_exact(4).filter(|p| p[2] > 100 && p[0] < 80).count();
+    assert!(red_at_0 > 200, "expected red pixels at t=0, got {red_at_0}");
+    assert!(cool_at_1 > 200, "expected hue-shifted + blue-tinted pixels at t=1s, got {cool_at_1}");
+}
+
+#[test]
+fn animated_glow_beat_flash_and_text_color_stroke_preview_equals_export() {
+    let mut comp = UnifiedCompositor::new(AdapterMode::WarpSoftware).unwrap();
+    let w = 320u32;
+    let h = 180u32;
+    let audio = FrameAudioState {
+        beat_timestamps_us: vec![0, 500_000, 1_000_000],
+        ..FrameAudioState::deterministic_synthetic(500_000)
+    };
+
+    let mut text_clip = make_text_clip("c_anim_text", "KEYFRAME", 0.5, 52.0);
+    text_clip.animation = Some(ClipAnimation {
+        tracks: vec![
+            AnimationTrack {
+                id: "tc".to_owned(),
+                property_id: "text.color".to_owned(),
+                value_type: PropertyValueType::Color,
+                keyframes: vec![
+                    make_kf(0, AnimationValue::color("#FF0000"), InterpolationMode::Linear, EasingPreset::Linear),
+                    make_kf(1_000_000, AnimationValue::color("#00FF00"), InterpolationMode::Linear, EasingPreset::Linear),
+                ],
+                ..AnimationTrack::default()
+            },
+            AnimationTrack {
+                id: "ts".to_owned(),
+                property_id: "text.strokeWidth".to_owned(),
+                value_type: PropertyValueType::Float,
+                keyframes: vec![
+                    make_kf(0, AnimationValue::float(0.0), InterpolationMode::Linear, EasingPreset::Linear),
+                    make_kf(1_000_000, AnimationValue::float(4.0), InterpolationMode::Linear, EasingPreset::Linear),
+                ],
+                ..AnimationTrack::default()
+            },
+            AnimationTrack {
+                id: "tsc".to_owned(),
+                property_id: "text.strokeColor".to_owned(),
+                value_type: PropertyValueType::Color,
+                keyframes: vec![
+                    make_kf(0, AnimationValue::color("#0000FF"), InterpolationMode::Linear, EasingPreset::Linear),
+                    make_kf(1_000_000, AnimationValue::color("#0000FF"), InterpolationMode::Linear, EasingPreset::Linear),
+                ],
+                ..AnimationTrack::default()
+            },
+        ],
+        extra: BTreeMap::new(),
+    });
+
+    let glow_clip = Clip {
+        id: "c_anim_glow".to_owned(),
+        name: "Anim Glow".to_owned(),
+        clip_type: TrackType::Effect,
+        asset_id: None,
+        enabled: true,
+        start_us: 0,
+        duration_us: 10_000_000,
+        source_in_us: 0,
+        source_out_us: 10_000_000,
+        timing_behavior: TimingBehavior::FullTrack,
+        end_behavior: EndBehavior::HoldLastFrame,
+        fit_mode: None,
+        crop: None,
+        playback_speed: 1.0,
+        volume: 1.0,
+        video_audio: None,
+        transform: None,
+        visualizer: None,
+        effect: Some(EffectConfig::Glow {
+            targeting: EffectTargeting::default(),
+            intensity: ModulatedFloat::constant(0.1),
+            radius_px: 2.0,
+            threshold: 0.2,
+        }),
+        text: None,
+        image_filter: None,
+        animation: Some(ClipAnimation {
+            tracks: vec![
+                AnimationTrack {
+                    id: "gi".to_owned(),
+                    property_id: "effect.glow.intensity".to_owned(),
+                    value_type: PropertyValueType::Float,
+                    keyframes: vec![
+                        make_kf(0, AnimationValue::float(0.0), InterpolationMode::Linear, EasingPreset::Linear),
+                        make_kf(1_000_000, AnimationValue::float(2.0), InterpolationMode::Linear, EasingPreset::Linear),
+                    ],
+                    ..AnimationTrack::default()
+                },
+                AnimationTrack {
+                    id: "gr".to_owned(),
+                    property_id: "effect.glow.radius".to_owned(),
+                    value_type: PropertyValueType::Float,
+                    keyframes: vec![
+                        make_kf(0, AnimationValue::float(2.0), InterpolationMode::Linear, EasingPreset::Linear),
+                        make_kf(1_000_000, AnimationValue::float(10.0), InterpolationMode::Linear, EasingPreset::Linear),
+                    ],
+                    ..AnimationTrack::default()
+                },
+            ],
+            extra: BTreeMap::new(),
+        }),
+    };
+
+    let flash_clip = Clip {
+        id: "c_anim_flash".to_owned(),
+        name: "Anim Flash".to_owned(),
+        clip_type: TrackType::Effect,
+        asset_id: None,
+        enabled: true,
+        start_us: 0,
+        duration_us: 10_000_000,
+        source_in_us: 0,
+        source_out_us: 10_000_000,
+        timing_behavior: TimingBehavior::FullTrack,
+        end_behavior: EndBehavior::HoldLastFrame,
+        fit_mode: None,
+        crop: None,
+        playback_speed: 1.0,
+        volume: 1.0,
+        video_audio: None,
+        transform: None,
+        visualizer: None,
+        effect: Some(EffectConfig::BeatFlash {
+            targeting: EffectTargeting::default(),
+            audio_source: "ProjectAudio".to_owned(),
+            beat_sensitivity: 0.65,
+            flash_duration_ms: 140.0,
+            flash_intensity: ModulatedFloat::constant(0.1),
+            fade_out_ms: 120.0,
+            fade_out_curve: FadeOutCurve::Linear,
+            color: "#FFFFFF".to_owned(),
+            blend_mode: EffectBlendMode::Add,
+        }),
+        text: None,
+        image_filter: None,
+        animation: Some(ClipAnimation {
+            tracks: vec![
+                AnimationTrack {
+                    id: "fi".to_owned(),
+                    property_id: "effect.beatFlash.intensity".to_owned(),
+                    value_type: PropertyValueType::Float,
+                    keyframes: vec![
+                        make_kf(0, AnimationValue::float(0.05), InterpolationMode::Linear, EasingPreset::Linear),
+                        make_kf(1_000_000, AnimationValue::float(0.6), InterpolationMode::Linear, EasingPreset::Linear),
+                    ],
+                    ..AnimationTrack::default()
+                },
+                AnimationTrack {
+                    id: "fc".to_owned(),
+                    property_id: "effect.beatFlash.color".to_owned(),
+                    value_type: PropertyValueType::Color,
+                    keyframes: vec![
+                        make_kf(0, AnimationValue::color("#FF0000"), InterpolationMode::Linear, EasingPreset::Linear),
+                        make_kf(1_000_000, AnimationValue::color("#00FFFF"), InterpolationMode::Linear, EasingPreset::Linear),
+                    ],
+                    ..AnimationTrack::default()
+                },
+                AnimationTrack {
+                    id: "fb".to_owned(),
+                    property_id: "effect.beatFlash.blendMode".to_owned(),
+                    value_type: PropertyValueType::Enum,
+                    keyframes: vec![
+                        make_kf(0, AnimationValue::enum_val("Add"), InterpolationMode::Hold, EasingPreset::Hold),
+                        make_kf(500_000, AnimationValue::enum_val("Screen"), InterpolationMode::Hold, EasingPreset::Hold),
+                    ],
+                    ..AnimationTrack::default()
+                },
+            ],
+            extra: BTreeMap::new(),
+        }),
+    };
+
+    let project = empty_project(
+        w,
+        h,
+        vec![
+            Track {
+                id: "t_text".to_owned(),
+                name: "Text".to_owned(),
+                track_type: TrackType::Text,
+                z_order: 10,
+                is_visible: true,
+                is_muted: false,
+                is_locked: false,
+                clips: vec![text_clip],
+            },
+            Track {
+                id: "t_glow".to_owned(),
+                name: "Glow".to_owned(),
+                track_type: TrackType::Effect,
+                z_order: 20,
+                is_visible: true,
+                is_muted: false,
+                is_locked: false,
+                clips: vec![glow_clip],
+            },
+            Track {
+                id: "t_flash".to_owned(),
+                name: "Flash".to_owned(),
+                track_type: TrackType::Effect,
+                z_order: 30,
+                is_visible: true,
+                is_muted: false,
+                is_locked: false,
+                clips: vec![flash_clip],
+            },
+        ],
+    );
+
+    let mut t0_preview = vec![0u8; (w * h * 4) as usize];
+    let mut t0_export = vec![0u8; (w * h * 4) as usize];
+    let mut t500_preview = vec![0u8; (w * h * 4) as usize];
+    let mut t500_export = vec![0u8; (w * h * 4) as usize];
+    let mut t1000_preview = vec![0u8; (w * h * 4) as usize];
+    let mut t1000_export = vec![0u8; (w * h * 4) as usize];
+
+    comp.render_preview_frame(&project, 0, &audio, &EmptyMediaProvider, w, h, false, &mut t0_preview).unwrap();
+    comp.render_export_frame(&project, 0, &audio, &EmptyMediaProvider, w, h, &mut t0_export).unwrap();
+    comp.render_preview_frame(&project, 500_000, &audio, &EmptyMediaProvider, w, h, false, &mut t500_preview).unwrap();
+    comp.render_export_frame(&project, 500_000, &audio, &EmptyMediaProvider, w, h, &mut t500_export).unwrap();
+    comp.render_preview_frame(&project, 1_000_000, &audio, &EmptyMediaProvider, w, h, false, &mut t1000_preview).unwrap();
+    comp.render_export_frame(&project, 1_000_000, &audio, &EmptyMediaProvider, w, h, &mut t1000_export).unwrap();
+
+    assert_eq!(fnv1a_hash(&t0_preview), fnv1a_hash(&t0_export));
+    assert_eq!(fnv1a_hash(&t500_preview), fnv1a_hash(&t500_export));
+    assert_eq!(fnv1a_hash(&t1000_preview), fnv1a_hash(&t1000_export));
+    assert_ne!(fnv1a_hash(&t0_preview), fnv1a_hash(&t500_preview));
+    assert_ne!(fnv1a_hash(&t500_preview), fnv1a_hash(&t1000_preview));
+}
+
+#[test]
+fn animated_visualizer_rotation_and_color_preview_equals_export() {
+    let mut comp = UnifiedCompositor::new(AdapterMode::WarpSoftware).unwrap();
+    let w = 240u32;
+    let h = 160u32;
+    let audio = FrameAudioState::deterministic_synthetic(500_000);
+
+    let mut viz_clip = make_visualizer_clip("c_viz_anim", VisualizerStyle::Spectrum);
+    viz_clip.animation = Some(ClipAnimation {
+        tracks: vec![
+            AnimationTrack {
+                id: "vr".to_owned(),
+                property_id: "transform.rotation".to_owned(),
+                value_type: PropertyValueType::Float,
+                keyframes: vec![
+                    make_kf(0, AnimationValue::float(0.0), InterpolationMode::Linear, EasingPreset::Linear),
+                    make_kf(1_000_000, AnimationValue::float(30.0), InterpolationMode::Linear, EasingPreset::Linear),
+                ],
+                ..AnimationTrack::default()
+            },
+            AnimationTrack {
+                id: "vc".to_owned(),
+                property_id: "visualizer.primaryColor".to_owned(),
+                value_type: PropertyValueType::Color,
+                keyframes: vec![
+                    make_kf(0, AnimationValue::color("#FF0000"), InterpolationMode::Linear, EasingPreset::Linear),
+                    make_kf(1_000_000, AnimationValue::color("#00FF00"), InterpolationMode::Linear, EasingPreset::Linear),
+                ],
+                ..AnimationTrack::default()
+            },
+        ],
+        extra: BTreeMap::new(),
+    });
+
+    let project = empty_project(
+        w,
+        h,
+        vec![Track {
+            id: "t_viz".to_owned(),
+            name: "Anim Viz".to_owned(),
+            track_type: TrackType::Visualizer,
+            z_order: 10,
+            is_visible: true,
+            is_muted: false,
+            is_locked: false,
+            clips: vec![viz_clip],
+        }],
+    );
+
+    let mut t0_preview = vec![0u8; (w * h * 4) as usize];
+    let mut t1000_preview = vec![0u8; (w * h * 4) as usize];
+    let mut t1000_export = vec![0u8; (w * h * 4) as usize];
+
+    comp.render_preview_frame(&project, 0, &audio, &EmptyMediaProvider, w, h, false, &mut t0_preview).unwrap();
+    comp.render_preview_frame(&project, 1_000_000, &audio, &EmptyMediaProvider, w, h, false, &mut t1000_preview).unwrap();
+    comp.render_export_frame(&project, 1_000_000, &audio, &EmptyMediaProvider, w, h, &mut t1000_export).unwrap();
+
+    assert_eq!(fnv1a_hash(&t1000_preview), fnv1a_hash(&t1000_export));
+    assert_ne!(fnv1a_hash(&t0_preview), fnv1a_hash(&t1000_preview));
 }

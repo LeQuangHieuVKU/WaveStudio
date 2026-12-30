@@ -1,9 +1,10 @@
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::animation::{AnimationEvaluator, ClipAnimation};
 use crate::error::EngineError;
 use crate::time::{compute_source_time_us, EndBehavior, FitMode, TimeUs};
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 1;
+pub const CURRENT_SCHEMA_VERSION: u32 = 2;
 
 fn default_true() -> bool {
     true
@@ -11,6 +12,14 @@ fn default_true() -> bool {
 
 fn default_one_f64() -> f64 {
     1.0
+}
+
+fn default_half_f64() -> f64 {
+    0.5
+}
+
+fn default_tint_color() -> String {
+    "#FFFFFF00".to_owned()
 }
 
 fn default_center_coord() -> ModulatedFloat {
@@ -118,6 +127,20 @@ where
     D: Deserializer<'de>,
 {
     Ok(Option::<f64>::deserialize(deserializer)?.unwrap_or(1.0))
+}
+
+fn null_to_half_f64<'de, D>(deserializer: D) -> Result<f64, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(Option::<f64>::deserialize(deserializer)?.unwrap_or(0.5))
+}
+
+fn null_to_tint_color<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_else(default_tint_color))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -263,10 +286,9 @@ impl ModulatedFloat {
         self.value
     }
 
-    /// Evaluates keyframed value plus any audio-reactive `modulations` deterministically
-    /// so Preview(T) == Export(T) for universal audio-bound numeric properties.
-    pub fn evaluate_modulated(&self, clip_local_us: TimeUs, audio: AudioSignalSnapshot) -> f64 {
-        let mut out = self.evaluate_at(clip_local_us);
+    /// Applies audio-reactive `modulations` onto a base/keyframed value deterministically.
+    pub fn apply_modulations(&self, base_value: f64, audio: AudioSignalSnapshot) -> f64 {
+        let mut out = base_value;
         for m in &self.modulations {
             let sig = match m.source.as_str() {
                 "AudioBass" | "Bass" => audio.bass,
@@ -284,6 +306,13 @@ impl ModulatedFloat {
             }
         }
         out
+    }
+
+    /// Evaluates keyframed value plus any audio-reactive `modulations` deterministically
+    /// so Preview(T) == Export(T) for universal audio-bound numeric properties.
+    pub fn evaluate_modulated(&self, clip_local_us: TimeUs, audio: AudioSignalSnapshot) -> f64 {
+        let base = self.evaluate_at(clip_local_us);
+        self.apply_modulations(base, audio)
     }
 
     /// Evaluates this parameter at `clip_local_us` using sorted keyframes and cubic easing.
@@ -350,6 +379,18 @@ pub struct Transform {
     pub y: ModulatedFloat,
     #[serde(default = "default_one_mod")]
     pub scale: ModulatedFloat,
+    #[serde(default)]
+    pub scale_y: Option<ModulatedFloat>,
+    #[serde(default, deserialize_with = "null_to_default")]
+    pub rotation: ModulatedFloat,
+    #[serde(default = "default_half_f64", deserialize_with = "null_to_half_f64")]
+    pub anchor_x: f64,
+    #[serde(default = "default_half_f64", deserialize_with = "null_to_half_f64")]
+    pub anchor_y: f64,
+    #[serde(default, deserialize_with = "null_to_default")]
+    pub skew_x: f64,
+    #[serde(default, deserialize_with = "null_to_default")]
+    pub skew_y: f64,
     #[serde(default = "default_one_mod")]
     pub opacity: ModulatedFloat,
 }
@@ -360,6 +401,12 @@ impl Default for Transform {
             x: default_center_coord(),
             y: default_center_coord(),
             scale: default_one_mod(),
+            scale_y: None,
+            rotation: ModulatedFloat::constant(0.0),
+            anchor_x: 0.5,
+            anchor_y: 0.5,
+            skew_x: 0.0,
+            skew_y: 0.0,
             opacity: default_one_mod(),
         }
     }
@@ -639,7 +686,7 @@ pub struct TextConfig {
     pub shadow_color: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImageFilterConfig {
     #[serde(default)]
@@ -654,6 +701,10 @@ pub struct ImageFilterConfig {
     pub circular_mask: bool,
     #[serde(default)]
     pub black_key_alpha: bool,
+    #[serde(default, deserialize_with = "null_to_default")]
+    pub hue_degrees: f64,
+    #[serde(default = "default_tint_color", deserialize_with = "null_to_tint_color")]
+    pub tint_color: String,
 }
 
 impl Default for ImageFilterConfig {
@@ -665,6 +716,8 @@ impl Default for ImageFilterConfig {
             blur_radius_px: 0.0,
             circular_mask: false,
             black_key_alpha: false,
+            hue_degrees: 0.0,
+            tint_color: default_tint_color(),
         }
     }
 }
@@ -711,6 +764,8 @@ pub struct Clip {
     pub text: Option<TextConfig>,
     #[serde(default)]
     pub image_filter: Option<ImageFilterConfig>,
+    #[serde(default)]
+    pub animation: Option<ClipAnimation>,
 }
 
 impl Clip {
@@ -735,6 +790,106 @@ impl Clip {
             self.playback_speed,
             self.end_behavior,
         )
+    }
+
+    pub fn has_animation_track_prefix(&self, prefix: &str) -> bool {
+        self.animation
+            .as_ref()
+            .is_some_and(|a| a.has_prefix(prefix))
+    }
+
+    /// Deterministic composition order:
+    /// Static Base -> `ClipAnimation` track (or legacy `ModulatedFloat.keyframes`) -> Audio-Reactive `ModulatedFloat.modulations`.
+    pub fn eval_float_prop(
+        &self,
+        prop_id: &str,
+        clip_local_us: TimeUs,
+        fallback: f64,
+        audio_mods: Option<(&ModulatedFloat, AudioSignalSnapshot)>,
+    ) -> f64 {
+        let animated = self
+            .animation
+            .as_ref()
+            .and_then(|anim| anim.find_track(prop_id))
+            .and_then(|track| AnimationEvaluator::evaluate_track(track, clip_local_us))
+            .and_then(|val| val.float_value.or(val.x));
+
+        let base = match animated {
+            Some(v) => v,
+            None => match audio_mods {
+                Some((mf, _)) => mf.evaluate_at(clip_local_us),
+                None => fallback,
+            },
+        };
+
+        match audio_mods {
+            Some((mf, audio)) => mf.apply_modulations(base, audio),
+            None => base,
+        }
+    }
+
+    pub fn eval_vec2_prop(
+        &self,
+        prop_id: &str,
+        clip_local_us: TimeUs,
+        fallback_x: f64,
+        fallback_y: f64,
+    ) -> (f64, f64) {
+        let animated = self
+            .animation
+            .as_ref()
+            .and_then(|anim| anim.find_track(prop_id))
+            .and_then(|track| AnimationEvaluator::evaluate_track(track, clip_local_us));
+
+        match animated {
+            Some(val) => {
+                if let (Some(x), Some(y)) = (val.x, val.y) {
+                    (x, y)
+                } else if let Some(f) = val.float_value {
+                    (f, f)
+                } else {
+                    (val.x.unwrap_or(fallback_x), val.y.unwrap_or(fallback_y))
+                }
+            }
+            None => (fallback_x, fallback_y),
+        }
+    }
+
+    pub fn eval_color_prop(
+        &self,
+        prop_id: &str,
+        clip_local_us: TimeUs,
+        fallback_hex: &str,
+    ) -> String {
+        self.animation
+            .as_ref()
+            .and_then(|anim| anim.find_track(prop_id))
+            .and_then(|track| AnimationEvaluator::evaluate_track(track, clip_local_us))
+            .and_then(|val| val.color_hex)
+            .unwrap_or_else(|| fallback_hex.to_owned())
+    }
+
+    pub fn eval_bool_prop(&self, prop_id: &str, clip_local_us: TimeUs, fallback: bool) -> bool {
+        self.animation
+            .as_ref()
+            .and_then(|anim| anim.find_track(prop_id))
+            .and_then(|track| AnimationEvaluator::evaluate_track(track, clip_local_us))
+            .and_then(|val| val.bool_value)
+            .unwrap_or(fallback)
+    }
+
+    pub fn eval_enum_prop(
+        &self,
+        prop_id: &str,
+        clip_local_us: TimeUs,
+        fallback: &str,
+    ) -> String {
+        self.animation
+            .as_ref()
+            .and_then(|anim| anim.find_track(prop_id))
+            .and_then(|track| AnimationEvaluator::evaluate_track(track, clip_local_us))
+            .and_then(|val| val.enum_value)
+            .unwrap_or_else(|| fallback.to_owned())
     }
 }
 
@@ -1149,13 +1304,17 @@ mod tests {
 
     #[test]
     fn rejects_future_schema_version_and_invalid_canvas() {
-        let future = r#"{"schemaVersion": 2, "canvas": {"width": 1920, "height": 1080, "fps": 60}}"#;
+        let v2 = r#"{"schemaVersion": 2, "canvas": {"width": 1920, "height": 1080, "fps": 60}}"#;
+        let ok_v2 = EngineProjectState::from_json_str(v2).unwrap();
+        assert_eq!(ok_v2.schema_version, 2);
+
+        let future = r#"{"schemaVersion": 3, "canvas": {"width": 1920, "height": 1080, "fps": 60}}"#;
         let err = EngineProjectState::from_json_str(future).unwrap_err();
         assert!(matches!(
             err,
             EngineError::UnsupportedSchemaVersion {
-                version: 2,
-                max_supported: 1
+                version: 3,
+                max_supported: 2
             }
         ));
 

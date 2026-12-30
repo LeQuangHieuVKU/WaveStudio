@@ -130,6 +130,7 @@ fn sample_project(w: u32, h: u32) -> EngineProjectState {
                     effect: None,
                     text: None,
                     image_filter: None,
+                    animation: None,
                 }],
             },
             Track {
@@ -173,6 +174,7 @@ fn sample_project(w: u32, h: u32) -> EngineProjectState {
                     }),
                     text: None,
                     image_filter: None,
+                    animation: None,
                 }],
             },
             Track {
@@ -215,6 +217,7 @@ fn sample_project(w: u32, h: u32) -> EngineProjectState {
                     }),
                     text: None,
                     image_filter: None,
+                    animation: None,
                 }],
             },
             Track {
@@ -247,6 +250,7 @@ fn sample_project(w: u32, h: u32) -> EngineProjectState {
                         y: ModulatedFloat::constant(0.84),
                         scale: ModulatedFloat::constant(1.0),
                         opacity: ModulatedFloat::constant(1.0),
+                        ..Transform::default()
                     }),
                     visualizer: None,
                     effect: None,
@@ -265,6 +269,7 @@ fn sample_project(w: u32, h: u32) -> EngineProjectState {
                         shadow_color: "#000000".to_owned(),
                     }),
                     image_filter: None,
+                    animation: None,
                 }],
             },
         ],

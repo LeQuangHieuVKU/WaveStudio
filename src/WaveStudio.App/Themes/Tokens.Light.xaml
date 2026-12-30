@@ -67,6 +67,15 @@
     <Color x:Key="Color.Timeline.ClipSelectedBorder">#111827</Color>
     <Color x:Key="Color.Timeline.EffectTargetHighlight">#D97706</Color>
 
+    <!-- Keyframe & Animation Semantic Colors (Color) -->
+    <Color x:Key="Color.Keyframe.Diamond">#D97706</Color>
+    <Color x:Key="Color.Keyframe.Selected">#2563EB</Color>
+    <Color x:Key="Color.Keyframe.Hold">#9333EA</Color>
+    <Color x:Key="Color.Keyframe.AutoKeyActive">#DC2626</Color>
+    <Color x:Key="Color.Keyframe.CurveStroke">#0284C7</Color>
+    <Color x:Key="Color.Keyframe.CurveHandle">#D97706</Color>
+    <Color x:Key="Color.Keyframe.RowActive">#1A2563EB</Color>
+
     <!-- ScrollBar (Color) -->
     <Color x:Key="Color.ScrollBar.Thumb">#C4C9D4</Color>
     <Color x:Key="Color.ScrollBar.ThumbHover">#9CA3AF</Color>
@@ -135,6 +144,15 @@
     <SolidColorBrush x:Key="Timeline.WorkArea" Color="{StaticResource Color.Timeline.WorkArea}" po:Freeze="True" />
     <SolidColorBrush x:Key="Timeline.ClipSelectedBorder" Color="{StaticResource Color.Timeline.ClipSelectedBorder}" po:Freeze="True" />
     <SolidColorBrush x:Key="Timeline.EffectTargetHighlight" Color="{StaticResource Color.Timeline.EffectTargetHighlight}" po:Freeze="True" />
+
+    <!-- Keyframe & Animation Semantic Colors (Brush) -->
+    <SolidColorBrush x:Key="Keyframe.Diamond" Color="{StaticResource Color.Keyframe.Diamond}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Keyframe.Selected" Color="{StaticResource Color.Keyframe.Selected}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Keyframe.Hold" Color="{StaticResource Color.Keyframe.Hold}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Keyframe.AutoKeyActive" Color="{StaticResource Color.Keyframe.AutoKeyActive}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Keyframe.CurveStroke" Color="{StaticResource Color.Keyframe.CurveStroke}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Keyframe.CurveHandle" Color="{StaticResource Color.Keyframe.CurveHandle}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Keyframe.RowActive" Color="{StaticResource Color.Keyframe.RowActive}" po:Freeze="True" />
 
     <!-- ScrollBar (Brush) -->
     <SolidColorBrush x:Key="ScrollBar.Thumb" Color="{StaticResource Color.ScrollBar.Thumb}" po:Freeze="True" />

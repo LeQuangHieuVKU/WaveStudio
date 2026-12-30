@@ -1,7 +1,9 @@
+pub mod animation;
 pub mod error;
 pub mod project_ir;
 pub mod time;
 
+pub use animation::*;
 pub use error::EngineError;
 pub use project_ir::{
     AspectPreset, AssetType, AudioSignalSnapshot, CanvasConfig, Clip, Crop, EffectBlendMode,

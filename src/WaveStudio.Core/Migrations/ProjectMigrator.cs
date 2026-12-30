@@ -20,19 +20,17 @@ public sealed class ProjectMigrator
         _currentSchemaVersion = currentSchemaVersion;
         _migrationsByFromVersion = new Dictionary<int, IProjectMigration>();
 
-        if (migrations is not null)
+        IEnumerable<IProjectMigration> resolvedMigrations = migrations ?? [new V1ToV2AnimationMigration()];
+        foreach (IProjectMigration migration in resolvedMigrations)
         {
-            foreach (IProjectMigration migration in migrations)
+            if (migration.ToVersion <= migration.FromVersion)
             {
-                if (migration.ToVersion <= migration.FromVersion)
-                {
-                    throw new ArgumentException(
-                        $"Migration from v{migration.FromVersion} to v{migration.ToVersion} must be strictly forward-only.",
-                        nameof(migrations));
-                }
-
-                _migrationsByFromVersion[migration.FromVersion] = migration;
+                throw new ArgumentException(
+                    $"Migration from v{migration.FromVersion} to v{migration.ToVersion} must be strictly forward-only.",
+                    nameof(migrations));
             }
+
+            _migrationsByFromVersion[migration.FromVersion] = migration;
         }
     }
 

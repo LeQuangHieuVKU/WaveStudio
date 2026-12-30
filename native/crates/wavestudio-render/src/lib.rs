@@ -11,7 +11,7 @@ use thiserror::Error;
 use wavestudio_core::{
     fit_dimensions, scale_by_short_edge, AudioSignalSnapshot, Clip, Crop, EffectBlendMode,
     EffectConfig, EffectTargetingMode, EngineError, EngineProjectState, FadeOutCurve, FitMode,
-    FrequencyBand, ImageFilterConfig, TimeUs, TrackType, Transform, VisualizerConfig,
+    FrequencyBand, ImageFilterConfig, TextConfig, TimeUs, TrackType, Transform, VisualizerConfig,
     VisualizerStyle,
 };
 
@@ -166,11 +166,13 @@ impl FrameMediaProvider for EmptyMediaProvider {
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct BlitTransformUniforms {
-    dst_rect: [f32; 4],
+    affine_a: [f32; 4],
+    affine_b: [f32; 4],
     uv_rect: [f32; 4],
     params: [f32; 4],
     filter_a: [f32; 4],
     filter_b: [f32; 4],
+    tint_color: [f32; 4],
 }
 
 #[repr(C)]
@@ -339,10 +341,11 @@ fn hz_to_log_bin(hz: f64) -> f64 {
 fn resample_bars_for_visualizer(
     audio: &FrameAudioState,
     viz: &VisualizerConfig,
-    clip_local_us: TimeUs,
+    sensitivity: f32,
+    mirrored: bool,
 ) -> [[f32; 4]; 32] {
     let count = viz.bar_count.clamp(1, 128) as usize;
-    let sens = viz.sensitivity.evaluate_at(clip_local_us).max(0.0) as f32;
+    let sens = sensitivity.max(0.0);
 
     // 1. Honor exact frequency_min_hz .. frequency_max_hz (critical for Avee .viz 30-350Hz bass waves!)
     //    intersected with FrequencyBand preset when non-FullSpectrum.
@@ -368,7 +371,7 @@ fn resample_bars_for_visualizer(
 
     // 2. Linear-interpolated sampling + perceptual compression + noise gate (eliminates staircase jitter)
     let mut bars = [0.0f32; 128];
-    let sample_count = if viz.mirrored && count >= 4 {
+    let sample_count = if mirrored && count >= 4 {
         (count + 1) / 2
     } else {
         count
@@ -386,7 +389,7 @@ fn resample_bars_for_visualizer(
         let raw = audio.spectrum_bins[i0] * (1.0 - frac) + audio.spectrum_bins[i1] * frac;
         let gated = (raw - 0.012).max(0.0);
         let shaped = (gated * sens).clamp(0.0, 1.0).powf(0.78);
-        if viz.mirrored && count >= 4 {
+        if mirrored && count >= 4 {
             // Symmetric mirror from center outward (like Avee Player mirrorSamples)
             let left = (sample_count - 1).saturating_sub(i);
             let right = (count - 1).saturating_sub(left);
@@ -539,18 +542,205 @@ fn audio_signals_at(audio: &FrameAudioState, time_us: TimeUs) -> AudioSignalSnap
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct EvaluatedTransform {
+    x: f64,
+    y: f64,
+    scale_x: f64,
+    scale_y: f64,
+    rotation_deg: f64,
+    anchor_x: f64,
+    anchor_y: f64,
+    skew_x_deg: f64,
+    skew_y_deg: f64,
+    opacity: f64,
+}
+
+impl EvaluatedTransform {
+    fn is_axis_aligned_uniform(&self) -> bool {
+        self.rotation_deg.abs() < 1e-6
+            && self.skew_x_deg.abs() < 1e-6
+            && self.skew_y_deg.abs() < 1e-6
+            && (self.anchor_x - 0.5).abs() < 1e-6
+            && (self.anchor_y - 0.5).abs() < 1e-6
+            && (self.scale_x - self.scale_y).abs() < 1e-6
+    }
+}
+
+fn evaluate_clip_transform(
+    clip: &Clip,
+    clip_local_us: TimeUs,
+    sig: AudioSignalSnapshot,
+) -> EvaluatedTransform {
+    let default_tr = Transform::default();
+    let tr = clip.transform.as_ref().unwrap_or(&default_tr);
+
+    let x_base = tr.x.evaluate_at(clip_local_us);
+    let y_base = tr.y.evaluate_at(clip_local_us);
+    let (px, py) = clip.eval_vec2_prop("transform.position", clip_local_us, x_base, y_base);
+    let x = tr.x.apply_modulations(px, sig);
+    let y = tr.y.apply_modulations(py, sig);
+
+    let sx_base = tr.scale.evaluate_at(clip_local_us);
+    let sy_base = tr
+        .scale_y
+        .as_ref()
+        .map(|s| s.evaluate_at(clip_local_us))
+        .unwrap_or(sx_base);
+    let (sx_anim, sy_anim) =
+        clip.eval_vec2_prop("transform.scale", clip_local_us, sx_base, sy_base);
+    let scale_x = tr.scale.apply_modulations(sx_anim, sig).max(0.01);
+    let scale_y = tr
+        .scale_y
+        .as_ref()
+        .unwrap_or(&tr.scale)
+        .apply_modulations(sy_anim, sig)
+        .max(0.01);
+
+    let rotation_deg = clip.eval_float_prop(
+        "transform.rotation",
+        clip_local_us,
+        tr.rotation.base_value(),
+        Some((&tr.rotation, sig)),
+    );
+    let opacity = clip
+        .eval_float_prop(
+            "transform.opacity",
+            clip_local_us,
+            tr.opacity.base_value(),
+            Some((&tr.opacity, sig)),
+        )
+        .clamp(0.0, 1.0);
+    let (anchor_x, anchor_y) =
+        clip.eval_vec2_prop("transform.anchor", clip_local_us, tr.anchor_x, tr.anchor_y);
+    let (skew_x_deg, skew_y_deg) =
+        clip.eval_vec2_prop("transform.skew", clip_local_us, tr.skew_x, tr.skew_y);
+
+    EvaluatedTransform {
+        x,
+        y,
+        scale_x,
+        scale_y,
+        rotation_deg,
+        anchor_x,
+        anchor_y,
+        skew_x_deg,
+        skew_y_deg,
+        opacity,
+    }
+}
+
+fn evaluate_image_filter(clip: &Clip, clip_local_us: TimeUs) -> Option<ImageFilterConfig> {
+    if clip.image_filter.is_none() && !clip.has_animation_track_prefix("appearance.") {
+        return None;
+    }
+    let base = clip.image_filter.clone().unwrap_or_default();
+    Some(ImageFilterConfig {
+        brightness: clip.eval_float_prop("appearance.brightness", clip_local_us, base.brightness, None),
+        contrast: clip.eval_float_prop("appearance.contrast", clip_local_us, base.contrast, None),
+        saturation: clip.eval_float_prop("appearance.saturation", clip_local_us, base.saturation, None),
+        blur_radius_px: clip.eval_float_prop("appearance.blur", clip_local_us, base.blur_radius_px, None),
+        circular_mask: clip.eval_bool_prop("appearance.circularMask", clip_local_us, base.circular_mask),
+        black_key_alpha: base.black_key_alpha,
+        hue_degrees: clip.eval_float_prop("appearance.hue", clip_local_us, base.hue_degrees, None),
+        tint_color: clip.eval_color_prop("appearance.tintColor", clip_local_us, &base.tint_color),
+    })
+}
+
+fn evaluate_text_config(clip: &Clip, clip_local_us: TimeUs) -> Option<TextConfig> {
+    let base = clip.text.as_ref()?;
+    if !clip.has_animation_track_prefix("text.") {
+        return Some(base.clone());
+    }
+    Some(TextConfig {
+        content: base.content.clone(),
+        font_family: base.font_family.clone(),
+        font_size: clip.eval_float_prop("text.fontSize", clip_local_us, base.font_size, None),
+        font_weight: base.font_weight,
+        is_italic: base.is_italic,
+        uppercase: base.uppercase,
+        alignment: base.alignment,
+        color: clip.eval_color_prop("text.color", clip_local_us, &base.color),
+        stroke_width_px: clip.eval_float_prop("text.strokeWidth", clip_local_us, base.stroke_width_px, None),
+        stroke_color: clip.eval_color_prop("text.strokeColor", clip_local_us, &base.stroke_color),
+        shadow_enabled: clip.eval_bool_prop("text.shadowEnabled", clip_local_us, base.shadow_enabled),
+        shadow_color: clip.eval_color_prop("text.shadowColor", clip_local_us, &base.shadow_color),
+    })
+}
+
+fn affine_from_rect(rect: [f32; 4]) -> ([f32; 4], [f32; 2]) {
+    (
+        [rect[0], rect[1], rect[2] - rect[0], 0.0],
+        [0.0, rect[3] - rect[1]],
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
-fn compute_media_dst_and_uv_rects(
+fn compute_affine_quad(
+    draw_w: f64,
+    draw_h: f64,
+    dst_w: u32,
+    dst_h: u32,
+    cx: f64,
+    cy: f64,
+    anchor_x: f64,
+    anchor_y: f64,
+    rotation_deg: f64,
+    skew_x_deg: f64,
+    skew_y_deg: f64,
+) -> ([f32; 4], [f32; 2]) {
+    let w = f64::from(dst_w);
+    let h = f64::from(dst_h);
+
+    if rotation_deg.abs() < 1e-6 && skew_x_deg.abs() < 1e-6 && skew_y_deg.abs() < 1e-6 {
+        let x0 = ((cx - draw_w * anchor_x) / w) as f32;
+        let y0 = ((cy - draw_h * anchor_y) / h) as f32;
+        let x1 = ((cx + draw_w * (1.0 - anchor_x)) / w) as f32;
+        let y1 = ((cy + draw_h * (1.0 - anchor_y)) / h) as f32;
+        return affine_from_rect([x0, y0, x1, y1]);
+    }
+
+    let rot_rad = rotation_deg.to_radians();
+    let cos_r = rot_rad.cos();
+    let sin_r = rot_rad.sin();
+    let tan_kx = skew_x_deg.clamp(-85.0, 85.0).to_radians().tan();
+    let tan_ky = skew_y_deg.clamp(-85.0, 85.0).to_radians().tan();
+
+    let map_pt = |u: f64, v: f64| -> (f64, f64) {
+        let lx = (u - anchor_x) * draw_w;
+        let ly = (v - anchor_y) * draw_h;
+        let skx = lx + tan_kx * ly;
+        let sky = tan_ky * lx + ly;
+        let rx = cos_r * skx - sin_r * sky;
+        let ry = sin_r * skx + cos_r * sky;
+        ((cx + rx) / w, (cy + ry) / h)
+    };
+
+    let (p00x, p00y) = map_pt(0.0, 0.0);
+    let (p10x, p10y) = map_pt(1.0, 0.0);
+    let (p01x, p01y) = map_pt(0.0, 1.0);
+
+    (
+        [
+            p00x as f32,
+            p00y as f32,
+            (p10x - p00x) as f32,
+            (p10y - p00y) as f32,
+        ],
+        [(p01x - p00x) as f32, (p01y - p00y) as f32],
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compute_media_affine_and_uv(
     src_w: u32,
     src_h: u32,
     dst_w: u32,
     dst_h: u32,
-    transform: &Transform,
+    tr: &EvaluatedTransform,
     fit_mode: FitMode,
     crop: Crop,
-    clip_local_us: TimeUs,
-    sig: AudioSignalSnapshot,
-) -> ([f32; 4], [f32; 4]) {
+) -> (([f32; 4], [f32; 2]), [f32; 4]) {
     let u0 = crop.left.clamp(0.0, 0.99);
     let u1 = (1.0 - crop.right.clamp(0.0, 0.99)).max(u0 + 0.01);
     let v0 = crop.top.clamp(0.0, 0.99);
@@ -560,19 +750,156 @@ fn compute_media_dst_and_uv_rects(
     let eff_src_h = ((f64::from(src_h) * (v1 - v0)).round() as u32).max(1);
 
     let (base_w, base_h) = fit_dimensions(eff_src_w, eff_src_h, dst_w, dst_h, fit_mode);
-    let scale = transform.scale.evaluate_modulated(clip_local_us, sig).max(0.01);
-    let draw_w = base_w * scale;
-    let draw_h = base_h * scale;
+    let draw_w = base_w * tr.scale_x;
+    let draw_h = base_h * tr.scale_y;
 
-    let cx = transform.x.evaluate_modulated(clip_local_us, sig) * f64::from(dst_w);
-    let cy = transform.y.evaluate_modulated(clip_local_us, sig) * f64::from(dst_h);
+    let cx = tr.x * f64::from(dst_w);
+    let cy = tr.y * f64::from(dst_h);
 
-    let x0 = ((cx - draw_w * 0.5) / f64::from(dst_w)) as f32;
-    let y0 = ((cy - draw_h * 0.5) / f64::from(dst_h)) as f32;
-    let x1 = ((cx + draw_w * 0.5) / f64::from(dst_w)) as f32;
-    let y1 = ((cy + draw_h * 0.5) / f64::from(dst_h)) as f32;
+    let affine = compute_affine_quad(
+        draw_w,
+        draw_h,
+        dst_w,
+        dst_h,
+        cx,
+        cy,
+        tr.anchor_x,
+        tr.anchor_y,
+        tr.rotation_deg,
+        tr.skew_x_deg,
+        tr.skew_y_deg,
+    );
 
-    ([x0, y0, x1, y1], [u0 as f32, v0 as f32, u1 as f32, v1 as f32])
+    (affine, [u0 as f32, v0 as f32, u1 as f32, v1 as f32])
+}
+
+fn evaluate_bass_pulse_for_clip(
+    clip: &Clip,
+    cfg: &EffectConfig,
+    clip_local_us: TimeUs,
+    sig: AudioSignalSnapshot,
+    audio: &FrameAudioState,
+) -> (f32, f32) {
+    match cfg {
+        EffectConfig::BassPulse {
+            frequency_band,
+            sensitivity,
+            intensity,
+            min_scale,
+            max_scale,
+            ..
+        } => {
+            let level = audio.band_level(*frequency_band);
+            let sens = clip
+                .eval_float_prop(
+                    "effect.bassPulse.sensitivity",
+                    clip_local_us,
+                    sensitivity.base_value(),
+                    Some((sensitivity, sig)),
+                )
+                .max(0.0) as f32;
+            let driven = (level * sens).clamp(0.0, 1.0);
+            let inten = clip
+                .eval_float_prop(
+                    "effect.bassPulse.intensity",
+                    clip_local_us,
+                    intensity.base_value(),
+                    Some((intensity, sig)),
+                )
+                .clamp(0.0, 2.0) as f32;
+            let lo = clip
+                .eval_float_prop(
+                    "effect.bassPulse.minScale",
+                    clip_local_us,
+                    min_scale.base_value(),
+                    Some((min_scale, sig)),
+                )
+                .max(0.1) as f32;
+            let hi = clip
+                .eval_float_prop(
+                    "effect.bassPulse.maxScale",
+                    clip_local_us,
+                    max_scale.base_value(),
+                    Some((max_scale, sig)),
+                )
+                .max(f64::from(lo)) as f32;
+            let scale = lo + (hi - lo) * (driven * inten).clamp(0.0, 1.0);
+            (scale, driven)
+        }
+        _ => (1.0, 0.0),
+    }
+}
+
+fn evaluate_beat_flash_for_clip(
+    clip: &Clip,
+    cfg: &EffectConfig,
+    time_us: TimeUs,
+    clip_local_us: TimeUs,
+    sig: AudioSignalSnapshot,
+    audio: &FrameAudioState,
+) -> (f32, [f32; 4], EffectBlendMode) {
+    let EffectConfig::BeatFlash {
+        flash_duration_ms,
+        flash_intensity,
+        fade_out_ms,
+        fade_out_curve,
+        color,
+        blend_mode,
+        ..
+    } = cfg
+    else {
+        return (0.0, [1.0, 1.0, 1.0, 1.0], EffectBlendMode::Add);
+    };
+
+    let eval_color = clip.eval_color_prop("effect.beatFlash.color", clip_local_us, color);
+    let default_blend_str = match blend_mode {
+        EffectBlendMode::Add => "Add",
+        EffectBlendMode::Screen => "Screen",
+        EffectBlendMode::Normal => "Normal",
+    };
+    let eval_blend_str =
+        clip.eval_enum_prop("effect.beatFlash.blendMode", clip_local_us, default_blend_str);
+    let eval_blend = match eval_blend_str.to_ascii_lowercase().as_str() {
+        "add" => EffectBlendMode::Add,
+        "screen" => EffectBlendMode::Screen,
+        "normal" => EffectBlendMode::Normal,
+        _ => *blend_mode,
+    };
+
+    if audio.beat_timestamps_us.is_empty() || time_us < 0 {
+        return (0.0, parse_hex_rgba_f32(&eval_color), eval_blend);
+    }
+    let idx = audio.beat_timestamps_us.partition_point(|&b| b <= time_us);
+    if idx == 0 {
+        return (0.0, parse_hex_rgba_f32(&eval_color), eval_blend);
+    }
+    let elapsed_ms = (time_us - audio.beat_timestamps_us[idx - 1]) as f64 / 1000.0;
+    let total_ms = flash_duration_ms.max(*fade_out_ms).max(1.0);
+    if elapsed_ms < 0.0 || elapsed_ms >= total_ms {
+        return (0.0, parse_hex_rgba_f32(&eval_color), eval_blend);
+    }
+
+    let fade_ms = fade_out_ms.max(1.0);
+    let hold_ms = (total_ms - fade_ms).max(0.0);
+    let decay = if elapsed_ms <= hold_ms {
+        1.0
+    } else {
+        let u = ((elapsed_ms - hold_ms) / fade_ms).clamp(0.0, 1.0);
+        match fade_out_curve {
+            FadeOutCurve::Linear => 1.0 - u,
+            FadeOutCurve::EaseOut => (1.0 - u) * (1.0 - u),
+        }
+    };
+
+    let inten = clip
+        .eval_float_prop(
+            "effect.beatFlash.intensity",
+            clip_local_us,
+            flash_intensity.base_value(),
+            Some((flash_intensity, sig)),
+        )
+        .clamp(0.0, 1.0);
+    ((decay * inten) as f32, parse_hex_rgba_f32(&eval_color), eval_blend)
 }
 
 impl UnifiedCompositor {
@@ -1127,11 +1454,12 @@ impl UnifiedCompositor {
                     }
                 }
                 TrackType::Text => {
-                    if let Some(text_cfg) = clip.text.as_ref() {
+                    let clip_local_us = (time_us - clip.start_us).max(0);
+                    if let Some(text_cfg) = evaluate_text_config(clip, clip_local_us) {
                         let _ = self.text_rasterizer.get_or_rasterize(
                             &self.device,
                             &self.queue,
-                            text_cfg,
+                            &text_cfg,
                             target_width,
                             target_height,
                         );
@@ -1142,7 +1470,7 @@ impl UnifiedCompositor {
         }
 
         // 3. Collect SpecificTrack effects per targeted track (strictly below the Effect track).
-        let mut specific_effects_by_track: HashMap<&str, Vec<(&EffectConfig, TimeUs)>> =
+        let mut specific_effects_by_track: HashMap<&str, Vec<(&Clip, &EffectConfig, TimeUs)>> =
             HashMap::new();
         for &(_, track) in &sorted_tracks {
             if track.track_type != TrackType::Effect {
@@ -1166,7 +1494,7 @@ impl UnifiedCompositor {
                         specific_effects_by_track
                             .entry(target_id.as_str())
                             .or_default()
-                            .push((effect_cfg, fx_local_us));
+                            .push((clip, effect_cfg, fx_local_us));
                     }
                 }
             }
@@ -1199,6 +1527,7 @@ impl UnifiedCompositor {
         }
 
         let mut active_is_a = true;
+        let frame_sig = audio_signals_at(audio, time_us);
 
         // Keep per-pass bind groups alive until encoder finishes.
         for &(_, track) in &sorted_tracks {
@@ -1219,9 +1548,11 @@ impl UnifiedCompositor {
                     let fx_local_us = (time_us - clip.start_us).max(0);
                     self.encode_effect_pass(
                         &mut encoder,
+                        clip,
                         effect_cfg,
                         time_us,
                         fx_local_us,
+                        frame_sig,
                         audio,
                         target_width,
                         target_height,
@@ -1258,6 +1589,7 @@ impl UnifiedCompositor {
                     target_width,
                     target_height,
                     cur_canvas_view,
+                    &targets.scratch_a_view,
                 );
             } else {
                 // Render isolated track into transparent scratch_a, apply SpecificTrack effects
@@ -1287,10 +1619,11 @@ impl UnifiedCompositor {
                     target_width,
                     target_height,
                     &targets.scratch_a_view,
+                    &targets.scratch_b_view,
                 );
 
                 let mut scratch_is_a = true;
-                for &(fx, fx_local_us) in targeted_effects {
+                for &(fx_clip, fx, fx_local_us) in targeted_effects {
                     let (src_view, dst_view) = if scratch_is_a {
                         (&targets.scratch_a_view, &targets.scratch_b_view)
                     } else {
@@ -1298,9 +1631,11 @@ impl UnifiedCompositor {
                     };
                     self.encode_effect_pass(
                         &mut encoder,
+                        fx_clip,
                         fx,
                         time_us,
                         fx_local_us,
+                        frame_sig,
                         audio,
                         target_width,
                         target_height,
@@ -1316,12 +1651,14 @@ impl UnifiedCompositor {
                 } else {
                     &targets.scratch_b_view
                 };
+                let (aff_a, aff_v) = affine_from_rect([0.0, 0.0, 1.0, 1.0]);
                 self.encode_blit_pass(
                     &mut encoder,
                     final_scratch_view,
                     &self.nearest_sampler,
                     cur_canvas_view,
-                    [0.0, 0.0, 1.0, 1.0],
+                    aff_a,
+                    aff_v,
                     [0.0, 0.0, 1.0, 1.0],
                     1.0,
                     true,
@@ -1456,13 +1793,14 @@ impl UnifiedCompositor {
         src_view: &wgpu::TextureView,
         sampler: &wgpu::Sampler,
         dst_view: &wgpu::TextureView,
-        dst_rect: [f32; 4],
+        affine_a: [f32; 4],
+        affine_v: [f32; 2],
         uv_rect: [f32; 4],
         opacity: f32,
         premultiplied: bool,
         image_filter: Option<(&ImageFilterConfig, u32, u32)>,
     ) {
-        let (filter_a, filter_b) = match image_filter {
+        let (filter_a, filter_b, hue_rad, tint_color) = match image_filter {
             Some((f, tex_w, tex_h)) => (
                 [
                     f.brightness.clamp(-1.0, 1.0) as f32,
@@ -1476,15 +1814,24 @@ impl UnifiedCompositor {
                     1.0 / (tex_h.max(1) as f32),
                     if f.black_key_alpha { 1.0 } else { 0.0 },
                 ],
+                (f.hue_degrees.clamp(-180.0, 180.0).to_radians()) as f32,
+                parse_hex_rgba_f32(&f.tint_color),
             ),
-            None => ([0.0, 1.0, 1.0, 0.0], [0.0, 0.0, 0.0, 0.0]),
+            None => (
+                [0.0, 1.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 0.0],
+                0.0,
+                [0.0, 0.0, 0.0, 0.0],
+            ),
         };
         let uniforms = BlitTransformUniforms {
-            dst_rect,
+            affine_a,
+            affine_b: [affine_v[0], affine_v[1], hue_rad, 0.0],
             uv_rect,
             params: [opacity, if premultiplied { 1.0 } else { 0.0 }, 0.0, 0.0],
             filter_a,
             filter_b,
+            tint_color,
         };
         let ubuf = create_uniform_buffer(&self.device, "blit_u", &uniforms);
         let bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1539,11 +1886,12 @@ impl UnifiedCompositor {
         target_width: u32,
         target_height: u32,
         dst_view: &wgpu::TextureView,
+        aux_scratch_view: &wgpu::TextureView,
     ) {
         let clip_local_us = (time_us - clip.start_us).max(0);
         let sig = audio_signals_at(audio, time_us);
-        let transform = clip.transform.clone().unwrap_or_default();
-        let opacity = transform.opacity.evaluate_modulated(clip_local_us, sig).clamp(0.0, 1.0) as f32;
+        let tr = evaluate_clip_transform(clip, clip_local_us, sig);
+        let opacity = tr.opacity as f32;
         if opacity <= 0.0001 {
             return;
         }
@@ -1553,55 +1901,101 @@ impl UnifiedCompositor {
                 if let Some(entry) = self.media_textures.get(&clip.id) {
                     let fit = clip.fit_mode.unwrap_or(FitMode::Cover);
                     let crop = clip.crop.unwrap_or_default();
-                    let (dst_rect, uv_rect) = compute_media_dst_and_uv_rects(
+                    let ((aff_a, aff_v), uv_rect) = compute_media_affine_and_uv(
                         entry.width,
                         entry.height,
                         target_width,
                         target_height,
-                        &transform,
+                        &tr,
                         fit,
                         crop,
-                        clip_local_us,
-                        sig,
                     );
+                    let eval_filter = evaluate_image_filter(clip, clip_local_us);
                     self.encode_blit_pass(
                         encoder,
                         &entry.view,
                         &self.linear_sampler,
                         dst_view,
-                        dst_rect,
+                        aff_a,
+                        aff_v,
                         uv_rect,
                         opacity,
                         false,
-                        clip.image_filter.as_ref().map(|f| (f, entry.width, entry.height)),
+                        eval_filter.as_ref().map(|f| (f, entry.width, entry.height)),
                     );
                 }
             }
             TrackType::Text => {
-                if let Some(text_cfg) = clip.text.as_ref() {
+                if let Some(text_cfg) = evaluate_text_config(clip, clip_local_us) {
                     if let Some(entry) =
-                        self.lookup_cached_text(text_cfg, target_width, target_height)
+                        self.lookup_cached_text(&text_cfg, target_width, target_height)
                     {
-                        let scale = transform.scale.evaluate_modulated(clip_local_us, sig).max(0.01) as f32;
-                        let tw = target_width as f32;
-                        let th = target_height as f32;
-                        let ew = entry.width as f32 * scale;
-                        let eh = entry.height as f32 * scale;
-                        let cx = transform.x.evaluate_modulated(clip_local_us, sig) as f32 * tw;
-                        let cy = transform.y.evaluate_modulated(clip_local_us, sig) as f32 * th;
-                        let x0 = match text_cfg.alignment {
-                            wavestudio_core::TextAlignment::Left => cx.round(),
-                            wavestudio_core::TextAlignment::Right => (cx - ew).round(),
-                            wavestudio_core::TextAlignment::Center => (cx - ew * 0.5).round(),
+                        let tw = f64::from(target_width);
+                        let th = f64::from(target_height);
+                        let ew = f64::from(entry.width) * tr.scale_x;
+                        let eh = f64::from(entry.height) * tr.scale_y;
+                        let cx = tr.x * tw;
+                        let cy = tr.y * th;
+                        let ((aff_a, aff_v), sampler) = if tr.is_axis_aligned_uniform() {
+                            let x0 = match text_cfg.alignment {
+                                wavestudio_core::TextAlignment::Left => (cx as f32).round(),
+                                wavestudio_core::TextAlignment::Right => ((cx - ew) as f32).round(),
+                                wavestudio_core::TextAlignment::Center => {
+                                    ((cx - ew * 0.5) as f32).round()
+                                }
+                            };
+                            let y0 = ((cy - eh * 0.5) as f32).round();
+                            let tw_f = target_width as f32;
+                            let th_f = target_height as f32;
+                            let dst_rect = [
+                                x0 / tw_f,
+                                y0 / th_f,
+                                (x0 + ew as f32) / tw_f,
+                                (y0 + eh as f32) / th_f,
+                            ];
+                            (affine_from_rect(dst_rect), &self.nearest_sampler)
+                        } else {
+                            let eff_anchor_x = if (tr.anchor_x - 0.5).abs() < 1e-6 {
+                                match text_cfg.alignment {
+                                    wavestudio_core::TextAlignment::Left => 0.0,
+                                    wavestudio_core::TextAlignment::Right => 1.0,
+                                    wavestudio_core::TextAlignment::Center => 0.5,
+                                }
+                            } else {
+                                tr.anchor_x
+                            };
+                            let quad = compute_affine_quad(
+                                ew,
+                                eh,
+                                target_width,
+                                target_height,
+                                cx,
+                                cy,
+                                eff_anchor_x,
+                                tr.anchor_y,
+                                tr.rotation_deg,
+                                tr.skew_x_deg,
+                                tr.skew_y_deg,
+                            );
+                            let use_linear = tr.rotation_deg.abs() > 1e-4
+                                || tr.skew_x_deg.abs() > 1e-4
+                                || tr.skew_y_deg.abs() > 1e-4;
+                            (
+                                quad,
+                                if use_linear {
+                                    &self.linear_sampler
+                                } else {
+                                    &self.nearest_sampler
+                                },
+                            )
                         };
-                        let y0 = (cy - eh * 0.5).round();
-                        let dst_rect = [x0 / tw, y0 / th, (x0 + ew) / tw, (y0 + eh) / th];
                         self.encode_blit_pass(
                             encoder,
                             &entry.view,
-                            &self.nearest_sampler,
+                            sampler,
                             dst_view,
-                            dst_rect,
+                            aff_a,
+                            aff_v,
                             [0.0, 0.0, 1.0, 1.0],
                             opacity,
                             false,
@@ -1612,17 +2006,83 @@ impl UnifiedCompositor {
             }
             TrackType::Visualizer => {
                 if let Some(viz) = clip.visualizer.as_ref() {
-                    self.encode_visualizer_pass(
-                        encoder,
-                        viz,
-                        &transform,
-                        clip_local_us,
-                        sig,
-                        audio,
-                        target_width,
-                        target_height,
-                        dst_view,
-                    );
+                    if tr.is_axis_aligned_uniform() {
+                        self.encode_visualizer_pass(
+                            encoder,
+                            clip,
+                            viz,
+                            tr.x,
+                            tr.y,
+                            tr.scale_x,
+                            opacity,
+                            clip_local_us,
+                            sig,
+                            audio,
+                            target_width,
+                            target_height,
+                            dst_view,
+                        );
+                    } else {
+                        // Render centered unrotated visualizer to transparent aux scratch,
+                        // then blit premultiplied with full 2D affine transform (scaleXY/rot/skew/anchor).
+                        {
+                            let _clear_aux =
+                                encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                                    label: Some("clear_viz_aux_scratch"),
+                                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                        view: aux_scratch_view,
+                                        resolve_target: None,
+                                        ops: wgpu::Operations {
+                                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                                            store: wgpu::StoreOp::Store,
+                                        },
+                                    })],
+                                    depth_stencil_attachment: None,
+                                    timestamp_writes: None,
+                                    occlusion_query_set: None,
+                                });
+                        }
+                        self.encode_visualizer_pass(
+                            encoder,
+                            clip,
+                            viz,
+                            0.5,
+                            0.5,
+                            1.0,
+                            1.0,
+                            clip_local_us,
+                            sig,
+                            audio,
+                            target_width,
+                            target_height,
+                            aux_scratch_view,
+                        );
+                        let (aff_a, aff_v) = compute_affine_quad(
+                            f64::from(target_width) * tr.scale_x,
+                            f64::from(target_height) * tr.scale_y,
+                            target_width,
+                            target_height,
+                            tr.x * f64::from(target_width),
+                            tr.y * f64::from(target_height),
+                            tr.anchor_x,
+                            tr.anchor_y,
+                            tr.rotation_deg,
+                            tr.skew_x_deg,
+                            tr.skew_y_deg,
+                        );
+                        self.encode_blit_pass(
+                            encoder,
+                            aux_scratch_view,
+                            &self.linear_sampler,
+                            dst_view,
+                            aff_a,
+                            aff_v,
+                            [0.0, 0.0, 1.0, 1.0],
+                            opacity,
+                            true,
+                            None,
+                        );
+                    }
                 }
             }
             TrackType::Audio | TrackType::Effect => {}
@@ -1642,8 +2102,12 @@ impl UnifiedCompositor {
     fn encode_visualizer_pass(
         &self,
         encoder: &mut wgpu::CommandEncoder,
+        clip: &Clip,
         viz: &VisualizerConfig,
-        transform: &Transform,
+        pos_x: f64,
+        pos_y: f64,
+        scale_factor: f64,
+        opacity: f32,
         clip_local_us: TimeUs,
         sig: AudioSignalSnapshot,
         audio: &FrameAudioState,
@@ -1652,19 +2116,43 @@ impl UnifiedCompositor {
         dst_view: &wgpu::TextureView,
     ) {
         let short_edge = f64::from(target_width.min(target_height));
-        let scale_factor = transform.scale.evaluate_modulated(clip_local_us, sig).max(0.05);
+        let scale_factor = scale_factor.max(0.05);
         let short_scale = scale_by_short_edge(1.0, target_width, target_height);
-        let opacity = transform.opacity.evaluate_modulated(clip_local_us, sig).clamp(0.0, 1.0) as f32;
-        let primary = parse_hex_rgba_f32(&viz.primary_color);
-        let secondary = parse_hex_rgba_f32(&viz.secondary_color);
-        let cx = transform.x.evaluate_modulated(clip_local_us, sig) as f32;
-        let cy = transform.y.evaluate_modulated(clip_local_us, sig) as f32;
-        let intensity = viz.intensity.evaluate_modulated(clip_local_us, sig).max(0.0) as f32;
+        let primary_hex =
+            clip.eval_color_prop("visualizer.primaryColor", clip_local_us, &viz.primary_color);
+        let secondary_hex = clip.eval_color_prop(
+            "visualizer.secondaryColor",
+            clip_local_us,
+            &viz.secondary_color,
+        );
+        let primary = parse_hex_rgba_f32(&primary_hex);
+        let secondary = parse_hex_rgba_f32(&secondary_hex);
+        let cx = pos_x as f32;
+        let cy = pos_y as f32;
+        let viz_size = clip.eval_float_prop("visualizer.size", clip_local_us, viz.size, None);
+        let sensitivity = clip
+            .eval_float_prop(
+                "visualizer.sensitivity",
+                clip_local_us,
+                viz.sensitivity.base_value(),
+                Some((&viz.sensitivity, sig)),
+            )
+            .max(0.0) as f32;
+        let intensity = clip
+            .eval_float_prop(
+                "visualizer.intensity",
+                clip_local_us,
+                viz.intensity.base_value(),
+                Some((&viz.intensity, sig)),
+            )
+            .max(0.0) as f32;
+        let mirrored = clip.eval_bool_prop("visualizer.mirrored", clip_local_us, viz.mirrored);
 
         match viz.style {
             VisualizerStyle::Spectrum => {
-                let region_h = (short_edge * viz.size.clamp(0.05, 1.5) * scale_factor) as f32;
-                let region_w = (f64::from(target_width) * 0.82 * scale_factor).min(f64::from(target_width)) as f32;
+                let region_h = (short_edge * viz_size.clamp(0.05, 1.5) * scale_factor) as f32;
+                let region_w = (f64::from(target_width) * 0.82 * scale_factor)
+                    .min(f64::from(target_width)) as f32;
                 let uniforms = SpectrumUniforms {
                     canvas_and_pos: [target_width as f32, target_height as f32, cx, cy],
                     layout: [
@@ -1676,12 +2164,12 @@ impl UnifiedCompositor {
                     style_params: [
                         (viz.corner_radius * short_scale) as f32,
                         opacity,
-                        if viz.mirrored { 1.0 } else { 0.0 },
+                        if mirrored { 1.0 } else { 0.0 },
                         intensity,
                     ],
                     primary_color: primary,
                     secondary_color: secondary,
-                    bars: resample_bars_for_visualizer(audio, viz, clip_local_us),
+                    bars: resample_bars_for_visualizer(audio, viz, sensitivity, mirrored),
                 };
                 let ubuf = create_uniform_buffer(&self.device, "spectrum_u", &uniforms);
                 let bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1711,7 +2199,7 @@ impl UnifiedCompositor {
                 pass.draw(0..3, 0..1);
             }
             VisualizerStyle::Circle => {
-                let base_r = short_edge * viz.size.clamp(0.05, 1.0) * 0.5 * scale_factor;
+                let base_r = short_edge * viz_size.clamp(0.05, 1.0) * 0.5 * scale_factor;
                 let inner_r = viz
                     .radius
                     .map(|r| short_edge * r.clamp(0.02, 0.8) * scale_factor)
@@ -1727,13 +2215,13 @@ impl UnifiedCompositor {
                     ],
                     style_params: [
                         opacity,
-                        if viz.mirrored { 1.0 } else { 0.0 },
+                        if mirrored { 1.0 } else { 0.0 },
                         intensity,
                         (2.5 * short_scale).max(1.5) as f32,
                     ],
                     primary_color: primary,
                     secondary_color: secondary,
-                    bars: resample_bars_for_visualizer(audio, viz, clip_local_us),
+                    bars: resample_bars_for_visualizer(audio, viz, sensitivity, mirrored),
                 };
                 let ubuf = create_uniform_buffer(&self.device, "circle_u", &uniforms);
                 let bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1763,7 +2251,7 @@ impl UnifiedCompositor {
                 pass.draw(0..3, 0..1);
             }
             VisualizerStyle::Waveform => {
-                let region_h = (short_edge * viz.size.clamp(0.05, 1.5) * scale_factor) as f32;
+                let region_h = (short_edge * viz_size.clamp(0.05, 1.5) * scale_factor) as f32;
                 let use_spectrum_curve = viz.frequency_max_hz < 15_500.0 || viz.smoothing >= 0.65;
                 let width_ratio = if use_spectrum_curve { 1.0 } else { 0.88 };
                 let region_w = (f64::from(target_width) * width_ratio * scale_factor)
@@ -1773,7 +2261,7 @@ impl UnifiedCompositor {
                 let (sample_count, packed_samples) = if use_spectrum_curve {
                     (
                         viz.bar_count.clamp(16, 128) as f32,
-                        resample_bars_for_visualizer(audio, viz, clip_local_us),
+                        resample_bars_for_visualizer(audio, viz, sensitivity, mirrored),
                     )
                 } else {
                     (128.0f32, pack_128_floats(&audio.waveform_samples))
@@ -1783,7 +2271,7 @@ impl UnifiedCompositor {
                     layout: [region_w, region_h, line_thick, amplitude],
                     style_params: [
                         opacity,
-                        if viz.mirrored { 1.0 } else { 0.0 },
+                        if mirrored { 1.0 } else { 0.0 },
                         sample_count,
                         intensity,
                     ],
@@ -1823,14 +2311,14 @@ impl UnifiedCompositor {
                     canvas_and_pos: [target_width as f32, target_height as f32, cx, cy],
                     sim: [
                         (clip_local_us as f64 * 1e-6) as f32,
-                        audio.band_level(viz.frequency_band),
+                        audio.band_level(viz.frequency_band) * sensitivity,
                         viz.bar_count.clamp(8, 96) as f32,
                         (viz.bar_thickness.max(2.0) * 1.8 * short_scale) as f32,
                     ],
                     style: [
                         opacity,
                         intensity,
-                        (viz.size.clamp(0.15, 1.5) * scale_factor) as f32,
+                        (viz_size.clamp(0.15, 1.5) * scale_factor) as f32,
                         0.0,
                     ],
                     primary_color: primary,
@@ -1870,9 +2358,11 @@ impl UnifiedCompositor {
     fn encode_effect_pass(
         &self,
         encoder: &mut wgpu::CommandEncoder,
+        clip: &Clip,
         effect: &EffectConfig,
         time_us: TimeUs,
         clip_local_us: TimeUs,
+        sig: AudioSignalSnapshot,
         audio: &FrameAudioState,
         target_width: u32,
         target_height: u32,
@@ -1889,7 +2379,7 @@ impl UnifiedCompositor {
         match effect {
             EffectConfig::BassPulse { .. } => {
                 let (pulse_scale, bass_energy) =
-                    evaluate_bass_pulse_scale_at(effect, clip_local_us, audio);
+                    evaluate_bass_pulse_for_clip(clip, effect, clip_local_us, sig, audio);
                 let uniforms = BassPulseUniforms {
                     pulse_scale,
                     bass_energy,
@@ -1934,18 +2424,22 @@ impl UnifiedCompositor {
                 pass.set_bind_group(0, &bg, &[]);
                 pass.draw(0..3, 0..1);
             }
-            EffectConfig::BeatFlash {
-                color, blend_mode, ..
-            } => {
-                let flash_alpha =
-                    evaluate_beat_flash_alpha_at(effect, time_us, clip_local_us, audio);
+            EffectConfig::BeatFlash { .. } => {
+                let (flash_alpha, flash_color, blend_mode) = evaluate_beat_flash_for_clip(
+                    clip,
+                    effect,
+                    time_us,
+                    clip_local_us,
+                    sig,
+                    audio,
+                );
                 let mode_f32 = match blend_mode {
                     EffectBlendMode::Add => 0.0,
                     EffectBlendMode::Screen => 1.0,
                     EffectBlendMode::Normal => 2.0,
                 };
                 let uniforms = BeatFlashUniforms {
-                    color: parse_hex_rgba_f32(color),
+                    color: flash_color,
                     params: [
                         flash_alpha,
                         mode_f32,
@@ -1993,13 +2487,22 @@ impl UnifiedCompositor {
                 threshold,
                 ..
             } => {
+                let eval_intensity = clip
+                    .eval_float_prop(
+                        "effect.glow.intensity",
+                        clip_local_us,
+                        intensity.base_value(),
+                        Some((intensity, sig)),
+                    )
+                    .clamp(0.0, 3.0) as f32;
+                let eval_radius = clip
+                    .eval_float_prop("effect.glow.radius", clip_local_us, *radius_px, None)
+                    .clamp(1.0, 32.0) as f32;
+                let eval_threshold = clip
+                    .eval_float_prop("effect.glow.threshold", clip_local_us, *threshold, None)
+                    .clamp(0.0, 0.99) as f32;
                 let uniforms = PostFxUniforms {
-                    params: [
-                        0.0,
-                        intensity.evaluate_at(clip_local_us).clamp(0.0, 3.0) as f32,
-                        radius_px.clamp(1.0, 32.0) as f32,
-                        threshold.clamp(0.0, 0.99) as f32,
-                    ],
+                    params: [0.0, eval_intensity, eval_radius, eval_threshold],
                     info: [
                         target_width as f32,
                         target_height as f32,
@@ -2049,13 +2552,19 @@ impl UnifiedCompositor {
                 softness,
                 ..
             } => {
+                let eval_intensity = clip
+                    .eval_float_prop(
+                        "effect.vignette.intensity",
+                        clip_local_us,
+                        intensity.base_value(),
+                        Some((intensity, sig)),
+                    )
+                    .clamp(0.0, 1.0) as f32;
+                let eval_softness = clip
+                    .eval_float_prop("effect.vignette.softness", clip_local_us, *softness, None)
+                    .clamp(0.05, 1.0) as f32;
                 let uniforms = PostFxUniforms {
-                    params: [
-                        1.0,
-                        intensity.evaluate_at(clip_local_us).clamp(0.0, 1.0) as f32,
-                        softness.clamp(0.05, 1.0) as f32,
-                        0.0,
-                    ],
+                    params: [1.0, eval_intensity, eval_softness, 0.0],
                     info: [
                         target_width as f32,
                         target_height as f32,

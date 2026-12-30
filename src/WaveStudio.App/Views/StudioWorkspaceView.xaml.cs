@@ -168,10 +168,58 @@ public partial class StudioWorkspaceView : UserControl
         }
         else
         {
+            double maxTlHeight = Math.Max(WorkspaceLayoutViewModel.MinTimelineHeight, layout.MaxTimelineHeight);
+            double effectiveTlHeight = Math.Clamp(layout.TimelineHeight, WorkspaceLayoutViewModel.MinTimelineHeight, maxTlHeight);
+            if (layout.IsKeyframeTimelineExpanded && layout.ViewportHeight > 0)
+            {
+                // Ensure responsive fit at 1280x720 when both drawers are expanded simultaneously.
+                double maxCombined = Math.Max(
+                    WorkspaceLayoutViewModel.MinTimelineHeight + WorkspaceLayoutViewModel.MinKeyframeTimelineHeight,
+                    layout.ViewportHeight - 280.0);
+                if (effectiveTlHeight + layout.KeyframeTimelineHeight > maxCombined)
+                {
+                    effectiveTlHeight = Math.Max(
+                        WorkspaceLayoutViewModel.MinTimelineHeight,
+                        Math.Min(effectiveTlHeight, maxCombined - WorkspaceLayoutViewModel.MinKeyframeTimelineHeight));
+                }
+            }
+
             TimelineRow.MinHeight = WorkspaceLayoutViewModel.MinTimelineHeight;
-            TimelineRow.MaxHeight = Math.Max(WorkspaceLayoutViewModel.MinTimelineHeight, layout.MaxTimelineHeight);
-            TimelineRow.Height = new GridLength(layout.TimelineHeight);
+            TimelineRow.MaxHeight = maxTlHeight;
+            TimelineRow.Height = new GridLength(effectiveTlHeight);
             TimelineSplitterRow.Height = new GridLength(WorkspaceLayoutViewModel.SplitterSize);
+        }
+
+        if (!layout.IsKeyframeTimelineExpanded)
+        {
+            KeyframeTimelineRow.MinHeight = 0;
+            KeyframeTimelineRow.MaxHeight = 0;
+            KeyframeTimelineRow.Height = new GridLength(0);
+            KeyframeSplitterRow.Height = new GridLength(0);
+        }
+        else
+        {
+            double maxKfHeight = WorkspaceLayoutViewModel.MaxKeyframeTimelineHeight;
+            if (layout.ViewportHeight > 0)
+            {
+                double timelineFootprint = layout.IsTimelineCollapsed ? 0.0 : TimelineRow.Height.Value + WorkspaceLayoutViewModel.SplitterSize;
+                double availForKf = layout.ViewportHeight - 280.0 - timelineFootprint;
+                maxKfHeight = Math.Clamp(availForKf, WorkspaceLayoutViewModel.MinKeyframeTimelineHeight, WorkspaceLayoutViewModel.MaxKeyframeTimelineHeight);
+            }
+
+            double clampedKfHeight = Math.Clamp(layout.KeyframeTimelineHeight, WorkspaceLayoutViewModel.MinKeyframeTimelineHeight, maxKfHeight);
+            KeyframeTimelineRow.MinHeight = WorkspaceLayoutViewModel.MinKeyframeTimelineHeight;
+            KeyframeTimelineRow.MaxHeight = maxKfHeight;
+            KeyframeTimelineRow.Height = new GridLength(clampedKfHeight);
+            KeyframeSplitterRow.Height = new GridLength(WorkspaceLayoutViewModel.SplitterSize);
+        }
+    }
+
+    private void OnKeyframeSplitterDragCompleted(object sender, DragCompletedEventArgs e)
+    {
+        if (_boundWorkspace is not null && _boundWorkspace.Layout.IsKeyframeTimelineExpanded)
+        {
+            _boundWorkspace.Layout.KeyframeTimelineHeight = KeyframeTimelineRow.ActualHeight;
         }
     }
 
@@ -337,7 +385,9 @@ public partial class StudioWorkspaceView : UserControl
 
     private void OnStudioPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (_boundWorkspace is null || KeyboardShortcutService.IsTextInputControl(Keyboard.FocusedElement as DependencyObject))
+        if (_boundWorkspace is null ||
+            KeyboardShortcutService.IsTextInputControl(Keyboard.FocusedElement as DependencyObject) ||
+            Keyboard.FocusedElement is WaveStudio.App.Controls.KeyframeTimelineCanvas)
         {
             return;
         }

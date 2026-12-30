@@ -2,10 +2,12 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using WaveStudio.Core.Animation;
 using WaveStudio.Core.Commands;
 using WaveStudio.Core.Common;
 using WaveStudio.Core.Models;
 using WaveStudio.Core.Timeline;
+using WaveStudio.ViewModels.Animation;
 using WaveStudio.ViewModels.Commands;
 
 namespace WaveStudio.ViewModels;
@@ -57,6 +59,9 @@ public sealed partial class InspectorShellViewModel : ObservableObject
     private Action? _onProjectMutated;
     private Action<long>? _seekPlayhead;
     private bool _syncingFromModel;
+    private bool _syncingScale;
+
+    public AnimationInspectorViewModel Animation { get; } = new();
 
     public IReadOnlyList<CanvasPreset> AvailableCanvasPresets { get; } =
     [
@@ -170,6 +175,7 @@ public sealed partial class InspectorShellViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(HasTransformSection))]
     [NotifyPropertyChangedFor(nameof(HasCropSection))]
     [NotifyPropertyChangedFor(nameof(HasPlaybackSection))]
+    [NotifyPropertyChangedFor(nameof(SupportsAnimation))]
     [NotifyPropertyChangedFor(nameof(HeaderTitle))]
     private InspectorContextKind _contextKind = InspectorContextKind.ProjectSettings;
 
@@ -190,7 +196,15 @@ public sealed partial class InspectorShellViewModel : ObservableObject
     [ObservableProperty] private double _posX = 0.5;
     [ObservableProperty] private double _posY = 0.5;
     [ObservableProperty] private double _scalePercent = 100.0;
+    [ObservableProperty] private double _scaleXPercent = 100.0;
+    [ObservableProperty] private double _scaleYPercent = 100.0;
+    [ObservableProperty] private bool _linkScaleXY = true;
+    [ObservableProperty] private double _rotationDegrees;
     [ObservableProperty] private double _opacityPercent = 100.0;
+    [ObservableProperty] private double _anchorX = 0.5;
+    [ObservableProperty] private double _anchorY = 0.5;
+    [ObservableProperty] private double _skewXDegrees;
+    [ObservableProperty] private double _skewYDegrees;
     [ObservableProperty] private EasingKind _selectedKeyframeEasing = EasingKind.EaseInOut;
     [ObservableProperty] private string _transformKeyframeSummary = "No keyframes";
     private long _currentPlayheadUs;
@@ -205,6 +219,8 @@ public sealed partial class InspectorShellViewModel : ObservableObject
     [ObservableProperty] private double _imageBrightnessPercent;
     [ObservableProperty] private double _imageContrastPercent = 100.0;
     [ObservableProperty] private double _imageSaturationPercent = 100.0;
+    [ObservableProperty] private double _imageHueDegrees;
+    [ObservableProperty] private string _imageTintColor = "#FFFFFF00";
     [ObservableProperty] private bool _imageCircularMask;
 
     // --- Clip Timing & Playback ---
@@ -313,6 +329,7 @@ public sealed partial class InspectorShellViewModel : ObservableObject
     public bool HasTransformSection => IsImageClip || IsGifClip || IsVideoClip || IsVisualizerClip || IsTextClip;
     public bool HasCropSection => IsImageClip || IsGifClip || IsVideoClip;
     public bool HasPlaybackSection => IsGifClip || IsVideoClip;
+    public bool SupportsAnimation => IsClipSelected && !IsAudioClip && Animation.HasAnySupportedProperties;
     public bool IsCircleVisualizer => VisualizerStyle == VisualizerStyle.Circle;
     public bool IsSpectrumVisualizer => VisualizerStyle == VisualizerStyle.Spectrum;
     public bool IsWaveformVisualizer => VisualizerStyle == VisualizerStyle.Waveform;
@@ -335,6 +352,11 @@ public sealed partial class InspectorShellViewModel : ObservableObject
         _commandHistory = commandHistory;
         _onProjectMutated = onProjectMutated;
         _seekPlayhead = seekPlayhead;
+        Animation.BindProject(project, commandHistory, () =>
+        {
+            RefreshFromProject();
+            _onProjectMutated?.Invoke();
+        }, seekPlayhead);
         RefreshFromProject();
     }
 
@@ -364,6 +386,7 @@ public sealed partial class InspectorShellViewModel : ObservableObject
 
             if (ContextKind == InspectorContextKind.Clip && SelectedClip is not null)
             {
+                Animation.RefreshFromModel();
                 SyncFromClip(SelectedTrack, SelectedClip);
             }
             else if (ContextKind == InspectorContextKind.Track && SelectedTrack is not null)
@@ -382,11 +405,12 @@ public sealed partial class InspectorShellViewModel : ObservableObject
     {
         SelectedTrack = track;
         SelectedClip = clip;
+        Animation.SelectClip(clip);
 
         _syncingFromModel = true;
         try
         {
-            SyncFromClip(track, clip);
+            SyncFromClip(track, clip, isNewSelection: true);
         }
         finally
         {
@@ -406,30 +430,18 @@ public sealed partial class InspectorShellViewModel : ObservableObject
         LiveBeatFlashActive = isBeatActive;
     }
 
-    public void UpdatePlayheadUs(long playheadUs)
+    public void SetPlayheadUs(long globalPlayheadUs)
     {
-        _currentPlayheadUs = Math.Max(0, playheadUs);
-        if (ContextKind == InspectorContextKind.Clip && SelectedClip is not null && HasTransformSection)
+        _currentPlayheadUs = Math.Max(0L, globalPlayheadUs);
+        Animation.UpdatePlayhead(_currentPlayheadUs);
+
+        if (ContextKind == InspectorContextKind.Clip && SelectedClip is not null)
         {
-            long localUs = Math.Max(0, _currentPlayheadUs - SelectedClip.StartUs);
-            if (SelectedClip.Transform is { } tr &&
-                (tr.X.Keyframes.Count > 0 || tr.Y.Keyframes.Count > 0 || tr.Scale.Keyframes.Count > 0 || tr.Opacity.Keyframes.Count > 0))
-            {
-                _syncingFromModel = true;
-                try
-                {
-                    PosX = Math.Round(tr.X.EvaluateAt(localUs), 3);
-                    PosY = Math.Round(tr.Y.EvaluateAt(localUs), 3);
-                    ScalePercent = Math.Round(tr.Scale.EvaluateAt(localUs) * 100.0, 1);
-                    OpacityPercent = Math.Round(tr.Opacity.EvaluateAt(localUs) * 100.0, 1);
-                }
-                finally
-                {
-                    _syncingFromModel = false;
-                }
-            }
+            SyncEvaluatedAnimatedFields(SelectedClip);
         }
     }
+
+    public void UpdatePlayheadUs(long playheadUs) => SetPlayheadUs(playheadUs);
 
     [RelayCommand]
     public void ToggleTransformKeyframe(string property)
@@ -507,17 +519,174 @@ public sealed partial class InspectorShellViewModel : ObservableObject
         _onProjectMutated?.Invoke();
     }
 
-    private void SyncFromClip(Track? track, Clip clip)
+    private void SyncEvaluatedAnimatedFields(Clip clip)
     {
-        long localUs = Math.Max(0, _currentPlayheadUs - clip.StartUs);
-        PosX = clip.Transform is not null ? Math.Round(clip.Transform.X.EvaluateAt(localUs), 3) : 0.5;
-        PosY = clip.Transform is not null ? Math.Round(clip.Transform.Y.EvaluateAt(localUs), 3) : 0.5;
-        ScalePercent = Math.Round((clip.Transform?.Scale.EvaluateAt(localUs) ?? 1.0) * 100.0, 1);
-        OpacityPercent = Math.Round((clip.Transform?.Opacity.EvaluateAt(localUs) ?? 1.0) * 100.0, 1);
-        int kfCount = (clip.Transform?.X.Keyframes.Count ?? 0)
+        bool hasV2 = clip.Animation?.HasAnyKeyframes ?? false;
+        bool hasLegacyTransform = clip.Transform is { } tr &&
+            (tr.X.Keyframes.Count > 0 || tr.Y.Keyframes.Count > 0 || tr.Scale.Keyframes.Count > 0 ||
+             (tr.ScaleY?.Keyframes.Count ?? 0) > 0 || tr.Rotation.Keyframes.Count > 0 || tr.Opacity.Keyframes.Count > 0);
+
+        if (!hasV2 && !hasLegacyTransform)
+        {
+            return;
+        }
+
+        _syncingFromModel = true;
+        _syncingScale = true;
+        try
+        {
+            AnimationEvaluationContext ctx = CreateEvalContext(clip);
+
+            if (HasTransformSection)
+            {
+                AnimationValue pos = AnimationEvaluator.EvaluateClipProperty(clip, "transform.position", ctx);
+                PosX = Math.Round(pos.X ?? 0.5, 3);
+                PosY = Math.Round(pos.Y ?? 0.5, 3);
+
+                AnimationValue scale = AnimationEvaluator.EvaluateClipProperty(clip, "transform.scale", ctx);
+                double sx = Math.Round((scale.X ?? 1.0) * 100.0, 1);
+                double sy = Math.Round((scale.Y ?? scale.X ?? 1.0) * 100.0, 1);
+                ScalePercent = sx;
+                ScaleXPercent = sx;
+                ScaleYPercent = sy;
+
+                AnimationValue rot = AnimationEvaluator.EvaluateClipProperty(clip, "transform.rotation", ctx);
+                RotationDegrees = Math.Round(rot.FloatValue ?? 0.0, 1);
+
+                AnimationValue op = AnimationEvaluator.EvaluateClipProperty(clip, "transform.opacity", ctx);
+                OpacityPercent = Math.Round((op.FloatValue ?? 1.0) * 100.0, 1);
+
+                AnimationValue anchor = AnimationEvaluator.EvaluateClipProperty(clip, "transform.anchor", ctx);
+                AnchorX = Math.Round(anchor.X ?? 0.5, 3);
+                AnchorY = Math.Round(anchor.Y ?? 0.5, 3);
+
+                AnimationValue skew = AnimationEvaluator.EvaluateClipProperty(clip, "transform.skew", ctx);
+                SkewXDegrees = Math.Round(skew.X ?? 0.0, 1);
+                SkewYDegrees = Math.Round(skew.Y ?? 0.0, 1);
+            }
+
+            if (HasCropSection)
+            {
+                ImageBlurRadiusPx = Math.Round(AnimationEvaluator.EvaluateClipProperty(clip, "appearance.blur", ctx).FloatValue ?? 0.0, 1);
+                ImageBrightnessPercent = Math.Round((AnimationEvaluator.EvaluateClipProperty(clip, "appearance.brightness", ctx).FloatValue ?? 0.0) * 100.0, 0);
+                ImageContrastPercent = Math.Round((AnimationEvaluator.EvaluateClipProperty(clip, "appearance.contrast", ctx).FloatValue ?? 1.0) * 100.0, 0);
+                ImageSaturationPercent = Math.Round((AnimationEvaluator.EvaluateClipProperty(clip, "appearance.saturation", ctx).FloatValue ?? 1.0) * 100.0, 0);
+                ImageHueDegrees = Math.Round(AnimationEvaluator.EvaluateClipProperty(clip, "appearance.hue", ctx).FloatValue ?? 0.0, 1);
+                ImageTintColor = AnimationEvaluator.EvaluateClipProperty(clip, "appearance.tintColor", ctx).ColorHex ?? "#FFFFFF00";
+                ImageCircularMask = AnimationEvaluator.EvaluateClipProperty(clip, "appearance.circularMask", ctx).BoolValue ?? false;
+            }
+
+            if (clip.Type == TrackType.Visualizer)
+            {
+                VisualizerPrimaryColor = AnimationEvaluator.EvaluateClipProperty(clip, "visualizer.primaryColor", ctx).ColorHex ?? "#FFFFFF";
+                VisualizerSecondaryColor = AnimationEvaluator.EvaluateClipProperty(clip, "visualizer.secondaryColor", ctx).ColorHex ?? "#3B82F6";
+                VisualizerSize = Math.Round(AnimationEvaluator.EvaluateClipProperty(clip, "visualizer.size", ctx).FloatValue ?? 0.42, 3);
+                VisualizerSensitivity = Math.Round(AnimationEvaluator.EvaluateClipProperty(clip, "visualizer.sensitivity", ctx).FloatValue ?? 1.0, 2);
+                VisualizerIntensity = Math.Round(AnimationEvaluator.EvaluateClipProperty(clip, "visualizer.intensity", ctx).FloatValue ?? 1.0, 2);
+                VisualizerMirrored = AnimationEvaluator.EvaluateClipProperty(clip, "visualizer.mirrored", ctx).BoolValue ?? false;
+            }
+
+            if (clip.Type == TrackType.Text)
+            {
+                TextColor = AnimationEvaluator.EvaluateClipProperty(clip, "text.color", ctx).ColorHex ?? "#FFFFFF";
+                TextFontSize = Math.Round(AnimationEvaluator.EvaluateClipProperty(clip, "text.fontSize", ctx).FloatValue ?? 42.0, 1);
+                TextStrokeWidthPx = Math.Round(AnimationEvaluator.EvaluateClipProperty(clip, "text.strokeWidth", ctx).FloatValue ?? 0.0, 1);
+                TextStrokeColor = AnimationEvaluator.EvaluateClipProperty(clip, "text.strokeColor", ctx).ColorHex ?? "#000000";
+                TextShadowEnabled = AnimationEvaluator.EvaluateClipProperty(clip, "text.shadowEnabled", ctx).BoolValue ?? false;
+                TextShadowColor = AnimationEvaluator.EvaluateClipProperty(clip, "text.shadowColor", ctx).ColorHex ?? "#000000";
+            }
+
+            if (clip.Type == TrackType.Effect && clip.Effect is { } fx)
+            {
+                if (fx.Kind == EffectKind.BassPulse)
+                {
+                    BassPulseSensitivity = Math.Round(AnimationEvaluator.EvaluateClipProperty(clip, "effect.bassPulse.sensitivity", ctx).FloatValue ?? 1.2, 2);
+                    BassPulseIntensity = Math.Round(AnimationEvaluator.EvaluateClipProperty(clip, "effect.bassPulse.intensity", ctx).FloatValue ?? 0.85, 2);
+                    BassPulseMinScale = Math.Round(AnimationEvaluator.EvaluateClipProperty(clip, "effect.bassPulse.minScale", ctx).FloatValue ?? 1.0, 2);
+                    BassPulseMaxScale = Math.Round(AnimationEvaluator.EvaluateClipProperty(clip, "effect.bassPulse.maxScale", ctx).FloatValue ?? 1.08, 2);
+                }
+                else if (fx.Kind == EffectKind.BeatFlash)
+                {
+                    BeatFlashIntensityPercent = Math.Round((AnimationEvaluator.EvaluateClipProperty(clip, "effect.beatFlash.intensity", ctx).FloatValue ?? 0.35) * 100.0, 0);
+                    BeatFlashColor = AnimationEvaluator.EvaluateClipProperty(clip, "effect.beatFlash.color", ctx).ColorHex ?? "#FFFFFF";
+                    string? blendStr = AnimationEvaluator.EvaluateClipProperty(clip, "effect.beatFlash.blendMode", ctx).EnumValue;
+                    if (Enum.TryParse<EffectBlendMode>(blendStr, ignoreCase: true, out EffectBlendMode parsedBlend))
+                    {
+                        BeatFlashBlendMode = parsedBlend;
+                    }
+                }
+                else if (fx.Kind == EffectKind.Glow)
+                {
+                    GlowIntensity = Math.Round(AnimationEvaluator.EvaluateClipProperty(clip, "effect.glow.intensity", ctx).FloatValue ?? 0.85, 2);
+                    GlowRadiusPx = Math.Round(AnimationEvaluator.EvaluateClipProperty(clip, "effect.glow.radius", ctx).FloatValue ?? 6.0, 1);
+                    GlowThreshold = Math.Round(AnimationEvaluator.EvaluateClipProperty(clip, "effect.glow.threshold", ctx).FloatValue ?? 0.35, 2);
+                }
+                else if (fx.Kind == EffectKind.Vignette)
+                {
+                    VignetteIntensity = Math.Round(AnimationEvaluator.EvaluateClipProperty(clip, "effect.vignette.intensity", ctx).FloatValue ?? 0.55, 2);
+                    VignetteSoftness = Math.Round(AnimationEvaluator.EvaluateClipProperty(clip, "effect.vignette.softness", ctx).FloatValue ?? 0.55, 2);
+                }
+            }
+        }
+        finally
+        {
+            _syncingScale = false;
+            _syncingFromModel = false;
+        }
+    }
+
+    private AnimationEvaluationContext CreateEvalContext(Clip clip) => new(
+        GlobalTimeUs: _currentPlayheadUs,
+        ClipStartUs: clip.StartUs,
+        ClipDurationUs: clip.DurationUs);
+
+    private void SyncFromClip(Track? track, Clip clip, bool isNewSelection = false)
+    {
+        AnimationEvaluationContext ctx = CreateEvalContext(clip);
+        _syncingScale = true;
+        try
+        {
+            AnimationValue pos = AnimationEvaluator.EvaluateClipProperty(clip, "transform.position", ctx);
+            PosX = Math.Round(pos.X ?? 0.5, 3);
+            PosY = Math.Round(pos.Y ?? 0.5, 3);
+
+            AnimationValue scale = AnimationEvaluator.EvaluateClipProperty(clip, "transform.scale", ctx);
+            double sx = Math.Round((scale.X ?? 1.0) * 100.0, 1);
+            double sy = Math.Round((scale.Y ?? scale.X ?? 1.0) * 100.0, 1);
+            ScalePercent = sx;
+            ScaleXPercent = sx;
+            ScaleYPercent = sy;
+            if (isNewSelection)
+            {
+                LinkScaleXY = Math.Abs(sx - sy) < 0.05;
+            }
+            else if (Math.Abs(sx - sy) >= 0.05)
+            {
+                LinkScaleXY = false;
+            }
+
+            RotationDegrees = Math.Round(AnimationEvaluator.EvaluateClipProperty(clip, "transform.rotation", ctx).FloatValue ?? 0.0, 1);
+            OpacityPercent = Math.Round((AnimationEvaluator.EvaluateClipProperty(clip, "transform.opacity", ctx).FloatValue ?? 1.0) * 100.0, 1);
+
+            AnimationValue anchor = AnimationEvaluator.EvaluateClipProperty(clip, "transform.anchor", ctx);
+            AnchorX = Math.Round(anchor.X ?? 0.5, 3);
+            AnchorY = Math.Round(anchor.Y ?? 0.5, 3);
+
+            AnimationValue skew = AnimationEvaluator.EvaluateClipProperty(clip, "transform.skew", ctx);
+            SkewXDegrees = Math.Round(skew.X ?? 0.0, 1);
+            SkewYDegrees = Math.Round(skew.Y ?? 0.0, 1);
+        }
+        finally
+        {
+            _syncingScale = false;
+        }
+
+        int legacyKfCount = (clip.Transform?.X.Keyframes.Count ?? 0)
             + (clip.Transform?.Y.Keyframes.Count ?? 0)
             + (clip.Transform?.Scale.Keyframes.Count ?? 0)
             + (clip.Transform?.Opacity.Keyframes.Count ?? 0);
+        int v2KfCount = clip.Animation?.Tracks.Sum(t => t.Keyframes.Count) ?? 0;
+        int kfCount = v2KfCount > 0 ? v2KfCount : legacyKfCount;
         TransformKeyframeSummary = kfCount == 0 ? "No keyframes" : $"{kfCount} keyframe(s)";
         SyncModulationFromTransform(clip.Transform);
         ClipFitMode = clip.FitMode ?? FitMode.Cover;
@@ -526,11 +695,13 @@ public sealed partial class InspectorShellViewModel : ObservableObject
         CropBottom = Math.Round((clip.Crop?.Bottom ?? 0.0) * 100.0, 1);
         CropLeft = Math.Round((clip.Crop?.Left ?? 0.0) * 100.0, 1);
 
-        ImageBlurRadiusPx = Math.Round(clip.ImageFilter?.BlurRadiusPx ?? 0.0, 1);
-        ImageBrightnessPercent = Math.Round((clip.ImageFilter?.Brightness ?? 0.0) * 100.0, 0);
-        ImageContrastPercent = Math.Round((clip.ImageFilter?.Contrast ?? 1.0) * 100.0, 0);
-        ImageSaturationPercent = Math.Round((clip.ImageFilter?.Saturation ?? 1.0) * 100.0, 0);
-        ImageCircularMask = clip.ImageFilter?.CircularMask ?? false;
+        ImageBlurRadiusPx = Math.Round(AnimationEvaluator.EvaluateClipProperty(clip, "appearance.blur", ctx).FloatValue ?? 0.0, 1);
+        ImageBrightnessPercent = Math.Round((AnimationEvaluator.EvaluateClipProperty(clip, "appearance.brightness", ctx).FloatValue ?? 0.0) * 100.0, 0);
+        ImageContrastPercent = Math.Round((AnimationEvaluator.EvaluateClipProperty(clip, "appearance.contrast", ctx).FloatValue ?? 1.0) * 100.0, 0);
+        ImageSaturationPercent = Math.Round((AnimationEvaluator.EvaluateClipProperty(clip, "appearance.saturation", ctx).FloatValue ?? 1.0) * 100.0, 0);
+        ImageHueDegrees = Math.Round(AnimationEvaluator.EvaluateClipProperty(clip, "appearance.hue", ctx).FloatValue ?? 0.0, 1);
+        ImageTintColor = AnimationEvaluator.EvaluateClipProperty(clip, "appearance.tintColor", ctx).ColorHex ?? "#FFFFFF00";
+        ImageCircularMask = AnimationEvaluator.EvaluateClipProperty(clip, "appearance.circularMask", ctx).BoolValue ?? false;
 
         ClipTimingBehavior = clip.TimingBehavior;
         ClipEndBehavior = clip.EndBehavior;
@@ -545,22 +716,22 @@ public sealed partial class InspectorShellViewModel : ObservableObject
         if (clip.Visualizer is { } viz)
         {
             VisualizerStyle = viz.Style;
-            VisualizerSize = viz.Size;
+            VisualizerSize = Math.Round(AnimationEvaluator.EvaluateClipProperty(clip, "visualizer.size", ctx).FloatValue ?? viz.Size, 3);
             VisualizerBarCount = viz.BarCount;
             VisualizerBarThickness = viz.BarThickness;
             VisualizerBarGap = viz.BarGap;
             VisualizerCornerRadius = viz.CornerRadius;
-            VisualizerMirrored = viz.Mirrored;
+            VisualizerMirrored = AnimationEvaluator.EvaluateClipProperty(clip, "visualizer.mirrored", ctx).BoolValue ?? viz.Mirrored;
             VisualizerLineThickness = viz.LineThickness ?? 2.5;
             VisualizerAmplitude = viz.Amplitude ?? 1.0;
-            VisualizerPrimaryColor = viz.PrimaryColor;
-            VisualizerSecondaryColor = viz.SecondaryColor;
+            VisualizerPrimaryColor = AnimationEvaluator.EvaluateClipProperty(clip, "visualizer.primaryColor", ctx).ColorHex ?? viz.PrimaryColor;
+            VisualizerSecondaryColor = AnimationEvaluator.EvaluateClipProperty(clip, "visualizer.secondaryColor", ctx).ColorHex ?? viz.SecondaryColor;
             VisualizerFrequencyBand = viz.FrequencyBand;
             VisualizerFreqMinHz = viz.FrequencyMinHz;
             VisualizerFreqMaxHz = viz.FrequencyMaxHz;
-            VisualizerSensitivity = viz.Sensitivity.Value;
+            VisualizerSensitivity = Math.Round(AnimationEvaluator.EvaluateClipProperty(clip, "visualizer.sensitivity", ctx).FloatValue ?? viz.Sensitivity.Value, 2);
             VisualizerSmoothing = viz.Smoothing;
-            VisualizerIntensity = viz.Intensity.Value;
+            VisualizerIntensity = Math.Round(AnimationEvaluator.EvaluateClipProperty(clip, "visualizer.intensity", ctx).FloatValue ?? viz.Intensity.Value, 2);
         }
 
         if (clip.Effect is { } fx)
@@ -569,43 +740,46 @@ public sealed partial class InspectorShellViewModel : ObservableObject
             RebuildEffectTargetTrackOptions(track, fx);
 
             BassPulseBand = fx.FrequencyBand ?? FrequencyBand.Bass;
-            BassPulseSensitivity = fx.Sensitivity?.Value ?? 1.2;
-            BassPulseIntensity = fx.Intensity?.Value ?? 0.85;
-            BassPulseMinScale = fx.MinScale?.Value ?? 1.0;
-            BassPulseMaxScale = fx.MaxScale?.Value ?? 1.08;
+            BassPulseSensitivity = Math.Round(AnimationEvaluator.EvaluateClipProperty(clip, "effect.bassPulse.sensitivity", ctx).FloatValue ?? (fx.Sensitivity?.Value ?? 1.2), 2);
+            BassPulseIntensity = Math.Round(AnimationEvaluator.EvaluateClipProperty(clip, "effect.bassPulse.intensity", ctx).FloatValue ?? (fx.Intensity?.Value ?? 0.85), 2);
+            BassPulseMinScale = Math.Round(AnimationEvaluator.EvaluateClipProperty(clip, "effect.bassPulse.minScale", ctx).FloatValue ?? (fx.MinScale?.Value ?? 1.0), 2);
+            BassPulseMaxScale = Math.Round(AnimationEvaluator.EvaluateClipProperty(clip, "effect.bassPulse.maxScale", ctx).FloatValue ?? (fx.MaxScale?.Value ?? 1.08), 2);
             BassPulseAttackMs = fx.AttackMs ?? 35.0;
             BassPulseReleaseMs = fx.ReleaseMs ?? 180.0;
             BassPulseSmoothing = fx.Smoothing ?? 0.35;
 
             BeatFlashSensitivity = fx.BeatSensitivity ?? 1.0;
             BeatFlashDurationMs = fx.FlashDurationMs ?? 90.0;
-            BeatFlashIntensityPercent = Math.Round((fx.FlashIntensity?.Value ?? 0.45) * 100.0, 0);
+            BeatFlashIntensityPercent = Math.Round((AnimationEvaluator.EvaluateClipProperty(clip, "effect.beatFlash.intensity", ctx).FloatValue ?? (fx.FlashIntensity?.Value ?? 0.45)) * 100.0, 0);
             BeatFlashFadeOutMs = fx.FadeOutMs ?? 120.0;
-            BeatFlashColor = fx.Color ?? "#FFFFFF";
-            BeatFlashBlendMode = fx.BlendMode ?? EffectBlendMode.Add;
+            BeatFlashColor = AnimationEvaluator.EvaluateClipProperty(clip, "effect.beatFlash.color", ctx).ColorHex ?? (fx.Color ?? "#FFFFFF");
+            string? blendStr = AnimationEvaluator.EvaluateClipProperty(clip, "effect.beatFlash.blendMode", ctx).EnumValue;
+            BeatFlashBlendMode = Enum.TryParse<EffectBlendMode>(blendStr, ignoreCase: true, out EffectBlendMode parsedBlend)
+                ? parsedBlend
+                : (fx.BlendMode ?? EffectBlendMode.Add);
 
-            GlowIntensity = fx.Intensity?.Value ?? 0.85;
-            GlowRadiusPx = fx.RadiusPx ?? 6.0;
-            GlowThreshold = fx.Threshold ?? 0.35;
-            VignetteIntensity = fx.Intensity?.Value ?? 0.55;
-            VignetteSoftness = fx.Softness ?? 0.55;
+            GlowIntensity = Math.Round(AnimationEvaluator.EvaluateClipProperty(clip, "effect.glow.intensity", ctx).FloatValue ?? (fx.Intensity?.Value ?? 0.85), 2);
+            GlowRadiusPx = Math.Round(AnimationEvaluator.EvaluateClipProperty(clip, "effect.glow.radius", ctx).FloatValue ?? (fx.RadiusPx ?? 6.0), 1);
+            GlowThreshold = Math.Round(AnimationEvaluator.EvaluateClipProperty(clip, "effect.glow.threshold", ctx).FloatValue ?? (fx.Threshold ?? 0.35), 2);
+            VignetteIntensity = Math.Round(AnimationEvaluator.EvaluateClipProperty(clip, "effect.vignette.intensity", ctx).FloatValue ?? (fx.Intensity?.Value ?? 0.55), 2);
+            VignetteSoftness = Math.Round(AnimationEvaluator.EvaluateClipProperty(clip, "effect.vignette.softness", ctx).FloatValue ?? (fx.Softness ?? 0.55), 2);
         }
 
         if (clip.Text is { } txt)
         {
             TextContent = txt.Content;
             TextFontFamily = txt.FontFamily;
-            TextFontSize = txt.FontSize;
+            TextFontSize = Math.Round(AnimationEvaluator.EvaluateClipProperty(clip, "text.fontSize", ctx).FloatValue ?? txt.FontSize, 1);
             TextFontWeight = txt.FontWeight;
             TextIsBold = txt.FontWeight == TextFontWeight.Bold;
             TextIsItalic = txt.IsItalic;
             TextUppercase = txt.Uppercase;
             TextAlignment = txt.Alignment;
-            TextColor = txt.Color;
-            TextStrokeWidthPx = Math.Round(txt.StrokeWidthPx, 1);
-            TextStrokeColor = txt.StrokeColor;
-            TextShadowEnabled = txt.ShadowEnabled;
-            TextShadowColor = txt.ShadowColor;
+            TextColor = AnimationEvaluator.EvaluateClipProperty(clip, "text.color", ctx).ColorHex ?? txt.Color;
+            TextStrokeWidthPx = Math.Round(AnimationEvaluator.EvaluateClipProperty(clip, "text.strokeWidth", ctx).FloatValue ?? txt.StrokeWidthPx, 1);
+            TextStrokeColor = AnimationEvaluator.EvaluateClipProperty(clip, "text.strokeColor", ctx).ColorHex ?? txt.StrokeColor;
+            TextShadowEnabled = AnimationEvaluator.EvaluateClipProperty(clip, "text.shadowEnabled", ctx).BoolValue ?? txt.ShadowEnabled;
+            TextShadowColor = AnimationEvaluator.EvaluateClipProperty(clip, "text.shadowColor", ctx).ColorHex ?? txt.ShadowColor;
         }
     }
 
@@ -783,16 +957,123 @@ public sealed partial class InspectorShellViewModel : ObservableObject
     partial void OnTextShadowEnabledChanged(bool value) { if (!_syncingFromModel) CommitTextProperties(); }
     partial void OnTextAlignmentChanged(TextAlignment value) { if (!_syncingFromModel) CommitTextProperties(); }
 
+    // --- Scale X / Y Link Synchronization ---
+    partial void OnScalePercentChanged(double value)
+    {
+        if (_syncingScale)
+        {
+            return;
+        }
+
+        _syncingScale = true;
+        try
+        {
+            ScaleXPercent = value;
+            if (LinkScaleXY && !_syncingFromModel)
+            {
+                ScaleYPercent = value;
+            }
+        }
+        finally
+        {
+            _syncingScale = false;
+        }
+    }
+
+    partial void OnScaleXPercentChanged(double value)
+    {
+        if (_syncingScale)
+        {
+            return;
+        }
+
+        _syncingScale = true;
+        try
+        {
+            ScalePercent = value;
+            if (LinkScaleXY && !_syncingFromModel)
+            {
+                ScaleYPercent = value;
+            }
+        }
+        finally
+        {
+            _syncingScale = false;
+        }
+    }
+
+    partial void OnScaleYPercentChanged(double value)
+    {
+        if (_syncingScale || _syncingFromModel || !LinkScaleXY)
+        {
+            return;
+        }
+
+        _syncingScale = true;
+        try
+        {
+            ScaleXPercent = value;
+            ScalePercent = value;
+        }
+        finally
+        {
+            _syncingScale = false;
+        }
+    }
+
+    partial void OnLinkScaleXYChanged(bool value)
+    {
+        if (_syncingFromModel || !value)
+        {
+            return;
+        }
+
+        if (Math.Abs(ScaleYPercent - ScaleXPercent) >= 0.05)
+        {
+            _syncingScale = true;
+            try
+            {
+                ScaleYPercent = ScaleXPercent;
+            }
+            finally
+            {
+                _syncingScale = false;
+            }
+
+            CommitTransform();
+        }
+    }
+
     // --- Explicit Commit Methods (1 Atomic Undo per Drag/Commit) ---
     public void CommitPreviewOverlayTransform(double normalizedX, double normalizedY, double normalizedScale)
     {
         if (_project is null || _commandHistory is null || SelectedClip is null) return;
 
+        double x = Math.Clamp(normalizedX, 0.0, 1.0);
+        double y = Math.Clamp(normalizedY, 0.0, 1.0);
+        double sx = Math.Clamp(normalizedScale, 0.05, 5.0);
+        double sy = LinkScaleXY ? sx : Math.Clamp(ScaleYPercent / 100.0, 0.05, 5.0);
+
+        bool useAnimationCommands = Animation.IsAutoKeyframeEnabled
+            || SelectedClip.Animation?.GetTrack("transform.position") is not null
+            || SelectedClip.Animation?.GetTrack("transform.scale") is not null;
+
+        if (useAnimationCommands)
+        {
+            AnimationEvaluationContext ctx = CreateEvalContext(SelectedClip);
+            ExecuteChainedAtomicCommands($"Move/Scale '{SelectedClip.Name}'", cmds =>
+            {
+                AppendAnimatedCommitIfChanged(cmds, SelectedClip, "transform.position", AnimationValue.FromVector2(x, y), ctx);
+                AppendAnimatedCommitIfChanged(cmds, SelectedClip, "transform.scale", AnimationValue.FromVector2(sx, sy), ctx);
+            });
+            return;
+        }
+
         long localUs = Math.Max(0, _currentPlayheadUs - SelectedClip.StartUs);
         ClipTransformPatch patch = new(
-            X: Math.Clamp(normalizedX, 0.0, 1.0),
-            Y: Math.Clamp(normalizedY, 0.0, 1.0),
-            Scale: Math.Clamp(normalizedScale, 0.05, 5.0),
+            X: x,
+            Y: y,
+            Scale: sx,
             KeyframeLocalTimeUs: localUs,
             KeyframeEasing: SelectedKeyframeEasing);
 
@@ -806,36 +1087,130 @@ public sealed partial class InspectorShellViewModel : ObservableObject
     {
         if (_project is null || _commandHistory is null || SelectedClip is null) return;
 
-        long localUs = Math.Max(0, _currentPlayheadUs - SelectedClip.StartUs);
-        ClipTransformPatch patch = new(
-            X: Math.Clamp(PosX, 0.0, 1.0),
-            Y: Math.Clamp(PosY, 0.0, 1.0),
-            Scale: Math.Clamp(ScalePercent / 100.0, 0.05, 5.0),
-            Opacity: Math.Clamp(OpacityPercent / 100.0, 0.0, 1.0),
-            FitMode: HasCropSection ? ClipFitMode : SelectedClip.FitMode,
-            Crop: HasCropSection
-                ? new CropRect
+        AnimationEvaluationContext ctx = CreateEvalContext(SelectedClip);
+        double posX = Math.Clamp(PosX, 0.0, 1.0);
+        double posY = Math.Clamp(PosY, 0.0, 1.0);
+        double sx = Math.Clamp(ScaleXPercent / 100.0, 0.05, 5.0);
+        double sy = LinkScaleXY ? sx : Math.Clamp(ScaleYPercent / 100.0, 0.05, 5.0);
+        double rot = Math.Clamp(RotationDegrees, -3600.0, 3600.0);
+        double op = Math.Clamp(OpacityPercent / 100.0, 0.0, 1.0);
+        double ax = Math.Clamp(AnchorX, 0.0, 1.0);
+        double ay = Math.Clamp(AnchorY, 0.0, 1.0);
+        double skX = Math.Clamp(SkewXDegrees, -60.0, 60.0);
+        double skY = Math.Clamp(SkewYDegrees, -60.0, 60.0);
+
+        bool fitOrCropChanged = HasCropSection && (
+            (SelectedClip.FitMode ?? FitMode.Cover) != ClipFitMode ||
+            Math.Abs((SelectedClip.Crop?.Top ?? 0.0) - Math.Clamp(CropTop / 100.0, 0.0, 0.95)) > 1e-4 ||
+            Math.Abs((SelectedClip.Crop?.Right ?? 0.0) - Math.Clamp(CropRight / 100.0, 0.0, 0.95)) > 1e-4 ||
+            Math.Abs((SelectedClip.Crop?.Bottom ?? 0.0) - Math.Clamp(CropBottom / 100.0, 0.0, 0.95)) > 1e-4 ||
+            Math.Abs((SelectedClip.Crop?.Left ?? 0.0) - Math.Clamp(CropLeft / 100.0, 0.0, 0.95)) > 1e-4);
+
+        ExecuteChainedAtomicCommands($"Transform '{SelectedClip.Name}'", cmds =>
+        {
+            if (fitOrCropChanged)
+            {
+                FitMode fitMode = ClipFitMode;
+                CropRect crop = new()
                 {
                     Top = Math.Clamp(CropTop / 100.0, 0.0, 0.95),
                     Right = Math.Clamp(CropRight / 100.0, 0.0, 0.95),
                     Bottom = Math.Clamp(CropBottom / 100.0, 0.0, 0.95),
                     Left = Math.Clamp(CropLeft / 100.0, 0.0, 0.95)
-                }
-                : SelectedClip.Crop,
-            KeyframeLocalTimeUs: localUs,
-            KeyframeEasing: SelectedKeyframeEasing);
+                };
+                AppendAndExecute(cmds, new UpdateClipPropertiesCommand(_project, SelectedClip, $"Crop/Fit '{SelectedClip.Name}'", c =>
+                {
+                    c.FitMode = fitMode;
+                    c.Crop = crop;
+                }));
+            }
 
-        _commandHistory.Execute(new UpdateClipTransformCommand(_project, SelectedClip, patch));
-        RefreshFromProject();
-        _onProjectMutated?.Invoke();
+            if (HasTransformSection)
+            {
+                // Preserve legacy ModulatedFloat keyframe behavior when not using v2 animation tracks or Auto-Key.
+                bool hasLegacyOnly = !Animation.IsAutoKeyframeEnabled
+                    && (SelectedClip.Animation is null || !SelectedClip.Animation.HasAnyKeyframes)
+                    && SelectedClip.Transform is { } tr
+                    && (tr.X.Keyframes.Count > 0 || tr.Y.Keyframes.Count > 0 || tr.Scale.Keyframes.Count > 0 || tr.Opacity.Keyframes.Count > 0);
+
+                if (hasLegacyOnly)
+                {
+                    long localUs = Math.Max(0, _currentPlayheadUs - SelectedClip.StartUs);
+                    ClipTransformPatch legacyPatch = new(
+                        X: posX,
+                        Y: posY,
+                        Scale: sx,
+                        Opacity: op,
+                        KeyframeLocalTimeUs: localUs,
+                        KeyframeEasing: SelectedKeyframeEasing);
+                    AppendAndExecute(cmds, new UpdateClipTransformCommand(_project, SelectedClip, legacyPatch));
+                }
+                else
+                {
+                    AppendAnimatedCommitIfChanged(cmds, SelectedClip, "transform.position", AnimationValue.FromVector2(posX, posY), ctx);
+                    AppendAnimatedCommitIfChanged(cmds, SelectedClip, "transform.scale", AnimationValue.FromVector2(sx, sy), ctx);
+                    AppendAnimatedCommitIfChanged(cmds, SelectedClip, "transform.opacity", AnimationValue.FromFloat(op), ctx);
+                }
+
+                AppendAnimatedCommitIfChanged(cmds, SelectedClip, "transform.rotation", AnimationValue.FromFloat(rot), ctx);
+                AppendAnimatedCommitIfChanged(cmds, SelectedClip, "transform.anchor", AnimationValue.FromVector2(ax, ay), ctx);
+                AppendAnimatedCommitIfChanged(cmds, SelectedClip, "transform.skew", AnimationValue.FromVector2(skX, skY), ctx);
+            }
+        });
     }
 
     [RelayCommand]
     public void ResetTransform()
     {
         if (_project is null || _commandHistory is null || SelectedClip is null) return;
-        ClipTransformPatch reset = new(0.5, 0.5, 1.0, 1.0, FitMode.Cover, HasCropSection ? new CropRect() : null);
-        _commandHistory.Execute(new UpdateClipTransformCommand(_project, SelectedClip, reset, $"Reset Transform '{SelectedClip.Name}'"));
+
+        if (Animation.IsAutoKeyframeEnabled)
+        {
+            AnimationEvaluationContext ctx = CreateEvalContext(SelectedClip);
+            ExecuteChainedAtomicCommands($"Reset Transform '{SelectedClip.Name}'", cmds =>
+            {
+                if (HasCropSection)
+                {
+                    AppendAndExecute(cmds, new UpdateClipPropertiesCommand(_project, SelectedClip, $"Reset Fit/Crop '{SelectedClip.Name}'", c =>
+                    {
+                        c.FitMode = FitMode.Cover;
+                        c.Crop = new CropRect();
+                    }));
+                }
+
+                if (HasTransformSection)
+                {
+                    AppendAnimatedCommitIfChanged(cmds, SelectedClip, "transform.position", AnimationValue.FromVector2(0.5, 0.5), ctx);
+                    AppendAnimatedCommitIfChanged(cmds, SelectedClip, "transform.scale", AnimationValue.FromVector2(1.0, 1.0), ctx);
+                    AppendAnimatedCommitIfChanged(cmds, SelectedClip, "transform.rotation", AnimationValue.FromFloat(0.0), ctx);
+                    AppendAnimatedCommitIfChanged(cmds, SelectedClip, "transform.opacity", AnimationValue.FromFloat(1.0), ctx);
+                    AppendAnimatedCommitIfChanged(cmds, SelectedClip, "transform.anchor", AnimationValue.FromVector2(0.5, 0.5), ctx);
+                    AppendAnimatedCommitIfChanged(cmds, SelectedClip, "transform.skew", AnimationValue.FromVector2(0.0, 0.0), ctx);
+                }
+            });
+            return;
+        }
+
+        _commandHistory.Execute(new UpdateClipPropertiesCommand(_project, SelectedClip, $"Reset Transform '{SelectedClip.Name}'", c =>
+        {
+            c.Transform ??= new Transform2D();
+            c.Transform.X.Value = 0.5;
+            c.Transform.Y.Value = 0.5;
+            c.Transform.Scale.Value = 1.0;
+            c.Transform.ScaleY = null;
+            c.Transform.Rotation.Value = 0.0;
+            c.Transform.Opacity.Value = 1.0;
+            c.Transform.AnchorX = 0.5;
+            c.Transform.AnchorY = 0.5;
+            c.Transform.SkewX = 0.0;
+            c.Transform.SkewY = 0.0;
+            if (HasCropSection)
+            {
+                c.FitMode = FitMode.Cover;
+                c.Crop = new CropRect();
+            }
+        }));
+        LinkScaleXY = true;
         RefreshFromProject();
         _onProjectMutated?.Invoke();
     }
@@ -844,26 +1219,26 @@ public sealed partial class InspectorShellViewModel : ObservableObject
     public void CommitImageFilter()
     {
         if (_project is null || _commandHistory is null || SelectedClip is null || !HasCropSection) return;
+
+        AnimationEvaluationContext ctx = CreateEvalContext(SelectedClip);
         double blur = Math.Clamp(ImageBlurRadiusPx, 0.0, 24.0);
         double brightness = Math.Clamp(ImageBrightnessPercent / 100.0, -1.0, 1.0);
         double contrast = Math.Clamp(ImageContrastPercent / 100.0, 0.0, 3.0);
         double saturation = Math.Clamp(ImageSaturationPercent / 100.0, 0.0, 3.0);
+        double hue = Math.Clamp(ImageHueDegrees, -180.0, 180.0);
+        string tint = AnimationValue.NormalizeColorHex(ImageTintColor, "#FFFFFF00");
         bool circular = ImageCircularMask;
 
-        _commandHistory.Execute(new UpdateClipPropertiesCommand(_project, SelectedClip, $"Image Filter '{SelectedClip.Name}'", c =>
+        ExecuteChainedAtomicCommands($"Image Filter '{SelectedClip.Name}'", cmds =>
         {
-            c.ImageFilter = new ImageFilterSettings
-            {
-                BlurRadiusPx = blur,
-                Brightness = brightness,
-                Contrast = contrast,
-                Saturation = saturation,
-                CircularMask = circular
-            };
-        }));
-
-        RefreshFromProject();
-        _onProjectMutated?.Invoke();
+            AppendAnimatedCommitIfChanged(cmds, SelectedClip, "appearance.blur", AnimationValue.FromFloat(blur), ctx);
+            AppendAnimatedCommitIfChanged(cmds, SelectedClip, "appearance.brightness", AnimationValue.FromFloat(brightness), ctx);
+            AppendAnimatedCommitIfChanged(cmds, SelectedClip, "appearance.contrast", AnimationValue.FromFloat(contrast), ctx);
+            AppendAnimatedCommitIfChanged(cmds, SelectedClip, "appearance.saturation", AnimationValue.FromFloat(saturation), ctx);
+            AppendAnimatedCommitIfChanged(cmds, SelectedClip, "appearance.hue", AnimationValue.FromFloat(hue), ctx);
+            AppendAnimatedCommitIfChanged(cmds, SelectedClip, "appearance.tintColor", AnimationValue.FromColor(tint), ctx);
+            AppendAnimatedCommitIfChanged(cmds, SelectedClip, "appearance.circularMask", AnimationValue.FromBool(circular), ctx);
+        });
     }
 
     [RelayCommand]
@@ -908,29 +1283,59 @@ public sealed partial class InspectorShellViewModel : ObservableObject
     {
         if (_project is null || _commandHistory is null || SelectedClip is null || SelectedClip.Type != TrackType.Visualizer) return;
 
-        _commandHistory.Execute(new UpdateClipPropertiesCommand(_project, SelectedClip, $"Update Visualizer '{SelectedClip.Name}'", c =>
-        {
-            c.Visualizer ??= new VisualizerPayload();
-            c.Visualizer.Style = VisualizerStyle;
-            c.Visualizer.Size = Math.Clamp(VisualizerSize, 0.05, 2.0);
-            c.Visualizer.BarCount = Math.Clamp(VisualizerBarCount, 8, 256);
-            c.Visualizer.BarThickness = Math.Clamp(VisualizerBarThickness, 1.0, 32.0);
-            c.Visualizer.BarGap = Math.Clamp(VisualizerBarGap, 0.0, 24.0);
-            c.Visualizer.CornerRadius = Math.Clamp(VisualizerCornerRadius, 0.0, 16.0);
-            c.Visualizer.Mirrored = VisualizerMirrored;
-            c.Visualizer.LineThickness = Math.Clamp(VisualizerLineThickness, 1.0, 24.0);
-            c.Visualizer.Amplitude = Math.Clamp(VisualizerAmplitude, 0.1, 4.0);
-            c.Visualizer.PrimaryColor = VisualizerPrimaryColor;
-            c.Visualizer.SecondaryColor = VisualizerSecondaryColor;
-            c.Visualizer.FrequencyBand = VisualizerFrequencyBand;
-            c.Visualizer.FrequencyMinHz = Math.Clamp(VisualizerFreqMinHz, 20, 20000);
-            c.Visualizer.FrequencyMaxHz = Math.Clamp(Math.Max(VisualizerFreqMinHz + 20, VisualizerFreqMaxHz), 40, 22000);
-            c.Visualizer.Sensitivity = ModulatedFloat.From(Math.Clamp(VisualizerSensitivity, 0.1, 5.0));
-            c.Visualizer.Smoothing = Math.Clamp(VisualizerSmoothing, 0.0, 0.99);
-            c.Visualizer.Intensity = ModulatedFloat.From(Math.Clamp(VisualizerIntensity, 0.0, 3.0));
-        }));
+        AnimationEvaluationContext ctx = CreateEvalContext(SelectedClip);
+        VisualizerPayload? existing = SelectedClip.Visualizer;
+        int clampedBarCount = Math.Clamp(VisualizerBarCount, 8, 256);
+        double clampedBarThick = Math.Clamp(VisualizerBarThickness, 1.0, 32.0);
+        double clampedBarGap = Math.Clamp(VisualizerBarGap, 0.0, 24.0);
+        double clampedCorner = Math.Clamp(VisualizerCornerRadius, 0.0, 16.0);
+        double clampedLine = Math.Clamp(VisualizerLineThickness, 1.0, 24.0);
+        double clampedAmp = Math.Clamp(VisualizerAmplitude, 0.1, 4.0);
+        int clampedMinHz = Math.Clamp(VisualizerFreqMinHz, 20, 20000);
+        int clampedMaxHz = Math.Clamp(Math.Max(clampedMinHz + 20, VisualizerFreqMaxHz), 40, 22000);
+        double clampedSmooth = Math.Clamp(VisualizerSmoothing, 0.0, 0.99);
 
-        _onProjectMutated?.Invoke();
+        bool nonAnimChanged = existing is null
+            || existing.Style != VisualizerStyle
+            || existing.BarCount != clampedBarCount
+            || Math.Abs(existing.BarThickness - clampedBarThick) > 1e-4
+            || Math.Abs(existing.BarGap - clampedBarGap) > 1e-4
+            || Math.Abs(existing.CornerRadius - clampedCorner) > 1e-4
+            || Math.Abs((existing.LineThickness ?? 2.5) - clampedLine) > 1e-4
+            || Math.Abs((existing.Amplitude ?? 1.0) - clampedAmp) > 1e-4
+            || existing.FrequencyBand != VisualizerFrequencyBand
+            || existing.FrequencyMinHz != clampedMinHz
+            || existing.FrequencyMaxHz != clampedMaxHz
+            || Math.Abs(existing.Smoothing - clampedSmooth) > 1e-4;
+
+        ExecuteChainedAtomicCommands($"Update Visualizer '{SelectedClip.Name}'", cmds =>
+        {
+            if (nonAnimChanged)
+            {
+                AppendAndExecute(cmds, new UpdateClipPropertiesCommand(_project, SelectedClip, $"Update Visualizer '{SelectedClip.Name}'", c =>
+                {
+                    c.Visualizer ??= new VisualizerPayload();
+                    c.Visualizer.Style = VisualizerStyle;
+                    c.Visualizer.BarCount = clampedBarCount;
+                    c.Visualizer.BarThickness = clampedBarThick;
+                    c.Visualizer.BarGap = clampedBarGap;
+                    c.Visualizer.CornerRadius = clampedCorner;
+                    c.Visualizer.LineThickness = clampedLine;
+                    c.Visualizer.Amplitude = clampedAmp;
+                    c.Visualizer.FrequencyBand = VisualizerFrequencyBand;
+                    c.Visualizer.FrequencyMinHz = clampedMinHz;
+                    c.Visualizer.FrequencyMaxHz = clampedMaxHz;
+                    c.Visualizer.Smoothing = clampedSmooth;
+                }));
+            }
+
+            AppendAnimatedCommitIfChanged(cmds, SelectedClip, "visualizer.size", AnimationValue.FromFloat(Math.Clamp(VisualizerSize, 0.05, 2.0)), ctx);
+            AppendAnimatedCommitIfChanged(cmds, SelectedClip, "visualizer.mirrored", AnimationValue.FromBool(VisualizerMirrored), ctx);
+            AppendAnimatedCommitIfChanged(cmds, SelectedClip, "visualizer.primaryColor", AnimationValue.FromColor(VisualizerPrimaryColor), ctx);
+            AppendAnimatedCommitIfChanged(cmds, SelectedClip, "visualizer.secondaryColor", AnimationValue.FromColor(VisualizerSecondaryColor), ctx);
+            AppendAnimatedCommitIfChanged(cmds, SelectedClip, "visualizer.sensitivity", AnimationValue.FromFloat(Math.Clamp(VisualizerSensitivity, 0.1, 5.0)), ctx);
+            AppendAnimatedCommitIfChanged(cmds, SelectedClip, "visualizer.intensity", AnimationValue.FromFloat(Math.Clamp(VisualizerIntensity, 0.0, 3.0)), ctx);
+        });
     }
 
     [RelayCommand]
@@ -955,43 +1360,76 @@ public sealed partial class InspectorShellViewModel : ObservableObject
     {
         if (_project is null || _commandHistory is null || SelectedClip?.Effect is null) return;
 
-        _commandHistory.Execute(new UpdateClipPropertiesCommand(_project, SelectedClip, $"Update Effect '{SelectedClip.Name}'", c =>
-        {
-            if (c.Effect is null) return;
-            if (c.Effect.Kind == EffectKind.BassPulse)
-            {
-                c.Effect.FrequencyBand = BassPulseBand;
-                c.Effect.Sensitivity = ModulatedFloat.From(Math.Clamp(BassPulseSensitivity, 0.1, 5.0));
-                c.Effect.Intensity = ModulatedFloat.From(Math.Clamp(BassPulseIntensity, 0.0, 3.0));
-                c.Effect.MinScale = ModulatedFloat.From(Math.Clamp(BassPulseMinScale, 0.5, 2.0));
-                c.Effect.MaxScale = ModulatedFloat.From(Math.Clamp(Math.Max(BassPulseMinScale, BassPulseMaxScale), 0.5, 2.5));
-                c.Effect.AttackMs = Math.Clamp(BassPulseAttackMs, 1.0, 500.0);
-                c.Effect.ReleaseMs = Math.Clamp(BassPulseReleaseMs, 10.0, 2000.0);
-                c.Effect.Smoothing = Math.Clamp(BassPulseSmoothing, 0.0, 0.99);
-            }
-            else if (c.Effect.Kind == EffectKind.BeatFlash)
-            {
-                c.Effect.BeatSensitivity = Math.Clamp(BeatFlashSensitivity, 0.1, 3.0);
-                c.Effect.FlashDurationMs = Math.Clamp(BeatFlashDurationMs, 10.0, 1000.0);
-                c.Effect.FlashIntensity = ModulatedFloat.From(Math.Clamp(BeatFlashIntensityPercent / 100.0, 0.0, 1.0));
-                c.Effect.FadeOutMs = Math.Clamp(BeatFlashFadeOutMs, 0.0, 1500.0);
-                c.Effect.Color = BeatFlashColor;
-                c.Effect.BlendMode = BeatFlashBlendMode;
-            }
-            else if (c.Effect.Kind == EffectKind.Glow)
-            {
-                c.Effect.Intensity = ModulatedFloat.From(Math.Clamp(GlowIntensity, 0.0, 3.0));
-                c.Effect.RadiusPx = Math.Clamp(GlowRadiusPx, 1.0, 32.0);
-                c.Effect.Threshold = Math.Clamp(GlowThreshold, 0.0, 0.99);
-            }
-            else if (c.Effect.Kind == EffectKind.Vignette)
-            {
-                c.Effect.Intensity = ModulatedFloat.From(Math.Clamp(VignetteIntensity, 0.0, 1.0));
-                c.Effect.Softness = Math.Clamp(VignetteSoftness, 0.05, 1.0);
-            }
-        }));
+        AnimationEvaluationContext ctx = CreateEvalContext(SelectedClip);
+        EffectPayload fx = SelectedClip.Effect;
 
-        _onProjectMutated?.Invoke();
+        ExecuteChainedAtomicCommands($"Update Effect '{SelectedClip.Name}'", cmds =>
+        {
+            if (fx.Kind == EffectKind.BassPulse)
+            {
+                double attack = Math.Clamp(BassPulseAttackMs, 1.0, 500.0);
+                double release = Math.Clamp(BassPulseReleaseMs, 10.0, 2000.0);
+                double smooth = Math.Clamp(BassPulseSmoothing, 0.0, 0.99);
+                bool nonAnimChanged = fx.FrequencyBand != BassPulseBand
+                    || Math.Abs((fx.AttackMs ?? 35.0) - attack) > 1e-4
+                    || Math.Abs((fx.ReleaseMs ?? 180.0) - release) > 1e-4
+                    || Math.Abs((fx.Smoothing ?? 0.35) - smooth) > 1e-4;
+
+                if (nonAnimChanged)
+                {
+                    AppendAndExecute(cmds, new UpdateClipPropertiesCommand(_project, SelectedClip, $"Update Bass Pulse '{SelectedClip.Name}'", c =>
+                    {
+                        if (c.Effect is null) return;
+                        c.Effect.FrequencyBand = BassPulseBand;
+                        c.Effect.AttackMs = attack;
+                        c.Effect.ReleaseMs = release;
+                        c.Effect.Smoothing = smooth;
+                    }));
+                }
+
+                double minScale = Math.Clamp(BassPulseMinScale, 0.5, 2.0);
+                double maxScale = Math.Clamp(Math.Max(minScale, BassPulseMaxScale), 0.5, 3.0);
+                AppendAnimatedCommitIfChanged(cmds, SelectedClip, "effect.bassPulse.sensitivity", AnimationValue.FromFloat(Math.Clamp(BassPulseSensitivity, 0.1, 5.0)), ctx);
+                AppendAnimatedCommitIfChanged(cmds, SelectedClip, "effect.bassPulse.intensity", AnimationValue.FromFloat(Math.Clamp(BassPulseIntensity, 0.0, 3.0)), ctx);
+                AppendAnimatedCommitIfChanged(cmds, SelectedClip, "effect.bassPulse.minScale", AnimationValue.FromFloat(minScale), ctx);
+                AppendAnimatedCommitIfChanged(cmds, SelectedClip, "effect.bassPulse.maxScale", AnimationValue.FromFloat(maxScale), ctx);
+            }
+            else if (fx.Kind == EffectKind.BeatFlash)
+            {
+                double sens = Math.Clamp(BeatFlashSensitivity, 0.1, 3.0);
+                double dur = Math.Clamp(BeatFlashDurationMs, 10.0, 1000.0);
+                double fade = Math.Clamp(BeatFlashFadeOutMs, 0.0, 1500.0);
+                bool nonAnimChanged = Math.Abs((fx.BeatSensitivity ?? 1.0) - sens) > 1e-4
+                    || Math.Abs((fx.FlashDurationMs ?? 90.0) - dur) > 1e-4
+                    || Math.Abs((fx.FadeOutMs ?? 120.0) - fade) > 1e-4;
+
+                if (nonAnimChanged)
+                {
+                    AppendAndExecute(cmds, new UpdateClipPropertiesCommand(_project, SelectedClip, $"Update Beat Flash '{SelectedClip.Name}'", c =>
+                    {
+                        if (c.Effect is null) return;
+                        c.Effect.BeatSensitivity = sens;
+                        c.Effect.FlashDurationMs = dur;
+                        c.Effect.FadeOutMs = fade;
+                    }));
+                }
+
+                AppendAnimatedCommitIfChanged(cmds, SelectedClip, "effect.beatFlash.intensity", AnimationValue.FromFloat(Math.Clamp(BeatFlashIntensityPercent / 100.0, 0.0, 1.0)), ctx);
+                AppendAnimatedCommitIfChanged(cmds, SelectedClip, "effect.beatFlash.color", AnimationValue.FromColor(BeatFlashColor), ctx);
+                AppendAnimatedCommitIfChanged(cmds, SelectedClip, "effect.beatFlash.blendMode", AnimationValue.FromEnum(BeatFlashBlendMode.ToString()), ctx);
+            }
+            else if (fx.Kind == EffectKind.Glow)
+            {
+                AppendAnimatedCommitIfChanged(cmds, SelectedClip, "effect.glow.intensity", AnimationValue.FromFloat(Math.Clamp(GlowIntensity, 0.0, 3.0)), ctx);
+                AppendAnimatedCommitIfChanged(cmds, SelectedClip, "effect.glow.radius", AnimationValue.FromFloat(Math.Clamp(GlowRadiusPx, 1.0, 32.0)), ctx);
+                AppendAnimatedCommitIfChanged(cmds, SelectedClip, "effect.glow.threshold", AnimationValue.FromFloat(Math.Clamp(GlowThreshold, 0.0, 0.98)), ctx);
+            }
+            else if (fx.Kind == EffectKind.Vignette)
+            {
+                AppendAnimatedCommitIfChanged(cmds, SelectedClip, "effect.vignette.intensity", AnimationValue.FromFloat(Math.Clamp(VignetteIntensity, 0.0, 1.0)), ctx);
+                AppendAnimatedCommitIfChanged(cmds, SelectedClip, "effect.vignette.softness", AnimationValue.FromFloat(Math.Clamp(VignetteSoftness, 0.05, 1.0)), ctx);
+            }
+        });
     }
 
     [RelayCommand]
@@ -999,24 +1437,142 @@ public sealed partial class InspectorShellViewModel : ObservableObject
     {
         if (_project is null || _commandHistory is null || SelectedClip is null || SelectedClip.Type != TrackType.Text) return;
 
-        _commandHistory.Execute(new UpdateClipPropertiesCommand(_project, SelectedClip, $"Update Text '{SelectedClip.Name}'", c =>
-        {
-            c.Text ??= new TextPayload();
-            c.Text.Content = TextContent;
-            c.Text.FontFamily = string.IsNullOrWhiteSpace(TextFontFamily) ? "Segoe UI" : TextFontFamily.Trim();
-            c.Text.FontSize = Math.Clamp(TextFontSize, 8.0, 240.0);
-            c.Text.FontWeight = TextFontWeight;
-            c.Text.IsItalic = TextIsItalic;
-            c.Text.Uppercase = TextUppercase;
-            c.Text.Alignment = TextAlignment;
-            c.Text.Color = TextColor;
-            c.Text.StrokeWidthPx = Math.Clamp(TextStrokeWidthPx, 0.0, 12.0);
-            c.Text.StrokeColor = string.IsNullOrWhiteSpace(TextStrokeColor) ? "#000000" : TextStrokeColor;
-            c.Text.ShadowEnabled = TextShadowEnabled;
-            c.Text.ShadowColor = string.IsNullOrWhiteSpace(TextShadowColor) ? "#000000" : TextShadowColor;
-        }));
+        AnimationEvaluationContext ctx = CreateEvalContext(SelectedClip);
+        TextPayload? existing = SelectedClip.Text;
+        string fontFamily = string.IsNullOrWhiteSpace(TextFontFamily) ? "Segoe UI" : TextFontFamily.Trim();
 
+        bool nonAnimChanged = existing is null
+            || !string.Equals(existing.Content, TextContent, StringComparison.Ordinal)
+            || !string.Equals(existing.FontFamily, fontFamily, StringComparison.Ordinal)
+            || existing.FontWeight != TextFontWeight
+            || existing.IsItalic != TextIsItalic
+            || existing.Uppercase != TextUppercase
+            || existing.Alignment != TextAlignment;
+
+        ExecuteChainedAtomicCommands($"Update Text '{SelectedClip.Name}'", cmds =>
+        {
+            if (nonAnimChanged)
+            {
+                AppendAndExecute(cmds, new UpdateClipPropertiesCommand(_project, SelectedClip, $"Update Text '{SelectedClip.Name}'", c =>
+                {
+                    c.Text ??= new TextPayload();
+                    c.Text.Content = TextContent;
+                    c.Text.FontFamily = fontFamily;
+                    c.Text.FontWeight = TextFontWeight;
+                    c.Text.IsItalic = TextIsItalic;
+                    c.Text.Uppercase = TextUppercase;
+                    c.Text.Alignment = TextAlignment;
+                }));
+            }
+
+            AppendAnimatedCommitIfChanged(cmds, SelectedClip, "text.fontSize", AnimationValue.FromFloat(Math.Clamp(TextFontSize, 8.0, 240.0)), ctx);
+            AppendAnimatedCommitIfChanged(cmds, SelectedClip, "text.color", AnimationValue.FromColor(TextColor), ctx);
+            AppendAnimatedCommitIfChanged(cmds, SelectedClip, "text.strokeWidth", AnimationValue.FromFloat(Math.Clamp(TextStrokeWidthPx, 0.0, 10.0)), ctx);
+            AppendAnimatedCommitIfChanged(cmds, SelectedClip, "text.strokeColor", AnimationValue.FromColor(string.IsNullOrWhiteSpace(TextStrokeColor) ? "#000000" : TextStrokeColor), ctx);
+            AppendAnimatedCommitIfChanged(cmds, SelectedClip, "text.shadowEnabled", AnimationValue.FromBool(TextShadowEnabled), ctx);
+            AppendAnimatedCommitIfChanged(cmds, SelectedClip, "text.shadowColor", AnimationValue.FromColor(string.IsNullOrWhiteSpace(TextShadowColor) ? "#000000" : TextShadowColor), ctx);
+        });
+    }
+
+    private void AppendAndExecute(List<IUndoableCommand> commands, IUndoableCommand command)
+    {
+        command.Execute();
+        commands.Add(command);
+    }
+
+    private void AppendAnimatedCommitIfChanged(
+        List<IUndoableCommand> commands,
+        Clip clip,
+        string propertyId,
+        AnimationValue proposed,
+        AnimationEvaluationContext ctx)
+    {
+        if (_project is null || !PropertyRegistry.TryGet(propertyId, out PropertyDefinition def) || !def.IsSupportedByClip(clip))
+        {
+            return;
+        }
+
+        AnimationValue clamped = PropertyRegistry.ClampValue(def, proposed);
+        AnimationValue current = AnimationEvaluator.EvaluateClipProperty(clip, propertyId, ctx);
+        if (AreAnimationValuesEquivalent(current, clamped))
+        {
+            return;
+        }
+
+        (InterpolationMode defaultInterp, EasingDefinition defaultEasing) = def.ValueType is PropertyValueType.Bool or PropertyValueType.Enum
+            ? (InterpolationMode.Hold, EasingDefinition.Hold)
+            : Animation.BuildCurrentEasingSelection();
+
+        var cmd = new SetAnimatedPropertyValueCommand(
+            _project,
+            clip,
+            propertyId,
+            clamped,
+            ctx.ClipLocalUs,
+            Animation.IsAutoKeyframeEnabled,
+            AnimationInspectorViewModel.KeyframeMatchToleranceUs,
+            defaultInterp,
+            defaultEasing);
+
+        cmd.Execute();
+        commands.Add(cmd);
+    }
+
+    private void ExecuteChainedAtomicCommands(string compositeDescription, Action<List<IUndoableCommand>> buildAndApply)
+    {
+        if (_commandHistory is null)
+        {
+            return;
+        }
+
+        List<IUndoableCommand> commands = [];
+        try
+        {
+            buildAndApply(commands);
+        }
+        finally
+        {
+            // Roll back provisional executions in reverse so CommandHistory.Execute replays cleanly in one atomic step.
+            for (int i = commands.Count - 1; i >= 0; i--)
+            {
+                commands[i].Undo();
+            }
+        }
+
+        if (commands.Count == 0)
+        {
+            return;
+        }
+
+        IUndoableCommand atomic = commands.Count == 1
+            ? commands[0]
+            : new CompositeCommand(compositeDescription, commands);
+
+        _commandHistory.Execute(atomic);
+        RefreshFromProject();
         _onProjectMutated?.Invoke();
+    }
+
+    private static bool AreAnimationValuesEquivalent(AnimationValue a, AnimationValue b)
+    {
+        if (a.Type != b.Type)
+        {
+            return false;
+        }
+
+        return a.Type switch
+        {
+            PropertyValueType.Float => Math.Abs((a.FloatValue ?? 0.0) - (b.FloatValue ?? 0.0)) < 1e-4,
+            PropertyValueType.Vector2 => Math.Abs((a.X ?? 0.0) - (b.X ?? 0.0)) < 1e-4
+                && Math.Abs((a.Y ?? 0.0) - (b.Y ?? 0.0)) < 1e-4,
+            PropertyValueType.Color => string.Equals(
+                AnimationValue.NormalizeColorHex(a.ColorHex),
+                AnimationValue.NormalizeColorHex(b.ColorHex),
+                StringComparison.OrdinalIgnoreCase),
+            PropertyValueType.Bool => (a.BoolValue ?? false) == (b.BoolValue ?? false),
+            PropertyValueType.Enum => string.Equals(a.EnumValue, b.EnumValue, StringComparison.OrdinalIgnoreCase),
+            _ => a.Equals(b)
+        };
     }
 
     [RelayCommand]
@@ -1043,6 +1599,7 @@ public sealed partial class InspectorShellViewModel : ObservableObject
     {
         SelectedTrack = null;
         SelectedClip = null;
+        Animation.SelectClip(null);
         ContextKind = InspectorContextKind.ProjectSettings;
         RefreshFromProject();
         NotifyAllContextFlags();
@@ -1053,6 +1610,7 @@ public sealed partial class InspectorShellViewModel : ObservableObject
     {
         SelectedTrack = null;
         SelectedClip = null;
+        Animation.SelectClip(null);
         ContextKind = InspectorContextKind.None;
         NotifyAllContextFlags();
     }
@@ -1078,6 +1636,7 @@ public sealed partial class InspectorShellViewModel : ObservableObject
     {
         SelectedTrack = track;
         SelectedClip = null;
+        Animation.SelectClip(null);
         _syncingFromModel = true;
         try
         {
@@ -1113,5 +1672,6 @@ public sealed partial class InspectorShellViewModel : ObservableObject
         OnPropertyChanged(nameof(HasTransformSection));
         OnPropertyChanged(nameof(HasCropSection));
         OnPropertyChanged(nameof(HasPlaybackSection));
+        OnPropertyChanged(nameof(SupportsAnimation));
     }
 }

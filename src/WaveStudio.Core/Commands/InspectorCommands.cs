@@ -96,7 +96,13 @@ public sealed class UpdateClipTransformCommand : IUndoableCommand
             X = tr.X.Clone(),
             Y = tr.Y.Clone(),
             Scale = tr.Scale.Clone(),
-            Opacity = tr.Opacity.Clone()
+            ScaleY = tr.ScaleY?.Clone(),
+            Rotation = tr.Rotation.Clone(),
+            Opacity = tr.Opacity.Clone(),
+            AnchorX = tr.AnchorX,
+            AnchorY = tr.AnchorY,
+            SkewX = tr.SkewX,
+            SkewY = tr.SkewY
         };
 
     private static CropRect? CloneCrop(CropRect? crop) => crop is null
@@ -178,6 +184,7 @@ public sealed class UpdateClipPropertiesCommand : IUndoableCommand
         _clip.Visualizer = snapshot.Visualizer;
         _clip.Effect = snapshot.Effect;
         _clip.Text = snapshot.Text;
+        _clip.Animation = snapshot.Animation;
     }
 }
 

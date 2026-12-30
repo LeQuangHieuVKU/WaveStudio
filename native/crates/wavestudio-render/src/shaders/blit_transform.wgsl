@@ -1,14 +1,20 @@
 struct BlitTransformUniforms {
-    // Normalized destination rect on target canvas: (x0, y0, x1, y1) in [0..1]
-    dst_rect: vec4<f32>,
+    // 2D affine quad in normalized target canvas coords [0..1]:
+    // p(c) = affine_a.xy + c.x * affine_a.zw + c.y * affine_b.xy
+    // affine_a: (origin_x, origin_y, ux, uy)
+    // affine_b: (vx, vy, hue_radians, _pad)
+    affine_a: vec4<f32>,
+    affine_b: vec4<f32>,
     // Source UV crop rect: (u0, v0, u1, v1) in [0..1]
     uv_rect: vec4<f32>,
     // (opacity, premultiplied_source, _pad0, _pad1)
     params: vec4<f32>,
     // Image Designer: (brightness, contrast, saturation, circular_mask)
     filter_a: vec4<f32>,
-    // Image Designer: (blur_px, inv_tex_w, inv_tex_h, _pad)
+    // Image Designer: (blur_px, inv_tex_w, inv_tex_h, black_key_alpha)
     filter_b: vec4<f32>,
+    // Tint color RGBA in [0..1]: rgb = mix(rgb, tint_color.rgb, tint_color.a)
+    tint_color: vec4<f32>,
 };
 
 @group(0) @binding(0)
@@ -26,6 +32,15 @@ struct VsOut {
     @location(1) local_uv: vec2<f32>,
 };
 
+fn rotate_hue(rgb: vec3<f32>, angle_rad: f32) -> vec3<f32> {
+    // Rodrigues rotation around neutral gray axis k = (1, 1, 1) / sqrt(3)
+    let k = vec3<f32>(0.577350269, 0.577350269, 0.577350269);
+    let cos_a = cos(angle_rad);
+    let sin_a = sin(angle_rad);
+    let rotated = rgb * cos_a + cross(k, rgb) * sin_a + k * dot(k, rgb) * (1.0 - cos_a);
+    return clamp(rotated, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
 @vertex
 fn vs_main(@builtin(vertex_index) vid: u32) -> VsOut {
     var corners = array<vec2<f32>, 6>(
@@ -37,11 +52,10 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> VsOut {
         vec2<f32>(0.0, 1.0),
     );
     let c = corners[vid];
-    let sx = mix(u.dst_rect.x, u.dst_rect.z, c.x);
-    let sy = mix(u.dst_rect.y, u.dst_rect.w, c.y);
+    let p = u.affine_a.xy + c.x * u.affine_a.zw + c.y * u.affine_b.xy;
 
     var out: VsOut;
-    out.clip_pos = vec4<f32>(sx * 2.0 - 1.0, 1.0 - sy * 2.0, 0.0, 1.0);
+    out.clip_pos = vec4<f32>(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0);
     out.tex_uv = vec2<f32>(
         mix(u.uv_rect.x, u.uv_rect.z, c.x),
         mix(u.uv_rect.y, u.uv_rect.w, c.y),
@@ -86,6 +100,16 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let luma = dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
         rgb = mix(vec3<f32>(luma), rgb, saturation);
         rgb = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+
+    let hue_rad = u.affine_b.z;
+    if (abs(hue_rad) > 0.0001) {
+        rgb = rotate_hue(rgb, hue_rad);
+    }
+
+    let tint_a = clamp(u.tint_color.a, 0.0, 1.0);
+    if (tint_a > 0.0001) {
+        rgb = mix(rgb, u.tint_color.rgb, tint_a);
     }
 
     var alpha = sampled.a * opacity;

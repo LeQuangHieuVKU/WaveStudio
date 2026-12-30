@@ -87,6 +87,8 @@ public sealed class SchemaBootstrapper
                     window_left REAL,
                     window_top REAL,
                     is_maximized INTEGER NOT NULL DEFAULT 0,
+                    is_keyframe_timeline_expanded INTEGER NOT NULL DEFAULT 0,
+                    keyframe_timeline_height REAL NOT NULL DEFAULT 200,
                     updated_at_utc TEXT NOT NULL
                 );
 
@@ -106,6 +108,8 @@ public sealed class SchemaBootstrapper
             await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
 
+        await EnsureWorkspaceLayoutColumnsAsync(conn, tx, ct).ConfigureAwait(false);
+
         string nowUtc = DateTimeOffset.UtcNow.ToString("O");
         await using (SqliteCommand migCmd = conn.CreateCommand())
         {
@@ -118,6 +122,40 @@ public sealed class SchemaBootstrapper
 
         await SeedBuiltInTemplatesAsync(conn, tx, nowUtc, ct).ConfigureAwait(false);
         await tx.CommitAsync(ct).ConfigureAwait(false);
+    }
+
+    private static async Task EnsureWorkspaceLayoutColumnsAsync(
+        SqliteConnection conn,
+        SqliteTransaction tx,
+        CancellationToken ct)
+    {
+        var existingColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        await using (SqliteCommand infoCmd = conn.CreateCommand())
+        {
+            infoCmd.Transaction = tx;
+            infoCmd.CommandText = "PRAGMA table_info(workspace_layouts);";
+            await using SqliteDataReader reader = await infoCmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                existingColumns.Add(reader.GetString(1));
+            }
+        }
+
+        if (!existingColumns.Contains("is_keyframe_timeline_expanded"))
+        {
+            await using SqliteCommand alter = conn.CreateCommand();
+            alter.Transaction = tx;
+            alter.CommandText = "ALTER TABLE workspace_layouts ADD COLUMN is_keyframe_timeline_expanded INTEGER NOT NULL DEFAULT 0;";
+            await alter.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
+        if (!existingColumns.Contains("keyframe_timeline_height"))
+        {
+            await using SqliteCommand alter = conn.CreateCommand();
+            alter.Transaction = tx;
+            alter.CommandText = "ALTER TABLE workspace_layouts ADD COLUMN keyframe_timeline_height REAL NOT NULL DEFAULT 200;";
+            await alter.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
     }
 
     private async Task SeedBuiltInTemplatesAsync(

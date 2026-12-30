@@ -2,7 +2,7 @@ namespace WaveStudio.Core.Models;
 
 public sealed class Project
 {
-    public const int CurrentSchemaVersion = 1;
+    public const int CurrentSchemaVersion = 2;
 
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;
     public string ProjectId { get; set; } = Guid.NewGuid().ToString();

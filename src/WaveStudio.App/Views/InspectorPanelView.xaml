@@ -7,6 +7,130 @@
     <UserControl.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
         <views:CanvasPresetLabelConverter x:Key="CanvasPresetLabel" />
+
+        <!-- Reusable Compact Animated Property Row Template -->
+        <DataTemplate x:Key="AnimatedPropertyRowTemplate">
+            <Border x:Name="RowBorder"
+                    Background="{DynamicResource Surface.Transparent}"
+                    BorderBrush="{DynamicResource Border.Subtle}"
+                    BorderThickness="0,0,0,1"
+                    CornerRadius="{DynamicResource Radius.XS}"
+                    Padding="4,3"
+                    Margin="0,0,0,2">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Clickable Property Header + Live Evaluated Value -->
+                    <Button Grid.Column="0"
+                            Style="{DynamicResource Button.Ghost}"
+                            Command="{Binding SelectPropertyCommand}"
+                            HorizontalContentAlignment="Stretch"
+                            Height="24"
+                            MinHeight="24"
+                            Padding="4,0"
+                            ToolTip="Select property to inspect easing curve">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Animated status dot -->
+                            <Ellipse x:Name="AnimatedDot"
+                                     Grid.Column="0"
+                                     Width="6"
+                                     Height="6"
+                                     VerticalAlignment="Center"
+                                     Margin="0,0,6,0"
+                                     Fill="{DynamicResource Border.Default}" />
+
+                            <TextBlock x:Name="PropNameText"
+                                       Grid.Column="1"
+                                       Text="{Binding DisplayName}"
+                                       Style="{DynamicResource Type.Label}"
+                                       VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" />
+
+                            <TextBlock Grid.Column="2"
+                                       Text="{Binding CurrentValueDisplay}"
+                                       Style="{DynamicResource Type.MonoSmall}"
+                                       VerticalAlignment="Center"
+                                       Margin="6,0,2,0"
+                                       MaxWidth="88"
+                                       TextTrimming="CharacterEllipsis" />
+                        </Grid>
+                    </Button>
+
+                    <!-- Compact Keyframe Step / Diamond / Clear Cluster -->
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="2,0,0,0">
+                        <Button Style="{DynamicResource Button.IconCompact}"
+                                Width="20"
+                                Height="20"
+                                MinWidth="20"
+                                MinHeight="20"
+                                Command="{Binding PrevKeyframeCommand}"
+                                IsEnabled="{Binding HasPreviousKeyframe}"
+                                ToolTip="Jump to Previous Keyframe">
+                            <Path Style="{DynamicResource Icon.14}" Width="10" Height="10" Data="{DynamicResource Icon.ChevronLeft}" />
+                        </Button>
+
+                        <Button Style="{DynamicResource Button.IconCompact}"
+                                Width="22"
+                                Height="22"
+                                MinWidth="22"
+                                MinHeight="22"
+                                Command="{Binding ToggleKeyframeCommand}"
+                                ToolTip="Add or Remove Keyframe at Playhead">
+                            <Path x:Name="DiamondIcon"
+                                  Style="{DynamicResource Icon.14}"
+                                  Width="11"
+                                  Height="11"
+                                  Data="{DynamicResource Icon.Diamond}"
+                                  Fill="{DynamicResource Text.Muted}" />
+                        </Button>
+
+                        <Button Style="{DynamicResource Button.IconCompact}"
+                                Width="20"
+                                Height="20"
+                                MinWidth="20"
+                                MinHeight="20"
+                                Command="{Binding NextKeyframeCommand}"
+                                IsEnabled="{Binding HasNextKeyframe}"
+                                ToolTip="Jump to Next Keyframe">
+                            <Path Style="{DynamicResource Icon.14}" Width="10" Height="10" Data="{DynamicResource Icon.ChevronRight}" />
+                        </Button>
+
+                        <Button Style="{DynamicResource Button.IconCompact}"
+                                Width="20"
+                                Height="20"
+                                MinWidth="20"
+                                MinHeight="20"
+                                Command="{Binding ClearTrackCommand}"
+                                Visibility="{Binding HasKeyframes, Converter={StaticResource BoolToVis}}"
+                                ToolTip="Clear Property Keyframes">
+                            <Path Style="{DynamicResource Icon.14}" Width="10" Height="10" Data="{DynamicResource Icon.Close}" />
+                        </Button>
+                    </StackPanel>
+                </Grid>
+            </Border>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                    <Setter TargetName="RowBorder" Property="Background" Value="{DynamicResource Keyframe.RowActive}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding HasKeyframes}" Value="True">
+                    <Setter TargetName="AnimatedDot" Property="Fill" Value="{DynamicResource Keyframe.Diamond}" />
+                    <Setter TargetName="PropNameText" Property="Foreground" Value="{DynamicResource Text.Primary}" />
+                    <Setter TargetName="DiamondIcon" Property="Fill" Value="{DynamicResource Text.Secondary}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsKeyedAtPlayhead}" Value="True">
+                    <Setter TargetName="DiamondIcon" Property="Fill" Value="{DynamicResource Keyframe.Diamond}" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
     </UserControl.Resources>
 
     <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="12">
@@ -67,19 +191,253 @@
 
             <!-- 2. CONTEXTUAL CLIP INSPECTOR (ALL 7 CLIP TYPES) -->
             <StackPanel Visibility="{Binding Inspector.IsClipSelected, Converter={StaticResource BoolToVis}}">
+
+                <!-- SLEEK HYBRID ANIMATION BAR (All Non-Audio Clips) -->
+                <Border Background="{DynamicResource Surface.PanelElevated}"
+                        BorderBrush="{DynamicResource Border.Subtle}"
+                        BorderThickness="1"
+                        CornerRadius="{DynamicResource Radius.SM}"
+                        Padding="8,7"
+                        Margin="0,0,0,10"
+                        Visibility="{Binding Inspector.SupportsAnimation, Converter={StaticResource BoolToVis}}">
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Auto-Key ToggleButton with Red Active Indicator Dot -->
+                            <ToggleButton Grid.Column="0"
+                                          Style="{DynamicResource Button.Toggle}"
+                                          IsChecked="{Binding Inspector.Animation.IsAutoKeyframeEnabled, Mode=TwoWay}"
+                                          Height="24"
+                                          Padding="6,0"
+                                          ToolTip="Toggle Auto-Keyframe recording at playhead">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Path Width="8"
+                                          Height="8"
+                                          Stretch="Uniform"
+                                          Data="{DynamicResource Icon.KeyRecord}"
+                                          Margin="0,0,5,0">
+                                        <Path.Style>
+                                            <Style TargetType="Path">
+                                                <Setter Property="Fill" Value="{DynamicResource Text.Muted}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Inspector.Animation.IsAutoKeyframeEnabled}" Value="True">
+                                                        <Setter Property="Fill" Value="{DynamicResource Keyframe.AutoKeyActive}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Path.Style>
+                                    </Path>
+                                    <TextBlock Text="{Binding Inspector.Animation.AutoKeyModeLabel}"
+                                               VerticalAlignment="Center">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock" BasedOn="{StaticResource Type.Section}">
+                                                <Setter Property="Foreground" Value="{DynamicResource Text.Secondary}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Inspector.Animation.IsAutoKeyframeEnabled}" Value="True">
+                                                        <Setter Property="Foreground" Value="{DynamicResource Keyframe.AutoKeyActive}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </StackPanel>
+                            </ToggleButton>
+
+                            <!-- Live Playhead Timecode -->
+                            <TextBlock Grid.Column="1"
+                                       Text="{Binding Inspector.Animation.PlayheadTimeDisplay}"
+                                       Style="{DynamicResource Type.MonoSmall}"
+                                       Foreground="{DynamicResource Text.Primary}"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center"
+                                       Margin="6,0" />
+
+                            <!-- Keyframe Timeline Drawer Expand/Collapse ToggleButton -->
+                            <ToggleButton Grid.Column="2"
+                                          Style="{DynamicResource Button.Toggle}"
+                                          IsChecked="{Binding Layout.IsKeyframeTimelineExpanded, Mode=TwoWay}"
+                                          Height="24"
+                                          Padding="6,0"
+                                          ToolTip="Expand or collapse Keyframe Timeline drawer">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Path Style="{DynamicResource Icon.14}"
+                                          Width="10"
+                                          Height="10"
+                                          Data="{DynamicResource Icon.Diamond}"
+                                          Fill="{DynamicResource Keyframe.Diamond}"
+                                          Margin="0,0,4,0" />
+                                    <TextBlock Text="Timeline" Style="{DynamicResource Type.Caption}" Foreground="{DynamicResource Text.Primary}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </ToggleButton>
+                        </Grid>
+
+                        <!-- Clear Explicit Pre-Edit Behavior Hint -->
+                        <TextBlock Text="{Binding Inspector.Animation.AutoKeyBehaviorHint}"
+                                   Style="{DynamicResource Type.Caption}"
+                                   TextWrapping="Wrap"
+                                   Margin="2,5,2,0" />
+                    </StackPanel>
+                </Border>
+
                 <!-- TRANSFORM SECTION (Image, GIF, Video, Visualizer, Text) -->
                 <controls:InspectorSectionControl Title="TRANSFORM"
                                                   ResetCommand="{Binding Inspector.ResetTransformCommand}"
                                                   Visibility="{Binding Inspector.HasTransformSection, Converter={StaticResource BoolToVis}}">
                     <StackPanel>
-                        <controls:LabeledScrubSlider Label="Position X" Minimum="0" Maximum="1" Step="0.01" DecimalPlaces="2"
-                                                     Value="{Binding Inspector.PosX, Mode=TwoWay}" PreviewValueChanged="OnTransformPreviewChanged" ValueCommitted="OnTransformCommitted" />
-                        <controls:LabeledScrubSlider Label="Position Y" Minimum="0" Maximum="1" Step="0.01" DecimalPlaces="2"
-                                                     Value="{Binding Inspector.PosY, Mode=TwoWay}" PreviewValueChanged="OnTransformPreviewChanged" ValueCommitted="OnTransformCommitted" />
-                        <controls:LabeledScrubSlider Label="Scale" Minimum="5" Maximum="500" Step="1" DecimalPlaces="0" UnitSuffix="%"
-                                                     Value="{Binding Inspector.ScalePercent, Mode=TwoWay}" PreviewValueChanged="OnTransformPreviewChanged" ValueCommitted="OnTransformCommitted" />
-                        <controls:LabeledScrubSlider Label="Opacity" Minimum="0" Maximum="100" Step="1" DecimalPlaces="0" UnitSuffix="%"
-                                                     Value="{Binding Inspector.OpacityPercent, Mode=TwoWay}" PreviewValueChanged="OnTransformPreviewChanged" ValueCommitted="OnTransformCommitted" />
+                        <!-- Position X / Y + Quick Keyframe Diamond -->
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <controls:LabeledScrubSlider Label="Position X" Minimum="0" Maximum="1" Step="0.01" DecimalPlaces="2"
+                                                             Value="{Binding Inspector.PosX, Mode=TwoWay}" PreviewValueChanged="OnTransformPreviewChanged" ValueCommitted="OnTransformCommitted" />
+                                <controls:LabeledScrubSlider Label="Position Y" Minimum="0" Maximum="1" Step="0.01" DecimalPlaces="2"
+                                                             Value="{Binding Inspector.PosY, Mode=TwoWay}" PreviewValueChanged="OnTransformPreviewChanged" ValueCommitted="OnTransformCommitted" />
+                            </StackPanel>
+                            <Button Grid.Column="1"
+                                    Style="{DynamicResource Button.IconCompact}"
+                                    VerticalAlignment="Center"
+                                    Margin="4,10,0,0"
+                                    Command="{Binding Inspector.Animation.ToggleKeyframeForPropertyCommand}"
+                                    CommandParameter="transform.position"
+                                    ToolTip="Toggle Position Keyframe at Playhead">
+                                <Path Style="{DynamicResource Icon.14}" Width="11" Height="11" Data="{DynamicResource Icon.Diamond}" Fill="{DynamicResource Keyframe.Diamond}" />
+                            </Button>
+                        </Grid>
+
+                        <!-- Scale X / Y + Link Toggle + Quick Keyframe Diamond -->
+                        <Grid Margin="0,4,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <Grid Margin="0,2,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Scale X / Y" Style="{DynamicResource Type.Caption}" VerticalAlignment="Center" />
+                                    <ToggleButton Grid.Column="1"
+                                                  Style="{DynamicResource Button.Toggle}"
+                                                  IsChecked="{Binding Inspector.LinkScaleXY, Mode=TwoWay}"
+                                                  Height="20"
+                                                  MinWidth="20"
+                                                  Padding="5,0"
+                                                  ToolTip="Link Scale X and Scale Y uniformly">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Path Style="{DynamicResource Icon.14}" Width="10" Height="10" Data="{DynamicResource Icon.Link}" Margin="0,0,4,0" />
+                                            <TextBlock Text="Link" Style="{DynamicResource Type.Caption}" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </ToggleButton>
+                                </Grid>
+                                <controls:LabeledScrubSlider Label="Scale X" Minimum="5" Maximum="500" Step="1" DecimalPlaces="0" UnitSuffix="%"
+                                                             Value="{Binding Inspector.ScaleXPercent, Mode=TwoWay}" PreviewValueChanged="OnTransformPreviewChanged" ValueCommitted="OnTransformCommitted" />
+                                <controls:LabeledScrubSlider Label="Scale Y" Minimum="5" Maximum="500" Step="1" DecimalPlaces="0" UnitSuffix="%"
+                                                             Value="{Binding Inspector.ScaleYPercent, Mode=TwoWay}" PreviewValueChanged="OnTransformPreviewChanged" ValueCommitted="OnTransformCommitted" />
+                            </StackPanel>
+                            <Button Grid.Column="1"
+                                    Style="{DynamicResource Button.IconCompact}"
+                                    VerticalAlignment="Center"
+                                    Margin="4,18,0,0"
+                                    Command="{Binding Inspector.Animation.ToggleKeyframeForPropertyCommand}"
+                                    CommandParameter="transform.scale"
+                                    ToolTip="Toggle Scale Keyframe at Playhead">
+                                <Path Style="{DynamicResource Icon.14}" Width="11" Height="11" Data="{DynamicResource Icon.Diamond}" Fill="{DynamicResource Keyframe.Diamond}" />
+                            </Button>
+                        </Grid>
+
+                        <!-- Rotation + Quick Keyframe Diamond -->
+                        <Grid Margin="0,2,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <controls:LabeledScrubSlider Grid.Column="0" Label="Rotation" Minimum="-360" Maximum="360" Step="1" DecimalPlaces="1" UnitSuffix="deg"
+                                                         Value="{Binding Inspector.RotationDegrees, Mode=TwoWay}" ValueCommitted="OnTransformCommitted" />
+                            <Button Grid.Column="1"
+                                    Style="{DynamicResource Button.IconCompact}"
+                                    VerticalAlignment="Bottom"
+                                    Margin="4,0,0,4"
+                                    Command="{Binding Inspector.Animation.ToggleKeyframeForPropertyCommand}"
+                                    CommandParameter="transform.rotation"
+                                    ToolTip="Toggle Rotation Keyframe at Playhead">
+                                <Path Style="{DynamicResource Icon.14}" Width="11" Height="11" Data="{DynamicResource Icon.Diamond}" Fill="{DynamicResource Keyframe.Diamond}" />
+                            </Button>
+                        </Grid>
+
+                        <!-- Opacity + Quick Keyframe Diamond -->
+                        <Grid Margin="0,2,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <controls:LabeledScrubSlider Grid.Column="0" Label="Opacity" Minimum="0" Maximum="100" Step="1" DecimalPlaces="0" UnitSuffix="%"
+                                                         Value="{Binding Inspector.OpacityPercent, Mode=TwoWay}" PreviewValueChanged="OnTransformPreviewChanged" ValueCommitted="OnTransformCommitted" />
+                            <Button Grid.Column="1"
+                                    Style="{DynamicResource Button.IconCompact}"
+                                    VerticalAlignment="Bottom"
+                                    Margin="4,0,0,4"
+                                    Command="{Binding Inspector.Animation.ToggleKeyframeForPropertyCommand}"
+                                    CommandParameter="transform.opacity"
+                                    ToolTip="Toggle Opacity Keyframe at Playhead">
+                                <Path Style="{DynamicResource Icon.14}" Width="11" Height="11" Data="{DynamicResource Icon.Diamond}" Fill="{DynamicResource Keyframe.Diamond}" />
+                            </Button>
+                        </Grid>
+
+                        <!-- Anchor X / Y + Quick Keyframe Diamond -->
+                        <Grid Margin="0,4,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <controls:LabeledScrubSlider Label="Anchor X" Minimum="0" Maximum="1" Step="0.01" DecimalPlaces="2"
+                                                             Value="{Binding Inspector.AnchorX, Mode=TwoWay}" ValueCommitted="OnTransformCommitted" />
+                                <controls:LabeledScrubSlider Label="Anchor Y" Minimum="0" Maximum="1" Step="0.01" DecimalPlaces="2"
+                                                             Value="{Binding Inspector.AnchorY, Mode=TwoWay}" ValueCommitted="OnTransformCommitted" />
+                            </StackPanel>
+                            <Button Grid.Column="1"
+                                    Style="{DynamicResource Button.IconCompact}"
+                                    VerticalAlignment="Center"
+                                    Margin="4,10,0,0"
+                                    Command="{Binding Inspector.Animation.ToggleKeyframeForPropertyCommand}"
+                                    CommandParameter="transform.anchor"
+                                    ToolTip="Toggle Anchor Keyframe at Playhead">
+                                <Path Style="{DynamicResource Icon.14}" Width="11" Height="11" Data="{DynamicResource Icon.Diamond}" Fill="{DynamicResource Keyframe.Diamond}" />
+                            </Button>
+                        </Grid>
+
+                        <!-- Skew X / Y + Quick Keyframe Diamond -->
+                        <Grid Margin="0,2,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <controls:LabeledScrubSlider Label="Skew X" Minimum="-60" Maximum="60" Step="0.5" DecimalPlaces="1" UnitSuffix="deg"
+                                                             Value="{Binding Inspector.SkewXDegrees, Mode=TwoWay}" ValueCommitted="OnTransformCommitted" />
+                                <controls:LabeledScrubSlider Label="Skew Y" Minimum="-60" Maximum="60" Step="0.5" DecimalPlaces="1" UnitSuffix="deg"
+                                                             Value="{Binding Inspector.SkewYDegrees, Mode=TwoWay}" ValueCommitted="OnTransformCommitted" />
+                            </StackPanel>
+                            <Button Grid.Column="1"
+                                    Style="{DynamicResource Button.IconCompact}"
+                                    VerticalAlignment="Center"
+                                    Margin="4,10,0,0"
+                                    Command="{Binding Inspector.Animation.ToggleKeyframeForPropertyCommand}"
+                                    CommandParameter="transform.skew"
+                                    ToolTip="Toggle Skew Keyframe at Playhead">
+                                <Path Style="{DynamicResource Icon.14}" Width="11" Height="11" Data="{DynamicResource Icon.Diamond}" Fill="{DynamicResource Keyframe.Diamond}" />
+                            </Button>
+                        </Grid>
+
                         <StackPanel Visibility="{Binding Inspector.HasCropSection, Converter={StaticResource BoolToVis}}" Margin="0,6,0,0">
                             <TextBlock Text="Fit Mode" Style="{DynamicResource Type.Label}" Margin="0,0,0,4" />
                             <ComboBox ItemsSource="{Binding Inspector.AvailableFitModes}" SelectedItem="{Binding Inspector.ClipFitMode}" />
@@ -87,30 +445,79 @@
                     </StackPanel>
                 </controls:InspectorSectionControl>
 
-                <!-- ANIMATION KEYFRAMES (Collapsed by default to keep Transform uncluttered) -->
-                <controls:InspectorSectionControl Title="ANIMATION KEYFRAMES"
+                <!-- COMPACT HYBRID ANIMATION INSPECTOR SECTIONS -->
+                <controls:InspectorSectionControl Title="TRANSFORM ANIMATION"
                                                   IsExpanded="False"
-                                                  Visibility="{Binding Inspector.HasTransformSection, Converter={StaticResource BoolToVis}}">
+                                                  Visibility="{Binding Inspector.Animation.HasTransformProperties, Converter={StaticResource BoolToVis}}">
+                    <ItemsControl ItemsSource="{Binding Inspector.Animation.TransformProperties}"
+                                  ItemTemplate="{StaticResource AnimatedPropertyRowTemplate}" />
+                </controls:InspectorSectionControl>
+
+                <controls:InspectorSectionControl Title="APPEARANCE ANIMATION"
+                                                  IsExpanded="False"
+                                                  Visibility="{Binding Inspector.Animation.HasAppearanceProperties, Converter={StaticResource BoolToVis}}">
+                    <ItemsControl ItemsSource="{Binding Inspector.Animation.AppearanceProperties}"
+                                  ItemTemplate="{StaticResource AnimatedPropertyRowTemplate}" />
+                </controls:InspectorSectionControl>
+
+                <controls:InspectorSectionControl Title="EFFECTS ANIMATION"
+                                                  IsExpanded="False"
+                                                  Visibility="{Binding Inspector.Animation.HasEffectProperties, Converter={StaticResource BoolToVis}}">
+                    <ItemsControl ItemsSource="{Binding Inspector.Animation.EffectProperties}"
+                                  ItemTemplate="{StaticResource AnimatedPropertyRowTemplate}" />
+                </controls:InspectorSectionControl>
+
+                <!-- EASING & BEZIER CURVE COMPACT BLOCK -->
+                <controls:InspectorSectionControl Title="EASING AND CURVE"
+                                                  IsExpanded="False"
+                                                  Visibility="{Binding Inspector.SupportsAnimation, Converter={StaticResource BoolToVis}}">
                     <StackPanel>
-                        <Grid Margin="0,0,0,8">
+                        <TextBlock Text="{Binding Inspector.Animation.SelectedKeyframeSummary}"
+                                   Style="{DynamicResource Type.Caption}"
+                                   TextTrimming="CharacterEllipsis"
+                                   Margin="0,0,0,6" />
+
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Preset" Style="{DynamicResource Type.Label}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                            <ComboBox Grid.Column="1"
+                                      Height="26"
+                                      MinHeight="26"
+                                      ItemsSource="{Binding Inspector.Animation.AvailableEasingPresets}"
+                                      SelectedItem="{Binding Inspector.Animation.SelectedEasingPreset}" />
+                        </Grid>
+
+                        <controls:BezierCurveEditorControl Height="96"
+                                                           Margin="0,0,0,6"
+                                                           X1="{Binding Inspector.Animation.BezierX1, Mode=TwoWay}"
+                                                           Y1="{Binding Inspector.Animation.BezierY1, Mode=TwoWay}"
+                                                           X2="{Binding Inspector.Animation.BezierX2, Mode=TwoWay}"
+                                                           Y2="{Binding Inspector.Animation.BezierY2, Mode=TwoWay}"
+                                                           InterpolationMode="{Binding Inspector.Animation.SelectedInterpolationMode}"
+                                                           IsReadOnly="{Binding Inspector.Animation.IsCurveReadOnly}"
+                                                           CurveCommitted="OnBezierCurveCommitted" />
+
+                        <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="{Binding Inspector.TransformKeyframeSummary}" Style="{DynamicResource Type.MonoSmall}" VerticalAlignment="Center" />
-                            <ComboBox Grid.Column="1" Width="108" Height="26" MinHeight="26"
-                                      ItemsSource="{Binding Inspector.AvailableEasings}"
-                                      SelectedItem="{Binding Inspector.SelectedKeyframeEasing}" />
+                            <TextBlock Grid.Column="0"
+                                       Text="{Binding Inspector.Animation.BezierPointsReadout}"
+                                       Style="{DynamicResource Type.MonoSmall}"
+                                       VerticalAlignment="Center" />
+                            <Button Grid.Column="1"
+                                    Style="{DynamicResource Button.Secondary}"
+                                    Content="Apply"
+                                    Height="24"
+                                    MinHeight="24"
+                                    Padding="10,0"
+                                    Command="{Binding Inspector.Animation.CommitEasingCommand}"
+                                    IsEnabled="{Binding Inspector.Animation.HasSelectedKeyframe}" />
                         </Grid>
-                        <WrapPanel>
-                            <Button Style="{DynamicResource Button.Secondary}" Content="Key X" Height="24" MinHeight="24" Padding="8,0" Margin="0,0,4,4" Command="{Binding Inspector.ToggleTransformKeyframeCommand}" CommandParameter="X" />
-                            <Button Style="{DynamicResource Button.Secondary}" Content="Key Y" Height="24" MinHeight="24" Padding="8,0" Margin="0,0,4,4" Command="{Binding Inspector.ToggleTransformKeyframeCommand}" CommandParameter="Y" />
-                            <Button Style="{DynamicResource Button.Secondary}" Content="Key Scale" Height="24" MinHeight="24" Padding="8,0" Margin="0,0,4,4" Command="{Binding Inspector.ToggleTransformKeyframeCommand}" CommandParameter="Scale" />
-                            <Button Style="{DynamicResource Button.Secondary}" Content="Key Opacity" Height="24" MinHeight="24" Padding="8,0" Margin="0,0,4,4" Command="{Binding Inspector.ToggleTransformKeyframeCommand}" CommandParameter="Opacity" />
-                            <Button Style="{DynamicResource Button.Ghost}" Content="Prev" Height="24" MinHeight="24" Padding="7,0" Margin="0,0,4,4" ToolTip="Jump to Previous Keyframe" Command="{Binding Inspector.JumpToPreviousKeyframeCommand}" />
-                            <Button Style="{DynamicResource Button.Ghost}" Content="Next" Height="24" MinHeight="24" Padding="7,0" Margin="0,0,4,4" ToolTip="Jump to Next Keyframe" Command="{Binding Inspector.JumpToNextKeyframeCommand}" />
-                            <Button Style="{DynamicResource Button.Ghost}" Content="Clear" Height="24" MinHeight="24" Padding="7,0" Margin="0,0,0,4" Command="{Binding Inspector.ClearTransformKeyframesCommand}" />
-                        </WrapPanel>
                     </StackPanel>
                 </controls:InspectorSectionControl>
 
@@ -152,6 +559,12 @@
                                                      Value="{Binding Inspector.ImageContrastPercent, Mode=TwoWay}" ValueCommitted="OnImageFilterCommitted" />
                         <controls:LabeledScrubSlider Label="Saturation" Minimum="0" Maximum="300" Step="1" DecimalPlaces="0" UnitSuffix="%"
                                                      Value="{Binding Inspector.ImageSaturationPercent, Mode=TwoWay}" ValueCommitted="OnImageFilterCommitted" />
+                        <controls:LabeledScrubSlider Label="Hue" Minimum="-180" Maximum="180" Step="1" DecimalPlaces="0" UnitSuffix="deg"
+                                                     Value="{Binding Inspector.ImageHueDegrees, Mode=TwoWay}" ValueCommitted="OnImageFilterCommitted" />
+                        <TextBlock Text="Tint Color" Style="{DynamicResource Type.Label}" Margin="0,6,0,4" />
+                        <controls:ColorSwatchPicker HexColor="{Binding Inspector.ImageTintColor, Mode=TwoWay}"
+                                                    ColorCommitted="OnImageFilterColorCommitted"
+                                                    LostKeyboardFocus="OnImageFilterLostFocus" />
                         <CheckBox Style="{DynamicResource CheckBox.ToggleSwitch}"
                                   IsChecked="{Binding Inspector.ImageCircularMask}"
                                   Content="Circular Album Art Mask"

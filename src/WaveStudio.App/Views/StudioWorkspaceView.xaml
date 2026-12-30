@@ -197,8 +197,15 @@
                                   IsChecked="{Binding Layout.IsTimelineExpanded, Mode=OneWay}"
                                   Command="{Binding Layout.ToggleTimelinePanelCommand}"
                                   ToolTip="Toggle Timeline Panel"
-                                  Margin="0,0,6,0">
+                                  Margin="0,0,2,0">
                         <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.PanelBottom}" />
+                    </ToggleButton>
+                    <ToggleButton Style="{DynamicResource Button.Toggle}"
+                                  IsChecked="{Binding Layout.IsKeyframeTimelineExpanded, Mode=OneWay}"
+                                  Command="{Binding Layout.ToggleKeyframeTimelineCommand}"
+                                  ToolTip="Toggle Keyframe Timeline Drawer"
+                                  Margin="0,0,6,0">
+                        <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.Diamond}" />
                     </ToggleButton>
 
                     <!-- Theme Toggle -->
@@ -249,9 +256,16 @@
         </Border>
 
         <!-- =============================================================== -->
-        <!-- UPPER STUDIO GRID: Assets/Layers | Preview Stage | Inspector    -->
+        <!-- UPPER STUDIO GRID + EXPANDABLE KEYFRAME TIMELINE DRAWER         -->
         <!-- =============================================================== -->
-        <Grid x:Name="UpperStudioGrid" Grid.Row="1">
+        <Grid x:Name="UpperAndKeyframeGrid" Grid.Row="1">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*" MinHeight="200" />
+                <RowDefinition x:Name="KeyframeSplitterRow" Height="0" />
+                <RowDefinition x:Name="KeyframeTimelineRow" Height="0" />
+            </Grid.RowDefinitions>
+
+        <Grid x:Name="UpperStudioGrid" Grid.Row="0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="LeftPanelCol" Width="280" MinWidth="220" MaxWidth="440" />
                 <ColumnDefinition x:Name="LeftSplitterCol" Width="4" />
@@ -508,6 +522,25 @@
                         <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.ChevronLeft}" />
                     </Button>
                 </Grid>
+            </Border>
+        </Grid>
+
+            <!-- Horizontal GridSplitter for Expandable Keyframe Timeline Drawer -->
+            <GridSplitter x:Name="KeyframeSplitter"
+                          Grid.Row="1"
+                          Focusable="False"
+                          ResizeDirection="Rows"
+                          ResizeBehavior="PreviousAndNext"
+                          DragCompleted="OnKeyframeSplitterDragCompleted"
+                          Visibility="{Binding Layout.IsKeyframeTimelineExpanded, Converter={StaticResource BoolToVis}}" />
+
+            <!-- Expandable Keyframe Timeline Drawer (directly above main Timeline) -->
+            <Border Grid.Row="2"
+                    Background="{DynamicResource Surface.Panel}"
+                    BorderBrush="{DynamicResource Border.Subtle}"
+                    BorderThickness="0,1,0,0"
+                    Visibility="{Binding Layout.IsKeyframeTimelineExpanded, Converter={StaticResource BoolToVis}}">
+                <views:KeyframeTimelineView DataContext="{Binding}" />
             </Border>
         </Grid>
 

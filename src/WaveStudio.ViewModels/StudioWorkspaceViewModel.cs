@@ -12,6 +12,7 @@ using WaveStudio.Core.Models;
 using WaveStudio.Core.Presets;
 using WaveStudio.Core.Serialization;
 using WaveStudio.Engine.Interop;
+using WaveStudio.ViewModels.Animation;
 using WaveStudio.ViewModels.Dialogs;
 using WaveStudio.ViewModels.Services;
 
@@ -187,6 +188,10 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
         Inspector = new InspectorShellViewModel();
         Inspector.BindProject(Project, CommandHistory, OnProjectMutated, SeekTo);
 
+        KeyframeTimeline = new KeyframeTimelineViewModel();
+        KeyframeTimeline.BindProject(Project, CommandHistory, OnProjectMutated, SeekTo);
+        KeyframeTimeline.SelectionChanged += OnKeyframeTimelineSelectionChanged;
+
         Timeline = new TimelineViewModel(
             Project,
             ProjectDirectory,
@@ -195,6 +200,9 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
             OnProjectMutated,
             OnTimelineSelectionChanged,
             _engineBridge);
+        Timeline.PropertyChanged += OnTimelineSyncPropertyChanged;
+        KeyframeTimeline.PixelsPerSecond = Timeline.PixelsPerSecond;
+        KeyframeTimeline.HorizontalScrollOffset = Timeline.HorizontalScrollOffset;
 
         Layers = new LayersPanelViewModel(Project, CommandHistory, OnProjectMutated, t => OnTimelineSelectionChanged(t, null));
 
@@ -231,6 +239,7 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
     public CommandHistory CommandHistory { get; }
     public WorkspaceLayoutViewModel Layout { get; }
     public InspectorShellViewModel Inspector { get; }
+    public KeyframeTimelineViewModel KeyframeTimeline { get; }
     public AssetsPanelViewModel Assets { get; }
     public LayersPanelViewModel Layers { get; }
     public TimelineViewModel Timeline { get; }
@@ -385,7 +394,8 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
     partial void OnPlayheadUsChanged(long value)
     {
         Timeline.PlayheadUs = value;
-        Inspector.UpdatePlayheadUs(value);
+        KeyframeTimeline.SetPlayheadUs(value);
+        Inspector.SetPlayheadUs(value);
         SyncPreviewOverlayFromSelection();
     }
 
@@ -394,10 +404,12 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
         if (value is not null)
         {
             Inspector.SelectTrack(value.Track);
+            KeyframeTimeline.SelectClip(value.Track, null);
         }
         else
         {
             Inspector.ShowProjectSettings();
+            KeyframeTimeline.SelectClip(null, null);
         }
     }
 
@@ -1238,20 +1250,40 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
         PreviewInvalidated?.Invoke(this, EventArgs.Empty);
     }
 
+    private void OnTimelineSyncPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(TimelineViewModel.PixelsPerSecond) or nameof(TimelineViewModel.ZoomPercent))
+        {
+            KeyframeTimeline.PixelsPerSecond = Timeline.PixelsPerSecond;
+        }
+        else if (e.PropertyName == nameof(TimelineViewModel.HorizontalScrollOffset))
+        {
+            KeyframeTimeline.HorizontalScrollOffset = Timeline.HorizontalScrollOffset;
+        }
+    }
+
+    private void OnKeyframeTimelineSelectionChanged(IReadOnlyList<WaveStudio.Core.Animation.KeyframeRef> keys)
+    {
+        Inspector.Animation.SyncSelectionFromTimeline(keys);
+    }
+
     private void OnTimelineSelectionChanged(Track? track, Clip? clip)
     {
         Layers.UpdateEffectTargetHighlights(track, clip?.Effect);
         if (track is not null && clip is not null)
         {
             Inspector.SelectClip(track, clip);
+            KeyframeTimeline.SelectClip(track, clip);
         }
         else if (track is not null)
         {
             Inspector.SelectTrack(track);
+            KeyframeTimeline.SelectClip(track, null);
         }
         else
         {
             Inspector.ShowProjectSettings();
+            KeyframeTimeline.SelectClip(null, null);
         }
 
         SyncPreviewOverlayFromSelection();
@@ -1266,11 +1298,16 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
         HasOverlaySelection = hasSpatialOverlay;
         if (hasSpatialOverlay && clip is not null)
         {
-            long localUs = Math.Max(0, PlayheadUs - clip.StartUs);
+            WaveStudio.Core.Animation.AnimationEvaluationContext evalCtx = new(
+                GlobalTimeUs: PlayheadUs,
+                ClipStartUs: clip.StartUs,
+                ClipDurationUs: clip.DurationUs);
+            WaveStudio.Core.Animation.AnimationValue posVal = WaveStudio.Core.Animation.AnimationEvaluator.EvaluateClipProperty(clip, "transform.position", evalCtx);
+            WaveStudio.Core.Animation.AnimationValue scaleVal = WaveStudio.Core.Animation.AnimationEvaluator.EvaluateClipProperty(clip, "transform.scale", evalCtx);
             OverlaySelectionLabel = clip.Name;
-            OverlayX = clip.Transform?.X.EvaluateAt(localUs) ?? 0.5;
-            OverlayY = clip.Transform?.Y.EvaluateAt(localUs) ?? 0.5;
-            OverlayScale = clip.Transform?.Scale.EvaluateAt(localUs) ?? 1.0;
+            OverlayX = posVal.X ?? 0.5;
+            OverlayY = posVal.Y ?? 0.5;
+            OverlayScale = scaleVal.X ?? 1.0;
             (OverlayBaseWidth, OverlayBaseHeight) = clip.Type switch
             {
                 TrackType.Image or TrackType.Gif or TrackType.Video => (0.92, 0.92),
@@ -1294,6 +1331,7 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
         Layers.Refresh();
         Timeline.SyncFromProject();
         Inspector.RefreshFromProject();
+        KeyframeTimeline.RefreshFromModel();
         UpdateDerivedProperties();
         PushSnapshotToEngine();
         ScheduleFastAutosave();
@@ -1401,6 +1439,8 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
             IsPlaying = false;
         }
 
+        Timeline.PropertyChanged -= OnTimelineSyncPropertyChanged;
+        KeyframeTimeline.SelectionChanged -= OnKeyframeTimelineSelectionChanged;
         CommandHistory.StateChanged -= OnCommandHistoryStateChanged;
     }
 }

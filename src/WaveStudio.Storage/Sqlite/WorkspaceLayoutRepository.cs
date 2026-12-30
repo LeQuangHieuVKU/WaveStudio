@@ -18,7 +18,8 @@ public sealed class WorkspaceLayoutRepository(SqliteDatabase database) : IWorksp
             SELECT layout_id, left_panel_width, right_panel_width, timeline_height,
                    left_panel_collapsed, right_panel_collapsed, timeline_collapsed,
                    left_active_tab, window_width, window_height, window_left, window_top,
-                   is_maximized, updated_at_utc
+                   is_maximized, updated_at_utc,
+                   is_keyframe_timeline_expanded, keyframe_timeline_height
             FROM workspace_layouts
             WHERE layout_id = $id;
             """;
@@ -44,7 +45,9 @@ public sealed class WorkspaceLayoutRepository(SqliteDatabase database) : IWorksp
             WindowLeft: r.IsDBNull(10) ? null : r.GetDouble(10),
             WindowTop: r.IsDBNull(11) ? null : r.GetDouble(11),
             IsMaximized: r.GetInt32(12) != 0,
-            UpdatedAtUtc: DateTimeOffset.Parse(r.GetString(13), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind));
+            UpdatedAtUtc: DateTimeOffset.Parse(r.GetString(13), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
+            IsKeyframeTimelineExpanded: !r.IsDBNull(14) && r.GetInt32(14) != 0,
+            KeyframeTimelineHeight: r.IsDBNull(15) ? 200.0 : r.GetDouble(15));
     }
 
     public async Task SaveAsync(WorkspaceLayoutState state, CancellationToken ct = default)
@@ -60,12 +63,12 @@ public sealed class WorkspaceLayoutRepository(SqliteDatabase database) : IWorksp
                 layout_id, left_panel_width, right_panel_width, timeline_height,
                 left_panel_collapsed, right_panel_collapsed, timeline_collapsed,
                 left_active_tab, window_width, window_height, window_left, window_top,
-                is_maximized, updated_at_utc
+                is_maximized, is_keyframe_timeline_expanded, keyframe_timeline_height, updated_at_utc
             ) VALUES (
                 $id, $leftW, $rightW, $timeH,
                 $leftCol, $rightCol, $timeCol,
                 $tab, $winW, $winH, $winL, $winT,
-                $max, $updated
+                $max, $kfExp, $kfH, $updated
             )
             ON CONFLICT(layout_id) DO UPDATE SET
                 left_panel_width = excluded.left_panel_width,
@@ -80,6 +83,8 @@ public sealed class WorkspaceLayoutRepository(SqliteDatabase database) : IWorksp
                 window_left = excluded.window_left,
                 window_top = excluded.window_top,
                 is_maximized = excluded.is_maximized,
+                is_keyframe_timeline_expanded = excluded.is_keyframe_timeline_expanded,
+                keyframe_timeline_height = excluded.keyframe_timeline_height,
                 updated_at_utc = excluded.updated_at_utc;
             """;
         cmd.Parameters.AddWithValue("$id", state.LayoutId);
@@ -95,6 +100,8 @@ public sealed class WorkspaceLayoutRepository(SqliteDatabase database) : IWorksp
         cmd.Parameters.AddWithValue("$winL", (object?)state.WindowLeft ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$winT", (object?)state.WindowTop ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$max", state.IsMaximized ? 1 : 0);
+        cmd.Parameters.AddWithValue("$kfExp", state.IsKeyframeTimelineExpanded ? 1 : 0);
+        cmd.Parameters.AddWithValue("$kfH", state.KeyframeTimelineHeight);
         cmd.Parameters.AddWithValue("$updated", updated.ToString("O"));
 
         await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);

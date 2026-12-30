@@ -317,7 +317,7 @@ public sealed class ProjectSerializationTests
 
         string json = ProjectSerializer.Serialize(project);
 
-        Assert.Contains("\"schemaVersion\": 1", json);
+        Assert.Contains($"\"schemaVersion\": {Project.CurrentSchemaVersion}", json);
         Assert.Contains("\"aspectPreset\": \"Landscape16x9\"", json);
         Assert.Contains("\"timingBehavior\": \"FullTrack\"", json);
         Assert.Contains("\"endBehavior\": \"Loop\"", json);
@@ -328,7 +328,7 @@ public sealed class ProjectSerializationTests
         Assert.True(result.IsSuccess, result.IsFailure ? result.Error!.Message : string.Empty);
 
         Project roundTripped = result.Value;
-        Assert.Equal(1, roundTripped.SchemaVersion);
+        Assert.Equal(Project.CurrentSchemaVersion, roundTripped.SchemaVersion);
         Assert.Equal(project.ProjectId, roundTripped.ProjectId);
         Assert.Equal(7, roundTripped.Tracks.Select(t => t.Type).Distinct().Count());
         Assert.Equal(208_000_000, roundTripped.WorkArea.EndUs);

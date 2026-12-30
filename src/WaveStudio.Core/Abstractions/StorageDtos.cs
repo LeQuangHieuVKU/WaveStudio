@@ -63,7 +63,9 @@ public sealed record WorkspaceLayoutState(
     double? WindowLeft = null,
     double? WindowTop = null,
     bool IsMaximized = false,
-    DateTimeOffset UpdatedAtUtc = default)
+    DateTimeOffset UpdatedAtUtc = default,
+    bool IsKeyframeTimelineExpanded = false,
+    double KeyframeTimelineHeight = 200.0)
 {
     public static WorkspaceLayoutState CreateDefault(string layoutId = "default") =>
         new(
@@ -75,7 +77,9 @@ public sealed record WorkspaceLayoutState(
             RightPanelCollapsed: false,
             TimelineCollapsed: false,
             LeftActiveTab: "Assets",
-            UpdatedAtUtc: DateTimeOffset.UtcNow);
+            UpdatedAtUtc: DateTimeOffset.UtcNow,
+            IsKeyframeTimelineExpanded: false,
+            KeyframeTimelineHeight: 200.0);
 }
 
 public sealed record AppPreferences(

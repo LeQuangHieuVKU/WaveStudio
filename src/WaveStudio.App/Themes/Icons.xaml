@@ -343,6 +343,16 @@
         M8,2 L12.5,8 L8,14 L3.5,8 Z
     </Geometry>
 
+    <!-- Keyframe Diamond (centered 16x16) -->
+    <Geometry x:Key="Icon.Diamond" po:Freeze="True">
+        M8,2 L14,8 L8,14 L2,8 Z
+    </Geometry>
+
+    <!-- Auto-Keyframe Record Circle (centered 16x16) -->
+    <Geometry x:Key="Icon.KeyRecord" po:Freeze="True">
+        M8,2.5 A5.5,5.5 0 1 0 8,13.5 A5.5,5.5 0 1 0 8,2.5 Z
+    </Geometry>
+
     <!-- Link / Missing Media Unlink -->
     <Geometry x:Key="Icon.Link" po:Freeze="True">
         M6.2,10.8 L5.1,11.9 A2.2,2.2 0 0 1 2,8.8 L4.8,6 A2.2,2.2 0 0 1 7.9,6 L8.9,5 A3.7,3.7 0 0 0 3.7,5 L0.9,7.8 A3.7,3.7 0 0 0 6.1,13 L7.2,11.9 Z M9.8,5.2 L10.9,4.1 A2.2,2.2 0 0 1 14,7.2 L11.2,10 A2.2,2.2 0 0 1 8.1,10 L7.1,11 A3.7,3.7 0 0 0 12.3,11 L15.1,8.2 A3.7,3.7 0 0 0 9.9,3 L8.8,4.1 Z M5.5,9.5 L9.5,5.5 L10.5,6.5 L6.5,10.5 Z

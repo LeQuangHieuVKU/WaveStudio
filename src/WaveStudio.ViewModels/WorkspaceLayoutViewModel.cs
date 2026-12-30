@@ -18,6 +18,10 @@ public sealed partial class WorkspaceLayoutViewModel : ObservableObject, IDispos
     public const double MinTimelineHeight = 180;
     public const double MaxTimelineHeightRatio = 0.55;
 
+    public const double DefaultKeyframeTimelineHeight = 200.0;
+    public const double MinKeyframeTimelineHeight = 120.0;
+    public const double MaxKeyframeTimelineHeight = 420.0;
+
     public const double MinPreviewWidth = 420;
     public const double SplitterSize = 4;
     public const double CollapsedStripSize = 24;
@@ -87,6 +91,12 @@ public sealed partial class WorkspaceLayoutViewModel : ObservableObject, IDispos
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsTimelineExpanded))]
     private bool _isTimelineCollapsed;
+
+    [ObservableProperty]
+    private bool _isKeyframeTimelineExpanded;
+
+    [ObservableProperty]
+    private double _keyframeTimelineHeight = DefaultKeyframeTimelineHeight;
 
     [ObservableProperty]
     private string _leftActiveTab = "Assets";
@@ -187,7 +197,19 @@ public sealed partial class WorkspaceLayoutViewModel : ObservableObject, IDispos
     partial void OnIsUserLeftCollapsedChanged(bool value) => ScheduleDebouncedSave();
     partial void OnIsUserRightCollapsedChanged(bool value) => ScheduleDebouncedSave();
     partial void OnIsTimelineCollapsedChanged(bool value) => ScheduleDebouncedSave();
+    partial void OnIsKeyframeTimelineExpandedChanged(bool value) => ScheduleDebouncedSave();
     partial void OnLeftActiveTabChanged(string value) => ScheduleDebouncedSave();
+
+    partial void OnKeyframeTimelineHeightChanged(double value)
+    {
+        double clamped = Math.Clamp(value, MinKeyframeTimelineHeight, MaxKeyframeTimelineHeight);
+        if (Math.Abs(clamped - value) > 0.01)
+        {
+            _keyframeTimelineHeight = clamped;
+        }
+
+        ScheduleDebouncedSave();
+    }
 
     public async Task LoadAsync(CancellationToken ct = default)
     {
@@ -211,6 +233,8 @@ public sealed partial class WorkspaceLayoutViewModel : ObservableObject, IDispos
             IsUserLeftCollapsed = state.LeftPanelCollapsed;
             IsUserRightCollapsed = state.RightPanelCollapsed;
             IsTimelineCollapsed = state.TimelineCollapsed;
+            IsKeyframeTimelineExpanded = state.IsKeyframeTimelineExpanded;
+            KeyframeTimelineHeight = Math.Clamp(state.KeyframeTimelineHeight, MinKeyframeTimelineHeight, MaxKeyframeTimelineHeight);
             LeftActiveTab = string.Equals(state.LeftActiveTab, "Layers", StringComparison.OrdinalIgnoreCase)
                 ? "Layers"
                 : "Assets";
@@ -340,7 +364,12 @@ public sealed partial class WorkspaceLayoutViewModel : ObservableObject, IDispos
     }
 
     [RelayCommand]
-    public async Task ResetLayoutAsync()
+    public void ToggleKeyframeTimeline()
+    {
+        IsKeyframeTimelineExpanded = !IsKeyframeTimelineExpanded;
+    }
+
+    public void ResetToDefaults()
     {
         CancelPendingSave();
 
@@ -355,6 +384,8 @@ public sealed partial class WorkspaceLayoutViewModel : ObservableObject, IDispos
             IsLeftAutoCollapsed = false;
             IsRightAutoCollapsed = false;
             IsTimelineCollapsed = false;
+            IsKeyframeTimelineExpanded = false;
+            KeyframeTimelineHeight = DefaultKeyframeTimelineHeight;
             LeftActiveTab = "Assets";
             ApplyViewportSize(ViewportWidth, ViewportHeight);
         }
@@ -362,6 +393,12 @@ public sealed partial class WorkspaceLayoutViewModel : ObservableObject, IDispos
         {
             _suppressPersistence = false;
         }
+    }
+
+    [RelayCommand]
+    public async Task ResetLayoutAsync()
+    {
+        ResetToDefaults();
 
         if (_repository is not null)
         {
@@ -389,7 +426,9 @@ public sealed partial class WorkspaceLayoutViewModel : ObservableObject, IDispos
             WindowLeft: windowLeft,
             WindowTop: windowTop,
             IsMaximized: isMaximized,
-            UpdatedAtUtc: DateTimeOffset.UtcNow);
+            UpdatedAtUtc: DateTimeOffset.UtcNow,
+            IsKeyframeTimelineExpanded: IsKeyframeTimelineExpanded,
+            KeyframeTimelineHeight: KeyframeTimelineHeight);
 
     public async Task FlushSaveAsync(
         double? windowWidth = null,

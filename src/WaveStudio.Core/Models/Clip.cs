@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using WaveStudio.Core.Animation;
 
 namespace WaveStudio.Core.Models;
 
@@ -36,7 +37,13 @@ public sealed class Transform2D
     public ModulatedFloat X { get; set; } = ModulatedFloat.From(0.5);
     public ModulatedFloat Y { get; set; } = ModulatedFloat.From(0.5);
     public ModulatedFloat Scale { get; set; } = ModulatedFloat.From(1.0);
+    public ModulatedFloat? ScaleY { get; set; }
+    public ModulatedFloat Rotation { get; set; } = ModulatedFloat.From(0.0);
     public ModulatedFloat Opacity { get; set; } = ModulatedFloat.From(1.0);
+    public double AnchorX { get; set; } = 0.5;
+    public double AnchorY { get; set; } = 0.5;
+    public double SkewX { get; set; } = 0.0;
+    public double SkewY { get; set; } = 0.0;
 }
 
 public sealed class VideoAudioSettings
@@ -52,6 +59,8 @@ public sealed class ImageFilterSettings
     public double Contrast { get; set; } = 1.0;
     public double Saturation { get; set; } = 1.0;
     public double BlurRadiusPx { get; set; } = 0.0;
+    public double HueDegrees { get; set; } = 0.0;
+    public string TintColor { get; set; } = "#FFFFFF00";
     public bool CircularMask { get; set; } = false;
     public bool BlackKeyAlpha { get; set; } = false;
 }
@@ -79,6 +88,7 @@ public sealed class Clip
     public EffectPayload? Effect { get; set; }
     public TextPayload? Text { get; set; }
     public ImageFilterSettings? ImageFilter { get; set; }
+    public ClipAnimation? Animation { get; set; }
 
     [JsonIgnore]
     public long EndUs => StartUs + DurationUs;
