@@ -96,6 +96,42 @@ public sealed class Wave6And7Tests
             Assert.Equal(0.28, barsClip.Transform!.X.Value, 2);
             Assert.Equal(0.80, barsClip.Transform!.Y.Value, 2); // 0.5 + (1.0 - 0.5) * 0.6 = 0.80!
 
+            // 2b. Avee Line Ribbon (Segment1=Line, Segment2=Line) + Black BlurEffect shadow + Left-aligned Text (matches visualizer_23.viz)
+            string lineViz = Path.Combine(dir, "silk_line.viz");
+            using (ZipArchive zip = ZipFile.Open(lineViz, ZipArchiveMode.Create))
+            {
+                using StreamWriter sw = new(zip.CreateEntry("scene.json").Open(), Encoding.UTF8);
+                sw.Write("""
+                    {
+                      "compositions": [
+                        {
+                          "elements": [
+                            { "objType": "AudioProvider", "sampleProvider": { "v": "Spectrum2" }, "sampleOutCount": { "v": 63 }, "lowerHz": { "v": 15 }, "higherHz": { "v": 350 }, "smooth": { "v": 3 }, "filterRadius": { "v": 20 } },
+                            { "objType": "BlurEffect", "visible": { "v": 1 }, "blendMode": { "v": "PreMulAlpha" }, "color": { "v": -16777216 }, "sourceCompositionIndex": { "v": 1 } },
+                            { "objType": "Text", "visible": { "v": 1 }, "position": { "v": "0.015 0.92" }, "scale": { "v": "0.5 0.5" }, "text": { "v": "NHAC TET 2027" }, "fontSize": { "v": 61 }, "color": { "v": -1 } }
+                          ]
+                        },
+                        {
+                          "elements": [
+                            { "objType": "Bars", "visible": { "v": 1 }, "position": { "v": "0.5 0.63" }, "scale": { "v": "2.0 2.0" }, "audioProviderIndex": { "v": 1 }, "ShapePath": { "v": "HorizontalLine" }, "Segment1": { "v": "Line", "colorFrom": { "v": -1 } }, "Segment2": { "v": "Line", "colorFrom": { "v": -1 } } }
+                          ]
+                        }
+                      ]
+                    }
+                    """);
+            }
+            ExternalConversionResult lineRes = ExternalProjectConverter.ConvertFile(lineViz);
+            Assert.True(lineRes.Success);
+            Assert.DoesNotContain(lineRes.ConvertedProject!.Tracks, t => t.Type == TrackType.Effect); // Black PreMulAlpha shadow does NOT blow out canvas with white Glow!
+            Clip ribbon = lineRes.ConvertedProject.Tracks.Single(t => t.Type == TrackType.Visualizer).Clips[0];
+            Assert.Equal(VisualizerStyle.Waveform, ribbon.Visualizer!.Style);
+            Assert.True(ribbon.Visualizer.Mirrored);
+            Assert.Equal(0.5, ribbon.Transform!.X.Value, 2);
+            Assert.Equal(0.63, ribbon.Transform.Y.Value, 2);
+            Clip title = lineRes.ConvertedProject.Tracks.Single(t => t.Type == TrackType.Text).Clips[0];
+            Assert.Equal(TextAlignment.Left, title.Text!.Alignment);
+            Assert.Equal(1.0, title.Transform!.Scale.Value, 2);
+
             // 3. Binary After Effects .aep (RIFX with real cdta 1080x1920@60 + tdmn ADBE AudSpect + btdk text)
             string aepPath = Path.Combine(dir, "ae_shorts.aep");
             byte[] cdta = new byte[148];

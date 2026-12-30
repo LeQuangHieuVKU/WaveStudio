@@ -400,8 +400,10 @@ fn resample_bars_for_visualizer(
     // 3. Spatial Gaussian smoothing controlled by `viz.smoothing` (turns spiky FFT into silky Avee waves!)
     let smooth = viz.smoothing.clamp(0.0, 0.98) as f32;
     if smooth > 0.05 && count >= 3 {
-        let passes = if smooth > 0.65 {
-            3
+        let passes = if smooth > 0.82 {
+            8
+        } else if smooth > 0.65 {
+            4
         } else if smooth > 0.32 {
             2
         } else {
@@ -418,6 +420,15 @@ fn resample_bars_for_visualizer(
                 tmp[i] = (side_w * prev + center_w * cur + side_w * next).clamp(0.0, 1.0);
             }
             bars[..count].copy_from_slice(&tmp[..count]);
+        }
+        // Taper the very first and last 3 bars gently toward 0 on high-smoothing wave curves
+        // so silk ribbons anchor cleanly to the horizon edges without sharp end cliffs.
+        if smooth > 0.72 && count >= 12 {
+            for edge in 0..3 {
+                let w_edge = (edge as f32 + 0.5) / 3.5;
+                bars[edge] *= w_edge;
+                bars[count - 1 - edge] *= w_edge;
+            }
         }
     }
 
@@ -1578,7 +1589,11 @@ impl UnifiedCompositor {
                         let eh = entry.height as f32 * scale;
                         let cx = transform.x.evaluate_modulated(clip_local_us, sig) as f32 * tw;
                         let cy = transform.y.evaluate_modulated(clip_local_us, sig) as f32 * th;
-                        let x0 = (cx - ew * 0.5).round();
+                        let x0 = match text_cfg.alignment {
+                            wavestudio_core::TextAlignment::Left => cx.round(),
+                            wavestudio_core::TextAlignment::Right => (cx - ew).round(),
+                            wavestudio_core::TextAlignment::Center => (cx - ew * 0.5).round(),
+                        };
                         let y0 = (cy - eh * 0.5).round();
                         let dst_rect = [x0 / tw, y0 / th, (x0 + ew) / tw, (y0 + eh) / th];
                         self.encode_blit_pass(
@@ -1771,21 +1786,32 @@ impl UnifiedCompositor {
             }
             VisualizerStyle::Waveform => {
                 let region_h = (short_edge * viz.size.clamp(0.05, 1.5) * scale_factor) as f32;
-                let region_w = (f64::from(target_width) * 0.84 * scale_factor).min(f64::from(target_width)) as f32;
-                let line_thick = (viz.line_thickness.unwrap_or(3.0) * short_scale).max(1.5) as f32;
+                let use_spectrum_curve = viz.frequency_max_hz < 15_500.0 || viz.smoothing >= 0.65;
+                let width_ratio = if use_spectrum_curve { 1.0 } else { 0.88 };
+                let region_w = (f64::from(target_width) * width_ratio * scale_factor)
+                    .min(f64::from(target_width)) as f32;
+                let line_thick = (viz.line_thickness.unwrap_or(2.6) * short_scale).max(1.5) as f32;
                 let amplitude = viz.amplitude.unwrap_or(1.0).max(0.1) as f32;
+                let (sample_count, packed_samples) = if use_spectrum_curve {
+                    (
+                        viz.bar_count.clamp(16, 128) as f32,
+                        resample_bars_for_visualizer(audio, viz, clip_local_us),
+                    )
+                } else {
+                    (128.0f32, pack_128_floats(&audio.waveform_samples))
+                };
                 let uniforms = WaveformUniforms {
                     canvas_and_pos: [target_width as f32, target_height as f32, cx, cy],
                     layout: [region_w, region_h, line_thick, amplitude],
                     style_params: [
                         opacity,
                         if viz.mirrored { 1.0 } else { 0.0 },
-                        128.0,
+                        sample_count,
                         intensity,
                     ],
                     primary_color: primary,
                     secondary_color: secondary,
-                    samples: pack_128_floats(&audio.waveform_samples),
+                    samples: packed_samples,
                 };
                 let ubuf = create_uniform_buffer(&self.device, "waveform_u", &uniforms);
                 let bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {

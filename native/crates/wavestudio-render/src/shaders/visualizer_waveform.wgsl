@@ -7,7 +7,7 @@ struct WaveformUniforms {
     style_params: vec4<f32>,
     primary_color: vec4<f32>,
     secondary_color: vec4<f32>,
-    // 128 signed time-domain PCM samples in [-1.0, 1.0] packed into 32 vec4s
+    // 128 samples packed into 32 vec4s (either signed PCM [-1,1] or smoothed spectrum [0,1])
     samples: array<vec4<f32>, 32>,
 };
 
@@ -64,6 +64,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let region_w = max(u.geom.x, 8.0);
     let region_h = max(u.geom.y, 8.0);
     let line_thick = max(u.geom.z, 1.5);
+    let glow_r = line_thick * 3.4;
     let amp = max(u.geom.w, 0.1) * max(u.style_params.w, 0.0);
     let opacity = clamp(u.style_params.x, 0.0, 1.0);
     let mirrored = u.style_params.y > 0.5;
@@ -74,39 +75,49 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
     let half_w = region_w * 0.5;
     let half_h = region_h * 0.5;
-    if (abs(local.x) > half_w + line_thick || abs(local.y) > half_h + line_thick) {
+    if (abs(local.x) > half_w + glow_r || abs(local.y) > half_h + glow_r) {
         return vec4<f32>(0.0, 0.0, 0.0, 0.0);
     }
 
     let x_norm = clamp((local.x + half_w) / region_w, 0.0, 1.0);
     let f_idx = x_norm * (count - 1.0);
-    let i0 = min(u32(floor(f_idx)), u32(count) - 2u);
-    let i1 = i0 + 1u;
-    let frac = f_idx - f32(i0);
+    let base_i = u32(floor(f_idx));
+    let max_seg = u32(count) - 2u;
 
-    let s0 = clamp(sample_at(i0) * amp, -1.0, 1.0);
-    let s1 = clamp(sample_at(i1) * amp, -1.0, 1.0);
-    let y0 = -s0 * half_h;
-    let y1 = -s1 * half_h;
+    // Evaluate 3 neighboring segments so steep slopes never clip or show corner gaps
+    let seg_start = select(base_i - 1u, 0u, base_i == 0u);
+    let seg_end = min(base_i + 1u, max_seg);
 
-    let x0 = (f32(i0) / (count - 1.0) - 0.5) * region_w;
-    let x1 = (f32(i1) / (count - 1.0) - 0.5) * region_w;
+    var min_d = 1e6;
+    for (var s: u32 = seg_start; s <= seg_end; s = s + 1u) {
+        let s0 = clamp(sample_at(s) * amp, -1.0, 1.0);
+        let s1 = clamp(sample_at(s + 1u) * amp, -1.0, 1.0);
+        let x0 = (f32(s) / (count - 1.0) - 0.5) * region_w;
+        let x1 = (f32(s + 1u) / (count - 1.0) - 0.5) * region_w;
 
-    var cov = 0.0;
-    if (mirrored) {
-        let env = abs(mix(s0, s1, frac)) * half_h;
-        let ribbon_sdf = abs(local.y) - max(env, line_thick * 0.5);
-        cov = 1.0 - smoothstep(-0.75, 0.75, ribbon_sdf);
-    } else {
-        let seg_d = dist_to_segment(local, vec2<f32>(x0, y0), vec2<f32>(x1, y1));
-        cov = 1.0 - smoothstep(-0.75, 0.75, seg_d - line_thick * 0.5);
+        if (mirrored) {
+            let h0 = abs(s0) * half_h;
+            let h1 = abs(s1) * half_h;
+            let d_top = dist_to_segment(local, vec2<f32>(x0, -h0), vec2<f32>(x1, -h1));
+            let d_bot = dist_to_segment(local, vec2<f32>(x0,  h0), vec2<f32>(x1,  h1));
+            min_d = min(min_d, min(d_top, d_bot));
+        } else {
+            let y0 = -s0 * half_h;
+            let y1 = -s1 * half_h;
+            min_d = min(min_d, dist_to_segment(local, vec2<f32>(x0, y0), vec2<f32>(x1, y1)));
+        }
     }
 
-    if (cov <= 0.001) {
+    // Crisp luminous core + soft Avee/AE neon halo
+    let core = 1.0 - smoothstep(-0.65, 0.85, min_d - line_thick * 0.5);
+    let halo = exp(-(min_d * min_d) / max(glow_r * glow_r * 0.55, 2.0)) * 0.42;
+    let alpha = clamp(max(core, halo), 0.0, 1.0) * opacity;
+
+    if (alpha <= 0.002) {
         return vec4<f32>(0.0, 0.0, 0.0, 0.0);
     }
 
     let t_color = clamp(abs(local.y) / max(half_h, 1.0), 0.0, 1.0);
     let rgb = mix(u.primary_color.rgb, u.secondary_color.rgb, t_color);
-    return vec4<f32>(rgb, cov * opacity);
+    return vec4<f32>(rgb, alpha);
 }

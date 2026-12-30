@@ -134,7 +134,8 @@ public static class ExternalProjectConverter
         int LowerHz,
         int HigherHz,
         bool Mirrored,
-        double Smooth);
+        double Smooth,
+        int FilterRadius);
 
     private readonly record struct AveeParentTransform(double CenterX, double CenterY, double BoxW, double BoxH)
     {
@@ -216,28 +217,32 @@ public static class ExternalProjectConverter
                 parentTransform: AveeParentTransform.Identity,
                 parentFilter: null);
 
-            // 3. Also recover any unreferenced compositions that hold Bars / Particles / Text / local Images
-            for (int ci = 1; ci < compositions.Count; ci++)
+            // 3. Only recover unreferenced compositions if comp[0] yielded zero visual tracks
+            //    (avoids importing unused draft/scratchpad comps like Avee's orphan Particles or black intro mats!)
+            if (project.Tracks.Count == 0)
             {
-                if (expandedComps.Contains(ci)) continue;
-                FlattenAveeComposition(
-                    compositions,
-                    ci,
-                    visitedComps,
-                    expandedComps,
-                    audioProviders,
-                    extractedAssets,
-                    createdAssetsByEntry,
-                    project,
-                    ref z,
-                    durationUs,
-                    projectName,
-                    converted,
-                    warnings,
-                    ref addedGlow,
-                    ref addedBassPulse,
-                    parentTransform: AveeParentTransform.Identity,
-                    parentFilter: null);
+                for (int ci = 1; ci < compositions.Count; ci++)
+                {
+                    if (expandedComps.Contains(ci)) continue;
+                    FlattenAveeComposition(
+                        compositions,
+                        ci,
+                        visitedComps,
+                        expandedComps,
+                        audioProviders,
+                        extractedAssets,
+                        createdAssetsByEntry,
+                        project,
+                        ref z,
+                        durationUs,
+                        projectName,
+                        converted,
+                        warnings,
+                        ref addedGlow,
+                        ref addedBassPulse,
+                        parentTransform: AveeParentTransform.Identity,
+                        parentFilter: null);
+                }
             }
         }
         else
@@ -299,8 +304,9 @@ public static class ExternalProjectConverter
                 int low = Math.Clamp((int)Math.Round(ReadAveeDouble(el, "lowerHz", 30.0)), 20, 10000);
                 int high = Math.Clamp((int)Math.Round(ReadAveeDouble(el, "higherHz", 12000.0)), Math.Max(low + 20, 100), 22000);
                 bool mirror = ReadAveeInt(el, "mirrorSamples", 0) != 0;
-                double smooth = Math.Clamp(ReadAveeDouble(el, "smooth", 0.5) / 4.0, 0.05, 0.92);
-                list.Add(new AveeAudioProviderSpec(isWave, count, low, high, mirror, smooth));
+                int filterRadius = ReadAveeInt(el, "filterRadius", 2);
+                double smooth = Math.Clamp(ReadAveeDouble(el, "smooth", 1.5) / 3.2 + (filterRadius >= 10 ? 0.25 : 0.0), 0.35, 0.94);
+                list.Add(new AveeAudioProviderSpec(isWave, count, low, high, mirror, smooth, filterRadius));
             }
         }
         return list;
@@ -569,6 +575,7 @@ public static class ExternalProjectConverter
         {
             string shapePath = ReadAveeString(el, "ShapePath") ?? ReadAveeString(el, "shape") ?? "HorizontalLine";
             string seg1Type = ReadAveeString(el, "Segment1") ?? "Bars";
+            string seg2Type = ReadAveeString(el, "Segment2") ?? "None";
 
             int apIdx = ReadAveeInt(el, "audioProviderIndex", 1) - 1;
             AveeAudioProviderSpec? ap = apIdx >= 0 && apIdx < audioProviders.Count
@@ -579,15 +586,19 @@ public static class ExternalProjectConverter
                             shapePath.Contains("Radial", StringComparison.OrdinalIgnoreCase) ||
                             ot.Contains("Radial", StringComparison.OrdinalIgnoreCase) ||
                             ot.Contains("Circle", StringComparison.OrdinalIgnoreCase);
-            // Avee Segment1="Line" with Spectrum2 AudioProvider is a smooth continuous frequency spectrum wave, NOT raw PCM oscilloscope!
-            bool isLineSpectrum = !isCircle && seg1Type.Equals("Line", StringComparison.OrdinalIgnoreCase) && !(ap?.IsWaveform ?? false);
-            bool isWave = !isCircle && (
+            // Avee Segment1="Line" draws a glowing connected silk ribbon curve (mirrored when Segment2="Line"!),
+            // rendered via our upgraded GPU silk-ribbon Waveform shader fed by smoothed spectrum bins!
+            bool isLineRibbon = !isCircle && (
+                seg1Type.Equals("Line", StringComparison.OrdinalIgnoreCase) ||
                 ot.Contains("Wave", StringComparison.OrdinalIgnoreCase) ||
                 (ap?.IsWaveform ?? false));
+            bool hasDualMirroredRibbon = isLineRibbon && (
+                seg2Type.Equals("Line", StringComparison.OrdinalIgnoreCase) ||
+                (ap?.Mirrored ?? false));
 
             VisualizerStyle style = isCircle
                 ? VisualizerStyle.Circle
-                : isWave
+                : isLineRibbon
                     ? VisualizerStyle.Waveform
                     : VisualizerStyle.Spectrum;
 
@@ -595,7 +606,7 @@ public static class ExternalProjectConverter
             string primary = ReadAveeNestedColor(el, "Segment1", "colorFrom")
                 ?? ReadAveeNestedColor(el, "Segment1", "color")
                 ?? ReadAveeColor(el, "colorFrom", "color", "primaryColor")
-                ?? "#38BDF8";
+                ?? "#FFFFFF";
             string secondary = ReadAveeNestedColor(el, "Segment1", "colorTo")
                 ?? ReadAveeColor(el, "colorTo", "secondaryColor")
                 ?? primary;
@@ -609,24 +620,29 @@ public static class ExternalProjectConverter
 
             int barCount = ReadAveeInt(el, "barCount", ap?.SampleOutCount ?? 64);
             double barWidthNorm = ReadAveeNestedDouble(el, "Segment1", "barWidth", 0.65);
-            double barThickness = isLineSpectrum ? 6.0 : Math.Clamp(barWidthNorm * 7.0, 3.5, 14.0);
-            double barGap = isLineSpectrum ? 0.0 : 2.0;
+            double barThickness = Math.Clamp(barWidthNorm * 7.0, 3.5, 14.0);
             double heightScale = Math.Abs(ReadAveeDouble(el, "heightScale", 1.2));
-            double intensity = Math.Clamp(heightScale * 0.48, 0.55, 1.45);
-            double smoothing = Math.Clamp(ap?.Smooth ?? 0.72, 0.58, 0.90);
+            double intensity = isLineRibbon
+                ? Math.Clamp(heightScale * 0.35, 0.70, 1.15)
+                : Math.Clamp(heightScale * 0.48, 0.55, 1.45);
+            double smoothing = Math.Clamp(ap?.Smooth ?? (isLineRibbon ? 0.86 : 0.72), isLineRibbon ? 0.74 : 0.58, 0.94);
 
-            // Clamp bottom/top-anchored Avee Bars (e.g. pos.Y=1.0) inside visible canvas center coordinates
+            // For edge-to-edge Avee horizontal lines (`scale >= 1.5`), center X at 0.5 so ribbon spans 100% width cleanly
+            double vizX = isLineRibbon && Math.Max(localSx, localSy) >= 1.5 ? 0.5 : px;
             double clampedY = Math.Clamp(py, 0.14, 0.86);
-            double vizSize = style == VisualizerStyle.Circle
-                ? Math.Clamp(normScale * 0.72, 0.26, 0.72)
-                : Math.Clamp(normScale * 0.85, 0.28, 0.95);
+            double vizSize = style switch
+            {
+                VisualizerStyle.Circle => Math.Clamp(normScale * 0.72, 0.26, 0.72),
+                VisualizerStyle.Waveform => 0.26, // Elegant ~280px ribbon envelope height matching Avee Line waves!
+                _ => Math.Clamp(normScale * 0.85, 0.28, 0.95)
+            };
 
             string label = !string.IsNullOrWhiteSpace(elemName) && !elemName.Equals("Bars/Segments", StringComparison.OrdinalIgnoreCase)
                 ? elemName
                 : style switch
                 {
                     VisualizerStyle.Circle => "VIZ Circle",
-                    VisualizerStyle.Waveform => "VIZ Waveform",
+                    VisualizerStyle.Waveform => "VIZ Silk Wave",
                     _ => "VIZ Spectrum"
                 };
 
@@ -638,18 +654,20 @@ public static class ExternalProjectConverter
                 DurationUs = durationUs,
                 SourceOutUs = durationUs,
                 TimingBehavior = TimingBehavior.FullTrack,
-                Transform = BuildTransform(px, clampedY, 1.0, hasBeatScale),
+                Transform = BuildTransform(vizX, clampedY, 1.0, hasBeatScale),
                 Visualizer = new VisualizerPayload
                 {
                     Style = style,
                     PrimaryColor = primary,
                     SecondaryColor = secondary,
                     Size = vizSize,
-                    BarCount = Math.Clamp(barCount, 8, 256),
+                    BarCount = Math.Clamp(barCount, 16, 128),
                     BarThickness = barThickness,
-                    BarGap = barGap,
-                    CornerRadius = (isLineSpectrum || seg1Type.Contains("Round", StringComparison.OrdinalIgnoreCase)) ? 4.0 : 2.0,
-                    Mirrored = ap?.Mirrored ?? false,
+                    BarGap = 2.0,
+                    LineThickness = 2.6,
+                    Amplitude = 0.9,
+                    CornerRadius = seg1Type.Contains("Round", StringComparison.OrdinalIgnoreCase) ? 4.0 : 2.0,
+                    Mirrored = hasDualMirroredRibbon || (ap?.Mirrored ?? false),
                     FrequencyMinHz = ap?.LowerHz ?? 30,
                     FrequencyMaxHz = ap?.HigherHz ?? 12000,
                     Smoothing = smoothing,
@@ -667,8 +685,11 @@ public static class ExternalProjectConverter
         {
             string color = ReadAveeColor(el, "color", "colorFrom") ?? "#FDE047";
             string label = !string.IsNullOrWhiteSpace(elemName) ? elemName : "VIZ Particles";
-            Clip clip = CreateVizClip(label, VisualizerStyle.Particles, color, color, 64, durationUs);
-            clip.Transform = BuildTransform(px, py, Math.Clamp(normScale, 0.3, 2.0), hasBeatScale);
+            double pScale = ReadAveeDouble(el, "particleScale", 1.0);
+            Clip clip = CreateVizClip(label, VisualizerStyle.Particles, color, color, 48, durationUs);
+            clip.Visualizer!.BarThickness = Math.Clamp(pScale * 2.2, 1.4, 3.2); // Delicate starlight dust, never huge snowballs
+            clip.Transform = BuildTransform(px, py, Math.Clamp(normScale, 0.5, 1.8), hasBeatScale);
+            clip.Transform.Opacity = ModulatedFloat.From(0.62);
             AddTrackWithClip(project, ref z, TrackType.Visualizer, label, clip);
             converted.Add($"Particles -> '{label}'");
             return;
@@ -679,7 +700,14 @@ public static class ExternalProjectConverter
             string rawText = ReadAveeString(el, "text") ?? ReadAveeString(el, "customText") ?? string.Empty;
             string cleanText = ResolveAveeTextPlaceholders(rawText, projectName);
             string color = ReadAveeColor(el, "color") ?? "#FFFFFF";
-            double fontSize = Math.Clamp(ReadAveeDouble(el, "fontSize", 42.0), 14.0, 140.0);
+            double fontSize = Math.Clamp(ReadAveeDouble(el, "fontSize", 46.0), 18.0, 120.0);
+            TextAlignment align = px < 0.28
+                ? TextAlignment.Left
+                : px > 0.72
+                    ? TextAlignment.Right
+                    : TextAlignment.Center;
+            double textX = align == TextAlignment.Left ? Math.Max(px, 0.025) : align == TextAlignment.Right ? Math.Min(px, 0.975) : px;
+            double textY = Math.Clamp(py, 0.05, 0.96);
             string label = !string.IsNullOrWhiteSpace(elemName) && !elemName.Equals("Text", StringComparison.OrdinalIgnoreCase)
                 ? elemName
                 : (cleanText.Length > 24 ? cleanText[..24] : cleanText);
@@ -692,11 +720,14 @@ public static class ExternalProjectConverter
                 DurationUs = durationUs,
                 SourceOutUs = durationUs,
                 TimingBehavior = TimingBehavior.FullTrack,
-                Transform = BuildTransform(px, py, Math.Clamp(normScale, 0.3, 2.0), hasBeatScale),
+                // Avee fontSize is already final display height; keep Scale=1.0 so text isn't shrunk in half!
+                Transform = BuildTransform(textX, textY, 1.0, hasBeatScale),
                 Text = new TextPayload
                 {
                     Content = cleanText,
                     FontSize = fontSize,
+                    FontWeight = TextFontWeight.Bold,
+                    Alignment = align,
                     Color = color
                 }
             });
@@ -704,17 +735,27 @@ public static class ExternalProjectConverter
             return;
         }
 
-        // Deduplicated tasteful Glow for BlurEffect / MotionBlurEffect / Bloom (never stack 18 Glows!)
+        // Only emit subtle Glow for genuinely additive/screen luminous BlurEffects (SKIP black drop-shadow PreMulAlpha blurs!)
         if (!addedGlow && (
             ot.Contains("Bloom", StringComparison.OrdinalIgnoreCase) ||
             ot.Contains("BlurEffect", StringComparison.OrdinalIgnoreCase) ||
             ot.Contains("MotionBlur", StringComparison.OrdinalIgnoreCase) ||
             ot.Contains("Glow", StringComparison.OrdinalIgnoreCase)))
         {
+            string bm = ReadAveeString(el, "blendMode") ?? string.Empty;
+            string blurColor = ReadAveeColor(el, "color") ?? "#FFFFFF";
+            bool isBlackShadow = blurColor.Equals("#000000", StringComparison.OrdinalIgnoreCase)
+                || bm.Equals("PreMulAlpha", StringComparison.OrdinalIgnoreCase);
+            if (isBlackShadow)
+            {
+                return;
+            }
+
             addedGlow = true;
             EffectPayload glow = EffectPayload.CreateGlow();
-            glow.RadiusPx = Math.Clamp(ReadAveeDouble(el, "blurRadius", 5.0) * 2.0, 2.0, 16.0);
-            glow.Intensity = ModulatedFloat.From(0.65);
+            glow.RadiusPx = Math.Clamp(ReadAveeDouble(el, "blurRadius", 4.0) * 1.5, 2.0, 10.0);
+            glow.Intensity = ModulatedFloat.From(0.32);
+            glow.Threshold = 0.68; // High threshold: glow bright highlights/waves only, never blow out portraits!
             AddTrackWithClip(project, ref z, TrackType.Effect, "VIZ Glow", new Clip
             {
                 Id = $"clp_{Guid.NewGuid():N}",
