@@ -89,6 +89,8 @@ fn make_visualizer_clip(id: &str, style: VisualizerStyle) -> Clip {
             mirrored: false,
             flip_input: false,
             linear_frequency: false,
+            hollow: false,
+            filled: false,
             radius: None,
             baseline: None,
             line_thickness: Some(4.0),

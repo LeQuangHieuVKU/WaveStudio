@@ -490,6 +490,10 @@ pub struct VisualizerConfig {
     #[serde(default)]
     pub linear_frequency: bool,
     #[serde(default)]
+    pub hollow: bool,
+    #[serde(default)]
+    pub filled: bool,
+    #[serde(default)]
     pub radius: Option<f64>,
     #[serde(default)]
     pub baseline: Option<f64>,

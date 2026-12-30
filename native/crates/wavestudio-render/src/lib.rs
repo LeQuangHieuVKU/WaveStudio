@@ -94,14 +94,25 @@ impl FrameAudioState {
         let mut spectrum_bins = [0.0f32; 128];
         for (i, slot) in spectrum_bins.iter_mut().enumerate() {
             let u = i as f64 / 127.0;
-            // Realistic music spectrum: warm 55-95 Hz kick/bass peak (u ≈ 0.15..0.24) tapering smoothly to quiet highs
-            let kick_peak = (-((u - 0.18) / 0.11).powi(2)).exp();
-            let sub_body = 0.45 * (-(u / 0.14).powi(2)).exp();
-            let mid_swell = 0.22
-                * (-((u - 0.42) / 0.16).powi(2)).exp()
-                * (0.65 + 0.35 * (t * 1.8).sin());
-            *slot = (0.015 + (kick_peak + sub_body) * (0.28 + 0.56 * beat_env) + mid_swell)
-                .clamp(0.01, 0.95) as f32;
+            // Realistic multi-band music spectrum (sub-bass kick + vocal/snare clusters + crisp harmonic detail)
+            // so both silky ribbons (filterRadius=20) and sharp individual bars (filterRadius=1) look musical!
+            let kick = (-((u - 0.16) / 0.075).powi(2)).exp() * (0.35 + 0.60 * beat_env);
+            let low_mid = 0.48
+                * (-((u - 0.30) / 0.065).powi(2)).exp()
+                * (0.60 + 0.40 * (t * 2.3 + 0.8).sin());
+            let vocal = 0.34
+                * (-((u - 0.46) / 0.08).powi(2)).exp()
+                * (0.55 + 0.45 * (t * 3.1 + 1.9).cos());
+            let hi = 0.24
+                * (-((u - 0.68) / 0.09).powi(2)).exp()
+                * (0.50 + 0.50 * (t * 4.7 + 0.4).sin());
+            // Deterministic harmonic ripple gives realistic per-bar variation on sharp spectrums
+            let ripple = 0.52
+                + 0.48
+                    * ((i as f64 * 1.37 + t * 2.6).sin() * 0.6
+                        + (i as f64 * 2.91 - t * 1.9).cos() * 0.4)
+                        .abs();
+            *slot = (0.012 + (kick + low_mid + vocal + hi) * ripple).clamp(0.01, 0.96) as f32;
         }
 
         let mut waveform_samples = [0.0f32; 128];
@@ -425,9 +436,10 @@ fn resample_bars_for_visualizer(
         }
     }
 
-    // 3. Spatial Gaussian smoothing controlled by `viz.smoothing` (turns spiky FFT into silky Avee waves!)
+    // 3. Spatial Gaussian smoothing controlled by `viz.smoothing`
+    //    (skip when <= 0.15 so sharp individual Avee Bars with filterRadius=0/1 stay crisp!)
     let smooth = viz.smoothing.clamp(0.0, 0.98) as f32;
-    if smooth > 0.05 && count >= 3 {
+    if smooth > 0.15 && count >= 3 {
         let passes = if smooth > 0.82 {
             8
         } else if smooth > 0.65 {
@@ -2189,7 +2201,8 @@ impl UnifiedCompositor {
                     style_params: [
                         (viz.corner_radius * short_scale) as f32,
                         opacity,
-                        if mirrored { 1.0 } else { 0.0 },
+                        ((if mirrored { 1u32 } else { 0u32 })
+                            | (if viz.hollow { 2u32 } else { 0u32 })) as f32,
                         intensity,
                     ],
                     primary_color: primary,
@@ -2303,7 +2316,8 @@ impl UnifiedCompositor {
                     layout: [region_w, region_h, line_thick, amplitude],
                     style_params: [
                         opacity,
-                        if mirrored { 1.0 } else { 0.0 },
+                        ((if mirrored { 1u32 } else { 0u32 })
+                            | (if viz.filled { 2u32 } else { 0u32 })) as f32,
                         sample_count,
                         intensity,
                     ],

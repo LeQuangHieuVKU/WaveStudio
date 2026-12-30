@@ -29,6 +29,8 @@ public sealed class VisualizerPayload
     public bool Mirrored { get; set; }
     public bool FlipInput { get; set; }
     public bool LinearFrequency { get; set; }
+    public bool Hollow { get; set; }
+    public bool Filled { get; set; }
     public double? LineThickness { get; set; }
     public double? Amplitude { get; set; }
     public string AudioSource { get; set; } = "ProjectAudio";

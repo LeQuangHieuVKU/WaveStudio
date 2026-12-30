@@ -67,7 +67,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let glow_r = line_thick * 3.4;
     let amp = max(u.geom.w, 0.1) * max(u.style_params.w, 0.0);
     let opacity = clamp(u.style_params.x, 0.0, 1.0);
-    let mirrored = u.style_params.y > 0.5;
+    let mode_flags = u32(round(max(u.style_params.y, 0.0)));
+    let mirrored = (mode_flags & 1u) != 0u;
+    let filled = (mode_flags & 2u) != 0u;
     let count = clamp(u.style_params.z, 2.0, 128.0);
 
     let px = vec2<f32>(in.uv.x * width, in.uv.y * height);
@@ -83,6 +85,30 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let f_idx = x_norm * (count - 1.0);
     let base_i = u32(floor(f_idx));
     let max_seg = u32(count) - 2u;
+
+    if (filled) {
+        // Avee Segment1=Line (Segment2=None): filled glowing mountain wave anchored flush to bottom (+half_h)
+        let frac = fract(f_idx);
+        let i0 = min(base_i, u32(count) - 1u);
+        let i1 = min(i0 + 1u, u32(count) - 1u);
+        let s_val = mix(sample_at(i0), sample_at(i1), frac);
+        let h_px = clamp(abs(s_val) * amp, 0.025, 1.0) * region_h;
+        let curve_y = half_h - h_px;
+        let dist_above = curve_y - local.y;
+        let fill_cov = smoothstep(1.2, -1.2, dist_above) * step(local.y, half_h + 0.5);
+        let glow_cov = select(
+            0.0,
+            exp(-(dist_above * dist_above) / max(glow_r * glow_r * 1.4, 8.0)) * 0.55,
+            dist_above > 0.0 && local.y <= half_h + 0.5
+        );
+        let alpha = clamp(max(fill_cov, glow_cov), 0.0, 1.0) * opacity;
+        if (alpha <= 0.002) {
+            return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+        }
+        let t_color = clamp((half_h - local.y) / max(region_h, 1.0), 0.0, 1.0);
+        let rgb = mix(u.primary_color.rgb, u.secondary_color.rgb, t_color);
+        return vec4<f32>(rgb, alpha);
+    }
 
     // Evaluate 3 neighboring segments so steep slopes never clip or show corner gaps
     let seg_start = select(base_i - 1u, 0u, base_i == 0u);

@@ -341,4 +341,78 @@ public sealed class Wave6And7Tests
         Assert.Equal("#000000", textTrack.Clips[0].Text!.ShadowColor);
         Assert.False(textTrack.Clips[0].Text!.ShadowEnabled);
     }
+
+    [Fact]
+    public void ExternalProjectConverter_SngChill_PreservesHollowBarsFilledBottomWavesAdditiveGifAndMaskTitle()
+    {
+        string vizPath = @"d:\Documents\Telegram Desktop\S_NG_CHILLLCHILL_.viz";
+        if (!File.Exists(vizPath))
+        {
+            return;
+        }
+
+        string tmpAssets = Path.Combine(Path.GetTempPath(), $"ws_sng_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmpAssets);
+        try
+        {
+            ExternalConversionResult res = ExternalProjectConverter.ConvertFile(vizPath, null, tmpAssets);
+            Assert.True(res.Success);
+            Project project = res.ConvertedProject!;
+
+            // 1. Additive GIF `gif sao ảnh` MUST inherit BlackKeyAlpha from BlurEffect bm=Add so it doesn't black out left half!
+            Clip gifClip = project.Tracks.Where(t => t.Type == TrackType.Gif).SelectMany(t => t.Clips).First();
+            Assert.True(gifClip.ImageFilter?.BlackKeyAlpha == true);
+
+            // 2. Mask-based song title `thay tbh` (1000069182) MUST be recovered!
+            Assert.Contains(project.Tracks, t => t.Name.Contains("thay tbh", StringComparison.OrdinalIgnoreCase));
+
+            // 3. No unresolved `{TimeRemaining}` placeholder!
+            Assert.DoesNotContain(project.Tracks, t => t.Clips.Any(c => c.Text?.Content.Contains("{TimeRemaining}", StringComparison.OrdinalIgnoreCase) == true));
+
+            // 4. Center Spectrum bars must be Hollow=true & sharp (smoothing <= 0.15)
+            Clip hollowBars = project.Tracks.Where(t => t.Type == TrackType.Visualizer).SelectMany(t => t.Clips)
+                .Single(c => c.Visualizer?.Style == VisualizerStyle.Spectrum);
+            Assert.True(hollowBars.Visualizer!.Hollow);
+            Assert.True(hollowBars.Visualizer.Smoothing <= 0.15);
+
+            // 5. Bottom glowing mountain waves (red + white) must be Filled=true & anchored near bottom
+            List<Clip> bottomWaves = project.Tracks.Where(t => t.Type == TrackType.Visualizer).SelectMany(t => t.Clips)
+                .Where(c => c.Visualizer?.Style == VisualizerStyle.Waveform).ToList();
+            Assert.Equal(2, bottomWaves.Count);
+            Assert.All(bottomWaves, w => Assert.True(w.Visualizer!.Filled));
+            Assert.Contains(bottomWaves, w => w.Visualizer!.FlipInput);
+            Assert.Contains(bottomWaves, w => !w.Visualizer!.FlipInput);
+
+            // Render a real visual inspection frame via live Rust engine into scratch if requested
+            string? dumpPpm = Environment.GetEnvironmentVariable("WS_DUMP_VIZ_PPM");
+            if (!string.IsNullOrWhiteSpace(dumpPpm))
+            {
+                using WaveStudio.Engine.Interop.NativeEngineBridge bridge = new();
+                using WaveStudio.Engine.Interop.PreviewFramePool pool = new();
+                bridge.Initialize(WaveStudio.Engine.Interop.WsEngineConfig.CreateDefault(WaveStudio.Engine.Interop.WsAdapterMode.WarpSoftware));
+                string snap = ProjectSerializer.Serialize(project);
+                Assert.Equal(WaveStudio.Engine.Interop.WsStatus.Ok, bridge.ApplyProjectSnapshot(1, snap, tmpAssets));
+                const int w = 960, h = 540;
+                Assert.Equal(WaveStudio.Engine.Interop.WsStatus.Ok, bridge.RenderPreviewFrame(500_000, w, h, pool, out _, bgraSwizzle: false));
+                Assert.True(pool.TryCopyFront((pixels, _, _, _) =>
+                {
+                    using FileStream fs = File.Create(dumpPpm);
+                    byte[] hdr = Encoding.ASCII.GetBytes($"P6\n{w} {h}\n255\n");
+                    fs.Write(hdr);
+                    byte[] rgb = new byte[w * h * 3];
+                    for (int i = 0, j = 0; i < w * h * 4; i += 4, j += 3)
+                    {
+                        rgb[j] = pixels[i];
+                        rgb[j + 1] = pixels[i + 1];
+                        rgb[j + 2] = pixels[i + 2];
+                    }
+                    fs.Write(rgb);
+                }));
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tmpAssets)) Directory.Delete(tmpAssets, recursive: true);
+        }
+    }
 }

@@ -64,7 +64,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let bar_gap = max(u.geom.w, 0.0);
     let corner_r = max(u.style_params.x, 0.0);
     let opacity = clamp(u.style_params.y, 0.0, 1.0);
-    let mirrored = u.style_params.z > 0.5;
+    let mode_flags = u32(round(max(u.style_params.z, 0.0)));
+    let mirrored = (mode_flags & 1u) != 0u;
+    let hollow = (mode_flags & 2u) != 0u;
     let intensity = max(u.style_params.w, 0.0);
 
     let px = vec2<f32>(in.uv.x * width, in.uv.y * height);
@@ -83,8 +85,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let cell_w = region_w / bar_count;
     let bar_w = max(cell_w - bar_gap, 1.5);
 
-    let mag = clamp(bar_magnitude(bar_idx) * intensity, 0.03, 1.0);
-    let bar_h = max(mag * region_h, 2.0);
+    let mag = clamp(bar_magnitude(bar_idx) * intensity, 0.02, 1.0);
+    let bar_h = max(mag * region_h, 3.0);
 
     let cell_x = (cell_u - 0.5) * cell_w;
     var bar_y: f32;
@@ -100,7 +102,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     }
 
     let sdf = rounded_box_sdf(vec2<f32>(cell_x, bar_y), vec2<f32>(bar_w * 0.5, bar_h * 0.5), corner_r);
-    let cov = 1.0 - smoothstep(-0.75, 0.75, sdf);
+    var cov: f32;
+    if (hollow) {
+        let stroke_w = clamp(bar_w * 0.22, 1.25, 2.0);
+        cov = 1.0 - smoothstep(-0.65, 0.65, abs(sdf + stroke_w * 0.5) - stroke_w * 0.5);
+    } else {
+        cov = 1.0 - smoothstep(-0.75, 0.75, sdf);
+    }
     if (cov <= 0.001) {
         return vec4<f32>(0.0, 0.0, 0.0, 0.0);
     }
