@@ -279,7 +279,7 @@ public sealed partial class InspectorShellViewModel : ObservableObject
         get => Math.Round(PosX * CanvasWidthPx, 1);
         set
         {
-            double normalized = Math.Clamp(value / CanvasWidthPx, 0.0, 1.0);
+            double normalized = Math.Clamp(value / CanvasWidthPx, -1.0, 2.0);
             if (Math.Abs(PosX - normalized) > 1e-5)
             {
                 PosX = normalized;
@@ -294,7 +294,7 @@ public sealed partial class InspectorShellViewModel : ObservableObject
         get => Math.Round(PosY * CanvasHeightPx, 1);
         set
         {
-            double normalized = Math.Clamp(value / CanvasHeightPx, 0.0, 1.0);
+            double normalized = Math.Clamp(value / CanvasHeightPx, -1.0, 2.0);
             if (Math.Abs(PosY - normalized) > 1e-5)
             {
                 PosY = normalized;
@@ -1573,16 +1573,19 @@ public sealed partial class InspectorShellViewModel : ObservableObject
     }
 
     // --- Explicit Commit Methods (1 Atomic Undo per Drag/Commit) ---
-    public void CommitPreviewOverlayTransform(double normalizedX, double normalizedY, double normalizedScale, double? rotationDeg = null)
+    public void CommitPreviewOverlayTransform(double normalizedX, double normalizedY, double normalizedScale, double? rotationDeg = null, double? normalizedScaleY = null)
     {
         if (_project is null || _commandHistory is null || SelectedClip is null) return;
 
-        double x = Math.Clamp(normalizedX, 0.0, 1.0);
-        double y = Math.Clamp(normalizedY, 0.0, 1.0);
+        double x = Math.Clamp(normalizedX, -1.0, 2.0);
+        double y = Math.Clamp(normalizedY, -1.0, 2.0);
         double sx = Math.Clamp(normalizedScale, 0.05, 5.0);
-        double sy = LinkScaleXY ? sx : Math.Clamp(ScaleYPercent / 100.0, 0.05, 5.0);
+        double sy = normalizedScaleY.HasValue
+            ? Math.Clamp(normalizedScaleY.Value, 0.05, 5.0)
+            : (LinkScaleXY ? sx : Math.Clamp(ScaleYPercent / 100.0, 0.05, 5.0));
 
         bool useAnimationCommands = rotationDeg.HasValue
+            || Math.Abs(sx - sy) > 1e-4
             || Animation.IsAutoKeyframeEnabled
             || SelectedClip.Animation?.GetTrack("transform.position") is not null
             || SelectedClip.Animation?.GetTrack("transform.scale") is not null
@@ -1626,8 +1629,8 @@ public sealed partial class InspectorShellViewModel : ObservableObject
         if (_project is null || _commandHistory is null || SelectedClip is null) return;
 
         AnimationEvaluationContext ctx = CreateEvalContext(SelectedClip);
-        double posX = Math.Clamp(PosX, 0.0, 1.0);
-        double posY = Math.Clamp(PosY, 0.0, 1.0);
+        double posX = Math.Clamp(PosX, -1.0, 2.0);
+        double posY = Math.Clamp(PosY, -1.0, 2.0);
         double sx = Math.Clamp(ScaleXPercent / 100.0, 0.05, 5.0);
         double sy = LinkScaleXY ? sx : Math.Clamp(ScaleYPercent / 100.0, 0.05, 5.0);
         double rot = Math.Clamp(RotationDegrees, -3600.0, 3600.0);

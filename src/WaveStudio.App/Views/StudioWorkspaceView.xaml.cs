@@ -18,7 +18,7 @@ namespace WaveStudio.App.Views;
 public partial class StudioWorkspaceView : UserControl
 {
     private const double RedesignDefaultLeftWidth = 318.0;
-    private const double RedesignMinLeftWidth = 276.0;
+    private const double RedesignMinLeftWidth = 292.0;
     private const double RedesignMaxLeftWidth = 480.0;
     private const double RedesignDefaultRightWidth = 340.0;
     private const double RedesignMinRightWidth = 280.0;
@@ -454,7 +454,7 @@ public partial class StudioWorkspaceView : UserControl
         }
 
         double rot = e.NormalizedRotationDeg ?? _boundWorkspace.OverlayRotationDeg;
-        _boundWorkspace.PreviewOverlayTransform(e.NormalizedX, e.NormalizedY, e.NormalizedScale, rot);
+        _boundWorkspace.PreviewOverlayTransform(e.NormalizedX, e.NormalizedY, e.NormalizedScale, rot, e.NormalizedScaleY);
     }
 
     private void OnPreviewOverlayTransformCommitted(object? sender, WaveStudio.App.Controls.PreviewTransformEventArgs e)
@@ -465,7 +465,7 @@ public partial class StudioWorkspaceView : UserControl
         }
 
         double rot = e.NormalizedRotationDeg ?? _boundWorkspace.OverlayRotationDeg;
-        _boundWorkspace.CommitOverlayTransform(e.NormalizedX, e.NormalizedY, e.NormalizedScale, rot);
+        _boundWorkspace.CommitOverlayTransform(e.NormalizedX, e.NormalizedY, e.NormalizedScale, rot, e.NormalizedScaleY);
     }
 
     private void OnHardwareInfoToggleClick(object sender, RoutedEventArgs e)

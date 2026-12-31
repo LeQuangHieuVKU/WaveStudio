@@ -194,6 +194,7 @@ public sealed class ClipLaneHost : FrameworkElement
 
     public event EventHandler<string?>? ClipSelected;
     public event EventHandler<long>? EmptySpaceClicked;
+    public event EventHandler<(string ClipId, long GlobalTimeUs)>? KeyframeClicked;
     public event EventHandler<ClipDragEventArgs>? ClipMovePreview;
     public event EventHandler<ClipDragEventArgs>? ClipMoveCommitted;
     public event EventHandler<ClipDragEventArgs>? ClipTrimStartCommitted;
@@ -562,6 +563,12 @@ public sealed class ClipLaneHost : FrameworkElement
 
         if (_interaction == ClipInteractionMode.None)
         {
+            if (HitTestKeyframe(pos) is not null)
+            {
+                Cursor = Cursors.Hand;
+                return;
+            }
+
             HitResult hit = HitTestClip(pos);
             Cursor = hit.Mode is ClipInteractionMode.TrimStart or ClipInteractionMode.TrimEnd
                 ? Cursors.SizeWE
@@ -612,6 +619,17 @@ public sealed class ClipLaneHost : FrameworkElement
         Focus();
 
         Point pos = e.GetPosition(this);
+
+        // Priority 1: Click directly on a rendered keyframe diamond -> select clip & jump playhead to keyframe.
+        if (HitTestKeyframe(pos) is { } kfHit)
+        {
+            SelectedClipId = kfHit.ClipId;
+            ClipSelected?.Invoke(this, kfHit.ClipId);
+            KeyframeClicked?.Invoke(this, kfHit);
+            e.Handled = true;
+            return;
+        }
+
         HitResult hit = HitTestClip(pos);
         SelectedClipId = hit.Clip?.ClipId;
         ClipSelected?.Invoke(this, hit.Clip?.ClipId);
@@ -681,6 +699,17 @@ public sealed class ClipLaneHost : FrameworkElement
     {
         base.OnMouseRightButtonUp(e);
         Point pos = e.GetPosition(this);
+
+        // Priority 1: Click directly on a rendered keyframe diamond -> select clip & jump playhead to keyframe.
+        if (HitTestKeyframe(pos) is { } kfHit)
+        {
+            SelectedClipId = kfHit.ClipId;
+            ClipSelected?.Invoke(this, kfHit.ClipId);
+            KeyframeClicked?.Invoke(this, kfHit);
+            e.Handled = true;
+            return;
+        }
+
         HitResult hit = HitTestClip(pos);
         if (hit.Clip is not null)
         {
@@ -703,6 +732,63 @@ public sealed class ClipLaneHost : FrameworkElement
     }
 
     private readonly record struct HitResult(TimelineClipRenderItem? Clip, ClipInteractionMode Mode, bool LaneLocked);
+
+    private (string ClipId, long GlobalTimeUs)? HitTestKeyframe(Point pos)
+    {
+        IReadOnlyList<TimelineLaneRenderItem>? lanes = Lanes;
+        if (lanes is null)
+        {
+            return null;
+        }
+
+        const double hitRadius = 8.0;
+        double y = -VerticalScrollOffset;
+        foreach (TimelineLaneRenderItem lane in lanes)
+        {
+            double laneH = Math.Max(28.0, lane.LaneHeight);
+            if (pos.Y >= y && pos.Y < y + laneH)
+            {
+                double ky = Math.Floor(y + 4.0 + ((laneH - 8.0) * 0.5)) + 0.5;
+                if (Math.Abs(pos.Y - ky) > hitRadius)
+                {
+                    return null;
+                }
+
+                foreach (TimelineClipRenderItem clip in lane.Clips)
+                {
+                    if (clip.KeyframeLocalTimesUs is not { Count: > 0 } kfs)
+                    {
+                        continue;
+                    }
+
+                    double bestDist = hitRadius;
+                    long? bestGlobalUs = null;
+                    foreach (long localUs in kfs)
+                    {
+                        long globalUs = clip.StartUs + localUs;
+                        double kx = TimeUsToX(globalUs);
+                        double dist = Math.Abs(pos.X - kx);
+                        if (dist <= bestDist)
+                        {
+                            bestDist = dist;
+                            bestGlobalUs = globalUs;
+                        }
+                    }
+
+                    if (bestGlobalUs.HasValue)
+                    {
+                        return (clip.ClipId, bestGlobalUs.Value);
+                    }
+                }
+
+                break;
+            }
+
+            y += laneH;
+        }
+
+        return null;
+    }
 
     private HitResult HitTestClip(Point pos)
     {

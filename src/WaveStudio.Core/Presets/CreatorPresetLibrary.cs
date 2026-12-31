@@ -43,6 +43,58 @@ public static class CreatorPresetLibrary
     public static string DefaultUserPresetsPath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WaveStudio", "presets.json");
 
+    public static string DefaultFavoritesPath =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WaveStudio", "preset-favorites.json");
+
+    public static HashSet<string> LoadFavoriteIds(string? favoritesPath = null)
+    {
+        string path = favoritesPath ?? DefaultFavoritesPath;
+        if (!File.Exists(path))
+        {
+            return new HashSet<string>(StringComparer.Ordinal);
+        }
+
+        try
+        {
+            string json = File.ReadAllText(path);
+            List<string>? ids = JsonSerializer.Deserialize<List<string>>(json, JsonOptions);
+            return ids is not null
+                ? new HashSet<string>(ids.Where(id => !string.IsNullOrWhiteSpace(id)), StringComparer.Ordinal)
+                : new HashSet<string>(StringComparer.Ordinal);
+        }
+        catch
+        {
+            return new HashSet<string>(StringComparer.Ordinal);
+        }
+    }
+
+    public static void SaveFavoriteIds(IEnumerable<string> favoriteIds, string? favoritesPath = null)
+    {
+        try
+        {
+            string path = favoritesPath ?? DefaultFavoritesPath;
+            string? dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrWhiteSpace(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+
+            List<string> sorted = favoriteIds
+                .Where(id => !string.IsNullOrWhiteSpace(id))
+                .Distinct(StringComparer.Ordinal)
+                .OrderBy(id => id, StringComparer.Ordinal)
+                .ToList();
+
+            string tmp = $"{path}.tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(sorted, JsonOptions));
+            File.Move(tmp, path, overwrite: true);
+        }
+        catch
+        {
+            // Non-fatal preference persistence failure; never interrupt creative workflow.
+        }
+    }
+
     public static IReadOnlyList<CreatorPreset> BuiltIn { get; } =
     [
         new CreatorPreset

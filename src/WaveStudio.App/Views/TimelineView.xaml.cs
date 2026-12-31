@@ -106,25 +106,11 @@ public partial class TimelineView : UserControl
         Dispatcher.InvokeAsync(RebuildLaneItems);
     }
 
+    private bool _syncingVerticalScroll;
+
     private void UpdatePlayheadTimecodeDisplay(long playheadUs)
     {
-        PlayheadTimecodeText.Text = FormatPlayheadTimecode(playheadUs);
-    }
-
-    private static string FormatPlayheadTimecode(long timeUs)
-    {
-        bool negative = timeUs < 0;
-        long absUs = negative ? -timeUs : timeUs;
-        long totalCentis = absUs / 10_000L;
-        long centis = totalCentis % 100;
-        long totalSec = totalCentis / 100;
-        long sec = totalSec % 60;
-        long totalMin = totalSec / 60;
-        long min = totalMin % 60;
-        long hours = totalMin / 60;
-
-        string prefix = negative ? "-" : string.Empty;
-        return $"{prefix}{hours:D2}:{min:D2}:{sec:D2}.{centis:D2}";
+        PlayheadTimecodeText.Text = TimeUs.Format(Math.Max(0L, playheadUs));
     }
 
     private void RebuildLaneItems()
@@ -214,6 +200,27 @@ public partial class TimelineView : UserControl
         double viewportW = Math.Max(100.0, LaneHost.ActualWidth);
         HorizontalScrollBar.ViewportSize = viewportW;
         HorizontalScrollBar.Maximum = Math.Max(0.0, totalWidth - viewportW);
+
+        double totalHeight = _workspace.Timeline.Tracks.Sum(t => t.LaneHeight);
+        double viewportH = Math.Max(40.0, LaneHost.ActualHeight);
+        double maxV = Math.Max(0.0, totalHeight - viewportH);
+        _syncingVerticalScroll = true;
+        try
+        {
+            VerticalScrollBar.ViewportSize = viewportH;
+            VerticalScrollBar.Maximum = maxV;
+            VerticalScrollBar.Visibility = maxV > 1.0 ? Visibility.Visible : Visibility.Collapsed;
+            double clamped = Math.Clamp(_workspace.Timeline.VerticalScrollOffset, 0.0, maxV);
+            VerticalScrollBar.Value = clamped;
+            if (Math.Abs(TrackHeaderScroll.VerticalOffset - clamped) > 0.5)
+            {
+                TrackHeaderScroll.ScrollToVerticalOffset(clamped);
+            }
+        }
+        finally
+        {
+            _syncingVerticalScroll = false;
+        }
     }
 
     private void OnAddMenuButtonClick(object sender, RoutedEventArgs e)
@@ -239,6 +246,38 @@ public partial class TimelineView : UserControl
         {
             _workspace.Timeline.VerticalScrollOffset = e.VerticalOffset;
             UpdateWaveformOverlayPosition();
+            if (!_syncingVerticalScroll)
+            {
+                _syncingVerticalScroll = true;
+                try
+                {
+                    VerticalScrollBar.Value = Math.Clamp(e.VerticalOffset, 0.0, VerticalScrollBar.Maximum);
+                }
+                finally
+                {
+                    _syncingVerticalScroll = false;
+                }
+            }
+        }
+    }
+
+    private void OnVerticalScrollBarValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_syncingVerticalScroll || _workspace is null)
+        {
+            return;
+        }
+
+        _syncingVerticalScroll = true;
+        try
+        {
+            TrackHeaderScroll.ScrollToVerticalOffset(e.NewValue);
+            _workspace.Timeline.VerticalScrollOffset = e.NewValue;
+            UpdateWaveformOverlayPosition();
+        }
+        finally
+        {
+            _syncingVerticalScroll = false;
         }
     }
 
@@ -264,6 +303,17 @@ public partial class TimelineView : UserControl
     private void OnClipSelected(object? sender, string? clipId)
     {
         _workspace?.Timeline.SelectClip(clipId);
+    }
+
+    private void OnKeyframeClicked(object? sender, (string ClipId, long GlobalTimeUs) hit)
+    {
+        if (_workspace is null)
+        {
+            return;
+        }
+
+        _workspace.Timeline.SelectClip(hit.ClipId);
+        _workspace.SeekTo(hit.GlobalTimeUs);
     }
 
     private void OnEmptySpaceClicked(object? sender, long timeUs)

@@ -139,6 +139,7 @@ public sealed class ScrubbableNumberBox : UserControl
         set => SetValue(UnitSuffixProperty, value);
     }
 
+    public event EventHandler<double>? ValuePreviewChanged;
     public event EventHandler<double>? ValueCommitted;
 
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
@@ -175,7 +176,12 @@ public sealed class ScrubbableNumberBox : UserControl
         double deltaPx = current.X - _dragStartPoint.X;
         double multiplier = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? 0.1 : 1.0;
         double next = _dragStartValue + (deltaPx * Step * multiplier * 0.25);
-        Value = Math.Round(Math.Clamp(next, Minimum, Maximum), Math.Clamp(DecimalPlaces, 0, 4));
+        double clamped = Math.Round(Math.Clamp(next, Minimum, Maximum), Math.Clamp(DecimalPlaces, 0, 4));
+        if (Math.Abs(clamped - Value) > 1e-6)
+        {
+            Value = clamped;
+            ValuePreviewChanged?.Invoke(this, Value);
+        }
     }
 
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)

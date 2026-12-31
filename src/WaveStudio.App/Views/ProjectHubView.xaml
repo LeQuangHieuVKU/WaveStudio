@@ -1,6 +1,7 @@
 <UserControl x:Class="WaveStudio.App.Views.ProjectHubView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:WaveStudio.App.Controls"
              xmlns:vm="clr-namespace:WaveStudio.ViewModels;assembly=WaveStudio.ViewModels"
              xmlns:views="clr-namespace:WaveStudio.App.Views"
              Background="{DynamicResource Surface.Window}"
@@ -15,48 +16,30 @@
 
     <Grid>
         <Grid.RowDefinitions>
-            <RowDefinition Height="56" />
+            <RowDefinition Height="48" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="40" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- Row 0: Hub Header Bar -->
+        <!-- Row 0: Hub Action Bar (WindowChrome Top Bar above owns WaveStudio Pro brand mark) -->
         <Border Grid.Row="0"
-                Background="{DynamicResource Surface.PanelElevated}"
+                Background="{DynamicResource Surface.Panel}"
                 BorderBrush="{DynamicResource Border.Subtle}"
                 BorderThickness="0,0,0,1"
                 Padding="20,0">
             <Grid>
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="24" />
-                    <ColumnDefinition Width="*" MaxWidth="360" />
+                    <ColumnDefinition Width="*" MaxWidth="380" />
                     <ColumnDefinition Width="12" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <!-- Brand Mark + Title -->
-                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Border Width="28"
-                            Height="28"
-                            Background="{DynamicResource Accent.SubtleFill}"
-                            BorderBrush="{DynamicResource Accent.Primary}"
-                            BorderThickness="1"
-                            CornerRadius="{DynamicResource Radius.SM}"
-                            Margin="0,0,10,0">
-                        <Path Style="{DynamicResource Icon.16}"
-                              Data="{DynamicResource Icon.WaveStudioMark}"
-                              Fill="{DynamicResource Accent.Primary}" />
-                    </Border>
-                    <TextBlock Text="WaveStudio" Style="{DynamicResource Type.Display}" VerticalAlignment="Center" />
-                </StackPanel>
-
                 <!-- Global Search Input -->
-                <Grid Grid.Column="2" VerticalAlignment="Center">
+                <Grid Grid.Column="0" VerticalAlignment="Center">
                     <TextBox Text="{Binding Hub.SearchQuery, UpdateSourceTrigger=PropertyChanged}"
                              Tag="Search projects and templates..."
                              Padding="28,5,28,5" />
@@ -75,7 +58,7 @@
                 </Grid>
 
                 <!-- Sort + Grid/List Toggle -->
-                <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center">
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                     <ComboBox Width="136"
                               ItemsSource="{Binding Hub.SortModes}"
                               SelectedItem="{Binding Hub.SortMode}"
@@ -88,26 +71,26 @@
                             CornerRadius="{DynamicResource Radius.SM}"
                             Padding="2">
                         <StackPanel Orientation="Horizontal">
-                            <ToggleButton Style="{DynamicResource Button.ToggleCompact}"
-                                          IsChecked="{Binding Hub.IsGridView, Mode=OneWay}"
-                                          Command="{Binding Hub.SetViewModeCommand}"
-                                          CommandParameter="{x:Static vm:ProjectViewMode.Grid}"
-                                          ToolTip="Grid View">
+                            <controls:CommandDrivenToggleButton Style="{DynamicResource Button.ToggleCompact}"
+                                                                IsChecked="{Binding Hub.IsGridView, Mode=OneWay}"
+                                                                Command="{Binding Hub.SetViewModeCommand}"
+                                                                CommandParameter="{x:Static vm:ProjectViewMode.Grid}"
+                                                                ToolTip="Grid View">
                                 <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.GridView}" />
-                            </ToggleButton>
-                            <ToggleButton Style="{DynamicResource Button.ToggleCompact}"
-                                          IsChecked="{Binding Hub.IsListView, Mode=OneWay}"
-                                          Command="{Binding Hub.SetViewModeCommand}"
-                                          CommandParameter="{x:Static vm:ProjectViewMode.List}"
-                                          ToolTip="List View">
+                            </controls:CommandDrivenToggleButton>
+                            <controls:CommandDrivenToggleButton Style="{DynamicResource Button.ToggleCompact}"
+                                                                IsChecked="{Binding Hub.IsListView, Mode=OneWay}"
+                                                                Command="{Binding Hub.SetViewModeCommand}"
+                                                                CommandParameter="{x:Static vm:ProjectViewMode.List}"
+                                                                ToolTip="List View">
                                 <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.ListView}" />
-                            </ToggleButton>
+                            </controls:CommandDrivenToggleButton>
                         </StackPanel>
                     </Border>
                 </StackPanel>
 
                 <!-- Primary Actions -->
-                <StackPanel Grid.Column="6" Orientation="Horizontal" VerticalAlignment="Center">
+                <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Style="{DynamicResource Button.Secondary}"
                             Command="{Binding Hub.OpenFolderCommand}"
                             Margin="0,0,8,0">

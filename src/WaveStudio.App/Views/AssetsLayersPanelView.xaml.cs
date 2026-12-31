@@ -7,18 +7,6 @@ using WaveStudio.ViewModels;
 
 namespace WaveStudio.App.Views;
 
-/// <summary>
-/// ToggleButton whose IsChecked state is driven solely by a OneWay ViewModel binding
-/// updated by its Command, avoiding local-value overwrites or double-toggles.
-/// </summary>
-public sealed class CommandDrivenToggleButton : ToggleButton
-{
-    protected override void OnToggle()
-    {
-        // Intentionally no-op: ViewModel Command mutates the bound property.
-    }
-}
-
 public partial class AssetsLayersPanelView : UserControl
 {
     public const string AssetDragDataFormat = "WaveStudio.MediaAsset";

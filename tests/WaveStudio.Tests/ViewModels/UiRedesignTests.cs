@@ -140,8 +140,14 @@ public sealed class UiRedesignTests
         Assert.Single(ws.FilteredPresets);
         Assert.Equal("Dual Spectrum", ws.FilteredPresets[0].Name);
 
-        // Favorite toggle persists across RefreshPresets
+        // Favorite toggle persists across RefreshPresets and filters cleanly under Favorites
         PresetLibraryItemViewModel dualSpec = ws.FilteredPresets[0];
+        bool initialFav = dualSpec.IsFavorite;
+        if (initialFav)
+        {
+            dualSpec.ToggleFavoriteCommand.Execute(null);
+        }
+
         Assert.False(dualSpec.IsFavorite);
         dualSpec.ToggleFavoriteCommand.Execute(null);
         Assert.True(dualSpec.IsFavorite);
@@ -151,6 +157,15 @@ public sealed class UiRedesignTests
         PresetLibraryItemViewModel? refreshedDualSpec = ws.FilteredPresets.FirstOrDefault(p => p.Id == dualSpec.Id);
         Assert.NotNull(refreshedDualSpec);
         Assert.True(refreshedDualSpec!.IsFavorite);
+
+        ws.SelectPresetCategoryCommand.Execute("Favorites");
+        Assert.True(ws.IsPresetCategoryFavorites);
+        Assert.Contains(ws.FilteredPresets, p => p.Id == dualSpec.Id);
+
+        // Clean up user favorite state so local disk stays untouched
+        refreshedDualSpec.ToggleFavoriteCommand.Execute(null);
+        Assert.DoesNotContain(ws.FilteredPresets, p => p.Id == dualSpec.Id);
+        ws.SelectPresetCategoryCommand.Execute("All");
 
         // Shuffle applies a preset clip and selects it
         int clipCountBeforeShuffle = ws.Project.Tracks.Sum(t => t.Clips.Count);
@@ -454,6 +469,155 @@ public sealed class UiRedesignTests
             Assert.Contains($"Color.{token}", darkKeys);
             Assert.Contains(token, lightKeys);
             Assert.Contains($"Color.{token}", lightKeys);
+        }
+    }
+
+    [Fact]
+    public async Task MasterVolumeAndMute_IsolatePreviewMonitorFromProjectModelAndExportSnapshot()
+    {
+        (_, StudioWorkspaceViewModel ws) = await CreateWorkspaceAsync();
+
+        Track audioTrack = new()
+        {
+            Id = "trk_audio_iso",
+            Name = "Music",
+            Type = TrackType.Audio,
+            ZOrder = 0,
+            IsMuted = false,
+            Clips =
+            [
+                new Clip
+                {
+                    Id = "clp_audio_iso",
+                    Name = "Song.mp3",
+                    Type = TrackType.Audio,
+                    StartUs = 0,
+                    DurationUs = 60_000_000L,
+                    Volume = 0.9
+                }
+            ]
+        };
+        ws.Project.Tracks.Add(audioTrack);
+        ws.IsDirty = false;
+
+        // Lower preview volume and mute monitor
+        ws.MasterVolume = 0.25;
+        Assert.Equal(0.9, audioTrack.Clips[0].Volume ?? -1.0, 4);
+        Assert.False(audioTrack.IsMuted);
+        Assert.False(ws.IsDirty);
+
+        string previewJson = ws.BuildEngineSnapshotJson(ignoreMonitorGain: false);
+        Assert.Contains("0.225", previewJson); // 0.9 * 0.25
+
+        string exportJson = ws.BuildEngineSnapshotJson(ignoreMonitorGain: true);
+        Assert.Contains("0.9", exportJson);
+
+        ws.ToggleMasterMuteCommand.Execute(null);
+        Assert.True(ws.IsMasterMuted);
+        Assert.False(audioTrack.IsMuted); // Project track remains unmuted!
+        Assert.Equal(0.9, audioTrack.Clips[0].Volume ?? -1.0, 4);
+
+        string mutedPreviewJson = ws.BuildEngineSnapshotJson(ignoreMonitorGain: false);
+        Assert.Contains("\"isMuted\": true", mutedPreviewJson);
+
+        string unmutedExportJson = ws.BuildEngineSnapshotJson(ignoreMonitorGain: true);
+        Assert.Contains("\"isMuted\": false", unmutedExportJson);
+    }
+
+    [Fact]
+    public async Task LiveTransformScrubOverlayScaleXYAndV2HitTesting_StaySynchronized()
+    {
+        (_, StudioWorkspaceViewModel ws) = await CreateWorkspaceAsync();
+
+        ws.Timeline.AddQuickClipCommand.Execute("waveform");
+        Clip clip = ws.Inspector.SelectedClip!;
+        Assert.NotNull(clip);
+
+        // Animate clip position via v2 keyframes (moves from 0.2 -> 0.8 across 4s) and rotate 45 deg
+        ws.SeekTo(0);
+        ws.Inspector.Animation.IsAutoKeyframeEnabled = true;
+        ws.CommitOverlayTransform(0.2, 0.3, 1.0, 0.0, 1.0);
+        ws.SeekTo(4_000_000L);
+        ws.CommitOverlayTransform(0.8, 0.7, 1.4, 45.0, 0.75);
+
+        // Non-uniform ScaleY persisted cleanly
+        Assert.Equal(1.4, ws.OverlayScale, 2);
+        Assert.Equal(0.75, ws.OverlayScaleY, 2);
+        Assert.Equal(140.0, ws.Inspector.ScaleXPercent, 1);
+        Assert.Equal(75.0, ws.Inspector.ScaleYPercent, 1);
+        Assert.False(ws.Inspector.LinkScaleXY);
+
+        // Live scrub updates v2 animation tracks + Overlay properties before commit
+        ws.Inspector.RotationDegrees = 60.0;
+        ws.Inspector.AnchorX = 0.25;
+        ws.Inspector.SkewXDegrees = 12.0;
+        ws.PreviewTransformSlidersLive();
+        Assert.Equal(60.0, ws.OverlayRotationDeg, 1);
+        Assert.Equal(0.25, clip.Transform!.AnchorX, 2);
+        Assert.Equal(12.0, clip.Transform!.SkewX, 1);
+
+        ws.CommitTransformFromInspector();
+        Assert.Equal(60.0, ws.OverlayRotationDeg, 1);
+
+        // Direct click-to-select at animated v2 position (0.8, 0.7) selects the clip!
+        ws.Timeline.SelectClip(null);
+        Assert.Null(ws.Inspector.SelectedClip);
+        ws.SelectVisualClipAtNormalizedPoint(0.8, 0.7);
+        Assert.Equal(clip.Id, ws.Inspector.SelectedClip?.Id);
+
+        // Nudge moves from animated v2 position (0.8, 0.7) rather than snapping back to static default (0.5, 0.5)
+        Assert.True(ws.NudgeSelectedClip(0.05, -0.05));
+        Assert.Equal(0.85, ws.OverlayX, 2);
+        Assert.Equal(0.65, ws.OverlayY, 2);
+        Assert.Equal(0.75, ws.OverlayScaleY, 2);
+
+        // Off-canvas pixel coordinate entry works cleanly (e.g. -240px -> X = -0.125 on 1920px canvas)
+        ws.Inspector.PosXPx = -240.0;
+        Assert.Equal(-0.125, ws.Inspector.PosX, 3);
+    }
+
+    [Fact]
+    public void PresetFavorites_PersistAtomicallyToDisk()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"ws-fav-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            string favPath = Path.Combine(tempDir, "preset-favorites.json");
+            Assert.Empty(WaveStudio.Core.Presets.CreatorPresetLibrary.LoadFavoriteIds(favPath));
+
+            WaveStudio.Core.Presets.CreatorPresetLibrary.SaveFavoriteIds(["builtin-neon-circle", "builtin-dual-spectrum"], favPath);
+            HashSet<string> loaded = WaveStudio.Core.Presets.CreatorPresetLibrary.LoadFavoriteIds(favPath);
+            Assert.Equal(2, loaded.Count);
+            Assert.Contains("builtin-neon-circle", loaded);
+            Assert.Contains("builtin-dual-spectrum", loaded);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void ViewsXaml_NeverUseRawToggleOrRadioButtonWithOneWayIsChecked()
+    {
+        string viewsDir = Path.Combine(Directory.GetParent(FindThemesDirectory())!.FullName, "Views");
+        foreach (string xamlFile in Directory.GetFiles(viewsDir, "*.xaml", SearchOption.AllDirectories))
+        {
+            XDocument doc = XDocument.Load(xamlFile);
+            foreach (XElement el in doc.Descendants())
+            {
+                if (el.Name.LocalName is "ToggleButton" or "RadioButton")
+                {
+                    string? isCheckedAttr = el.Attribute("IsChecked")?.Value;
+                    Assert.False(
+                        isCheckedAttr is not null && isCheckedAttr.Contains("Mode=OneWay", StringComparison.Ordinal),
+                        $"Raw <{el.Name.LocalName} IsChecked=\"{isCheckedAttr}\"> in {Path.GetFileName(xamlFile)} breaks OneWay binding on click; use CommandDrivenToggleButton or CommandDrivenRadioButton.");
+                }
+            }
         }
     }
 

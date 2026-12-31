@@ -21,14 +21,6 @@ public partial class InspectorPanelView : UserControl
     private void OnTransformPreviewChanged(object? sender, double e) => Workspace?.PreviewTransformSlidersLive();
     private void OnTransformCommitted(object? sender, double e) => Workspace?.CommitTransformFromInspector();
 
-    private void OnTransformNumberBoxMouseMove(object sender, MouseEventArgs e)
-    {
-        if (e.LeftButton == MouseButtonState.Pressed && sender is ScrubbableNumberBox box && box.IsMouseCaptured)
-        {
-            Workspace?.PreviewTransformSlidersLive();
-        }
-    }
-
     private void OnFocusAnimatedPropertyClick(object sender, RoutedEventArgs e)
     {
         if (sender is FrameworkElement { Tag: string propertyId } && !string.IsNullOrWhiteSpace(propertyId))

@@ -357,13 +357,13 @@
                             VerticalAlignment="Center"
                             Margin="4,0,10,0"
                             shell:WindowChrome.IsHitTestVisibleInChrome="True">
-                    <RadioButton Style="{DynamicResource Button.WorkspacePill}"
-                                 GroupName="WorkspaceMode"
-                                 IsChecked="{Binding IsVisualizerMode, Mode=OneWay}"
-                                 Command="{Binding SetWorkspaceModeCommand}"
-                                 CommandParameter="{x:Static vm:StudioWorkspaceMode.Visualizer}"
-                                 ToolTip="Visualizer Workspace"
-                                 Margin="0,0,6,0">
+                    <controls:CommandDrivenRadioButton Style="{DynamicResource Button.WorkspacePill}"
+                                                       GroupName="WorkspaceMode"
+                                                       IsChecked="{Binding IsVisualizerMode, Mode=OneWay}"
+                                                       Command="{Binding SetWorkspaceModeCommand}"
+                                                       CommandParameter="{x:Static vm:StudioWorkspaceMode.Visualizer}"
+                                                       ToolTip="Visualizer Workspace"
+                                                       Margin="0,0,6,0">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Path Style="{DynamicResource Icon.14}"
                                   Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
@@ -371,15 +371,15 @@
                                   Margin="0,0,6,0" />
                             <TextBlock Text="Visualizer" VerticalAlignment="Center" />
                         </StackPanel>
-                    </RadioButton>
+                    </controls:CommandDrivenRadioButton>
 
-                    <RadioButton Style="{DynamicResource Button.WorkspacePill}"
-                                 GroupName="WorkspaceMode"
-                                 IsChecked="{Binding IsAnimationMode, Mode=OneWay}"
-                                 Command="{Binding SetWorkspaceModeCommand}"
-                                 CommandParameter="{x:Static vm:StudioWorkspaceMode.Animation}"
-                                 ToolTip="Animation &amp; Keyframes Workspace"
-                                 Margin="0,0,6,0">
+                    <controls:CommandDrivenRadioButton Style="{DynamicResource Button.WorkspacePill}"
+                                                       GroupName="WorkspaceMode"
+                                                       IsChecked="{Binding IsAnimationMode, Mode=OneWay}"
+                                                       Command="{Binding SetWorkspaceModeCommand}"
+                                                       CommandParameter="{x:Static vm:StudioWorkspaceMode.Animation}"
+                                                       ToolTip="Animation &amp; Keyframes Workspace"
+                                                       Margin="0,0,6,0">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Path Style="{DynamicResource Icon.14}"
                                   Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
@@ -387,14 +387,14 @@
                                   Margin="0,0,6,0" />
                             <TextBlock Text="Animation" VerticalAlignment="Center" />
                         </StackPanel>
-                    </RadioButton>
+                    </controls:CommandDrivenRadioButton>
 
-                    <RadioButton Style="{DynamicResource Button.WorkspacePill}"
-                                 GroupName="WorkspaceMode"
-                                 IsChecked="{Binding IsExportMode, Mode=OneWay}"
-                                 Command="{Binding SetWorkspaceModeCommand}"
-                                 CommandParameter="{x:Static vm:StudioWorkspaceMode.Export}"
-                                 ToolTip="Export MP4 Video">
+                    <controls:CommandDrivenRadioButton Style="{DynamicResource Button.WorkspacePill}"
+                                                       GroupName="WorkspaceMode"
+                                                       IsChecked="{Binding IsExportMode, Mode=OneWay}"
+                                                       Command="{Binding SetWorkspaceModeCommand}"
+                                                       CommandParameter="{x:Static vm:StudioWorkspaceMode.Export}"
+                                                       ToolTip="Export MP4 Video">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Path Style="{DynamicResource Icon.14}"
                                   Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
@@ -402,7 +402,7 @@
                                   Margin="0,0,6,0" />
                             <TextBlock Text="Export" VerticalAlignment="Center" />
                         </StackPanel>
-                    </RadioButton>
+                    </controls:CommandDrivenRadioButton>
                 </StackPanel>
 
                 <!-- Right Cluster: Compact GPU Status + Theme + Window Min / Max-Restore / Close -->
@@ -589,13 +589,13 @@
 
                             <!-- Left: 3 Aspect Ratio Switcher Pills -->
                             <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                                <RadioButton Style="{DynamicResource Button.AspectPill}"
-                                             GroupName="AspectPreset"
-                                             IsChecked="{Binding IsAspect16x9, Mode=OneWay}"
-                                             Command="{Binding SetCanvasPresetCommand}"
-                                             CommandParameter="{x:Static models:CanvasPreset.Landscape16x9}"
-                                             ToolTip="16:9 Landscape (1920x1080)"
-                                             Margin="0,0,6,0">
+                                <controls:CommandDrivenRadioButton Style="{DynamicResource Button.AspectPill}"
+                                                                   GroupName="AspectPreset"
+                                                                   IsChecked="{Binding IsAspect16x9, Mode=OneWay}"
+                                                                   Command="{Binding SetCanvasPresetCommand}"
+                                                                   CommandParameter="{x:Static models:CanvasPreset.Landscape16x9}"
+                                                                   ToolTip="16:9 Landscape (1920x1080)"
+                                                                   Margin="0,0,6,0">
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <Border Width="13"
                                                 Height="9"
@@ -605,15 +605,15 @@
                                                 Margin="0,0,6,0" />
                                         <TextBlock Text="16:9" VerticalAlignment="Center" />
                                     </StackPanel>
-                                </RadioButton>
+                                </controls:CommandDrivenRadioButton>
 
-                                <RadioButton Style="{DynamicResource Button.AspectPill}"
-                                             GroupName="AspectPreset"
-                                             IsChecked="{Binding IsAspect9x16, Mode=OneWay}"
-                                             Command="{Binding SetCanvasPresetCommand}"
-                                             CommandParameter="{x:Static models:CanvasPreset.Portrait9x16}"
-                                             ToolTip="9:16 Portrait (1080x1920)"
-                                             Margin="0,0,6,0">
+                                <controls:CommandDrivenRadioButton Style="{DynamicResource Button.AspectPill}"
+                                                                   GroupName="AspectPreset"
+                                                                   IsChecked="{Binding IsAspect9x16, Mode=OneWay}"
+                                                                   Command="{Binding SetCanvasPresetCommand}"
+                                                                   CommandParameter="{x:Static models:CanvasPreset.Portrait9x16}"
+                                                                   ToolTip="9:16 Portrait (1080x1920)"
+                                                                   Margin="0,0,6,0">
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <Border Width="8"
                                                 Height="12"
@@ -623,14 +623,14 @@
                                                 Margin="0,0,6,0" />
                                         <TextBlock Text="9:16" VerticalAlignment="Center" />
                                     </StackPanel>
-                                </RadioButton>
+                                </controls:CommandDrivenRadioButton>
 
-                                <RadioButton Style="{DynamicResource Button.AspectPill}"
-                                             GroupName="AspectPreset"
-                                             IsChecked="{Binding IsAspect1x1, Mode=OneWay}"
-                                             Command="{Binding SetCanvasPresetCommand}"
-                                             CommandParameter="{x:Static models:CanvasPreset.Square1x1}"
-                                             ToolTip="1:1 Square (1080x1080)">
+                                <controls:CommandDrivenRadioButton Style="{DynamicResource Button.AspectPill}"
+                                                                   GroupName="AspectPreset"
+                                                                   IsChecked="{Binding IsAspect1x1, Mode=OneWay}"
+                                                                   Command="{Binding SetCanvasPresetCommand}"
+                                                                   CommandParameter="{x:Static models:CanvasPreset.Square1x1}"
+                                                                   ToolTip="1:1 Square (1080x1080)">
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <Border Width="10"
                                                 Height="10"
@@ -640,7 +640,7 @@
                                                 Margin="0,0,6,0" />
                                         <TextBlock Text="1:1" VerticalAlignment="Center" />
                                     </StackPanel>
-                                </RadioButton>
+                                </controls:CommandDrivenRadioButton>
                             </StackPanel>
 
                             <!-- Right: Preview Quality + Grid + Safe Area + Screenshot + Fullscreen -->
@@ -704,15 +704,15 @@
                                     <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.Camera}" />
                                 </Button>
 
-                                <ToggleButton Style="{DynamicResource Button.Toggle}"
-                                              Width="28"
-                                              Height="26"
-                                              Padding="0"
-                                              IsChecked="{Binding IsFullscreenPreview, Mode=OneWay}"
-                                              Command="{Binding ToggleFullscreenPreviewCommand}"
-                                              ToolTip="Toggle Fullscreen Preview (Esc to exit)">
+                                <controls:CommandDrivenToggleButton Style="{DynamicResource Button.Toggle}"
+                                                                    Width="28"
+                                                                    Height="26"
+                                                                    Padding="0"
+                                                                    IsChecked="{Binding IsFullscreenPreview, Mode=OneWay}"
+                                                                    Command="{Binding ToggleFullscreenPreviewCommand}"
+                                                                    ToolTip="Toggle Fullscreen Preview (Esc to exit)">
                                     <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.Fullscreen}" />
-                                </ToggleButton>
+                                </controls:CommandDrivenToggleButton>
                             </StackPanel>
                         </Grid>
                     </Border>
@@ -750,6 +750,8 @@
                                                                NormalizedX="{Binding OverlayX, Mode=TwoWay}"
                                                                NormalizedY="{Binding OverlayY, Mode=TwoWay}"
                                                                NormalizedScale="{Binding OverlayScale, Mode=TwoWay}"
+                                                               NormalizedScaleY="{Binding OverlayScaleY, Mode=TwoWay}"
+                                                               LinkScaleXY="{Binding Inspector.LinkScaleXY}"
                                                                NormalizedRotationDeg="{Binding OverlayRotationDeg, Mode=TwoWay}"
                                                                BaseNormalizedWidth="{Binding OverlayBaseWidth}"
                                                                BaseNormalizedHeight="{Binding OverlayBaseHeight}"
@@ -797,24 +799,35 @@
                                         VerticalAlignment="Center"
                                         HorizontalAlignment="Center">
                                 <Button Style="{DynamicResource Button.Icon}"
-                                        Width="28"
-                                        Height="28"
-                                        MinWidth="28"
-                                        MinHeight="28"
+                                        Width="26"
+                                        Height="26"
+                                        MinWidth="26"
+                                        MinHeight="26"
                                         Command="{Binding GoToStartCommand}"
                                         ToolTip="Go to Start (Home)">
                                     <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.SkipBack}" />
                                 </Button>
 
                                 <Button Style="{DynamicResource Button.Icon}"
-                                        Width="28"
-                                        Height="28"
-                                        MinWidth="28"
-                                        MinHeight="28"
-                                        Margin="2,0,6,0"
+                                        Width="26"
+                                        Height="26"
+                                        MinWidth="26"
+                                        MinHeight="26"
+                                        Margin="2,0,2,0"
                                         Command="{Binding StepBackCommand}"
                                         ToolTip="Step Back 1s">
                                     <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.Rewind}" />
+                                </Button>
+
+                                <Button Style="{DynamicResource Button.Icon}"
+                                        Width="26"
+                                        Height="26"
+                                        MinWidth="26"
+                                        MinHeight="26"
+                                        Margin="0,0,6,0"
+                                        Command="{Binding StopPlaybackCommand}"
+                                        ToolTip="Stop &amp; Return to Work Area Start">
+                                    <Path Style="{DynamicResource Icon.14}" Width="11" Height="11" Data="{DynamicResource Icon.Stop}" />
                                 </Button>
 
                                 <Button Style="{DynamicResource Button.PlayCircle}"
@@ -840,10 +853,10 @@
                                 </Button>
 
                                 <Button Style="{DynamicResource Button.Icon}"
-                                        Width="28"
-                                        Height="28"
-                                        MinWidth="28"
-                                        MinHeight="28"
+                                        Width="26"
+                                        Height="26"
+                                        MinWidth="26"
+                                        MinHeight="26"
                                         Margin="6,0,2,0"
                                         Command="{Binding StepForwardCommand}"
                                         ToolTip="Step Forward 1s">
@@ -851,14 +864,29 @@
                                 </Button>
 
                                 <Button Style="{DynamicResource Button.Icon}"
-                                        Width="28"
-                                        Height="28"
-                                        MinWidth="28"
-                                        MinHeight="28"
+                                        Width="26"
+                                        Height="26"
+                                        MinWidth="26"
+                                        MinHeight="26"
+                                        Margin="0,0,4,0"
                                         Command="{Binding GoToEndCommand}"
                                         ToolTip="Go to End">
                                     <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.SkipForward}" />
                                 </Button>
+
+                                <ToggleButton Style="{DynamicResource Button.ToggleCompact}"
+                                              Width="26"
+                                              Height="26"
+                                              MinWidth="26"
+                                              MinHeight="26"
+                                              IsChecked="{Binding LoopWorkArea, Mode=TwoWay}"
+                                              ToolTip="Loop Playback Within Work Area">
+                                    <Path Style="{DynamicResource Icon.14}"
+                                          Width="12"
+                                          Height="12"
+                                          Data="{DynamicResource Icon.Loop}"
+                                          Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
+                                </ToggleButton>
                             </StackPanel>
 
                             <!-- Right: Mute + Violet Volume Slider + Zoom ComboBox + Fit -->

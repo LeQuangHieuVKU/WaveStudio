@@ -10,7 +10,8 @@ public sealed record PreviewTransformEventArgs(
     double NormalizedX,
     double NormalizedY,
     double NormalizedScale,
-    double? NormalizedRotationDeg = null);
+    double? NormalizedRotationDeg = null,
+    double? NormalizedScaleY = null);
 
 /// <summary>
 /// Zero-airspace WPF overlay canvas layered directly above WriteableBitmapPreviewSurface.
@@ -69,6 +70,14 @@ public sealed class PreviewOverlayCanvas : Canvas
     public static readonly DependencyProperty NormalizedScaleProperty = DependencyProperty.Register(
         nameof(NormalizedScale), typeof(double), typeof(PreviewOverlayCanvas),
         new FrameworkPropertyMetadata(1.0, FrameworkPropertyMetadataOptions.BindsTwoWayByDefault | FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public static readonly DependencyProperty NormalizedScaleYProperty = DependencyProperty.Register(
+        nameof(NormalizedScaleY), typeof(double), typeof(PreviewOverlayCanvas),
+        new FrameworkPropertyMetadata(1.0, FrameworkPropertyMetadataOptions.BindsTwoWayByDefault | FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public static readonly DependencyProperty LinkScaleXYProperty = DependencyProperty.Register(
+        nameof(LinkScaleXY), typeof(bool), typeof(PreviewOverlayCanvas),
+        new FrameworkPropertyMetadata(true));
 
     public static readonly DependencyProperty NormalizedRotationDegProperty = DependencyProperty.Register(
         nameof(NormalizedRotationDeg), typeof(double), typeof(PreviewOverlayCanvas),
@@ -139,6 +148,7 @@ public sealed class PreviewOverlayCanvas : Canvas
     private double _dragStartX;
     private double _dragStartY;
     private double _dragStartScale;
+    private double _dragStartScaleY;
     private double _dragStartRotationDeg;
     private double _dragStartCenterDist;
     private double _dragStartAxisDist;
@@ -225,6 +235,18 @@ public sealed class PreviewOverlayCanvas : Canvas
     {
         get => (double)GetValue(NormalizedScaleProperty);
         set => SetValue(NormalizedScaleProperty, value);
+    }
+
+    public double NormalizedScaleY
+    {
+        get => (double)GetValue(NormalizedScaleYProperty);
+        set => SetValue(NormalizedScaleYProperty, value);
+    }
+
+    public bool LinkScaleXY
+    {
+        get => (bool)GetValue(LinkScaleXYProperty);
+        set => SetValue(LinkScaleXYProperty, value);
     }
 
     public double NormalizedRotationDeg
@@ -333,9 +355,10 @@ public sealed class PreviewOverlayCanvas : Canvas
             return default;
         }
 
-        double scale = Math.Clamp(NormalizedScale, MinScale, MaxScale);
-        double boxW = Math.Max(20.0, w * Math.Clamp(BaseNormalizedWidth, 0.05, 1.0) * scale);
-        double boxH = Math.Max(20.0, h * Math.Clamp(BaseNormalizedHeight, 0.05, 1.0) * scale);
+        double scaleX = Math.Clamp(NormalizedScale, MinScale, MaxScale);
+        double scaleY = Math.Clamp(NormalizedScaleY > 0 ? NormalizedScaleY : scaleX, MinScale, MaxScale);
+        double boxW = Math.Max(20.0, w * Math.Clamp(BaseNormalizedWidth, 0.05, 1.0) * scaleX);
+        double boxH = Math.Max(20.0, h * Math.Clamp(BaseNormalizedHeight, 0.05, 1.0) * scaleY);
         double hw = boxW * 0.5;
         double hh = boxH * 0.5;
         Point center = new(NormalizedX * w, NormalizedY * h);
@@ -647,10 +670,13 @@ public sealed class PreviewOverlayCanvas : Canvas
         // Compact selection coordinate pill while dragging or when SelectionLabel is set
         if (_activeDrag != DragHandle.None || !string.IsNullOrWhiteSpace(SelectionLabel))
         {
+            string scaleLabel = Math.Abs(NormalizedScale - NormalizedScaleY) > 0.005
+                ? $"{NormalizedScale * 100:F0}%x{NormalizedScaleY * 100:F0}%"
+                : $"{NormalizedScale * 100:F0}%";
             string pillText = _activeDrag != DragHandle.None
                 ? Math.Abs(NormalizedRotationDeg) > 0.05
-                    ? $"X:{NormalizedX:F2} Y:{NormalizedY:F2}  {NormalizedScale * 100:F0}%  {NormalizedRotationDeg:0.0}\u00B0"
-                    : $"X:{NormalizedX:F2} Y:{NormalizedY:F2}  {NormalizedScale * 100:F0}%"
+                    ? $"X:{NormalizedX:F2} Y:{NormalizedY:F2}  {scaleLabel}  {NormalizedRotationDeg:0.0}\u00B0"
+                    : $"X:{NormalizedX:F2} Y:{NormalizedY:F2}  {scaleLabel}"
                 : SelectionLabel;
 
             FormattedText ft = new(
@@ -723,8 +749,8 @@ public sealed class PreviewOverlayCanvas : Canvas
 
         if (_activeDrag == DragHandle.Body)
         {
-            double nextX = Math.Clamp(_dragStartX + ((pos.X - _dragStartPoint.X) / width), 0.0, 1.0);
-            double nextY = Math.Clamp(_dragStartY + ((pos.Y - _dragStartPoint.Y) / height), 0.0, 1.0);
+            double nextX = Math.Clamp(_dragStartX + ((pos.X - _dragStartPoint.X) / width), -0.5, 1.5);
+            double nextY = Math.Clamp(_dragStartY + ((pos.Y - _dragStartPoint.Y) / height), -0.5, 1.5);
 
             _snappedCenterX = Math.Abs(nextX - 0.5) <= CenterSnapThreshold;
             _snappedCenterY = Math.Abs(nextY - 0.5) <= CenterSnapThreshold;
@@ -751,7 +777,25 @@ public sealed class PreviewOverlayCanvas : Canvas
 
             NormalizedRotationDeg = Math.Round(Math.Clamp(nextDeg, MinRotationDeg, MaxRotationDeg), 2);
         }
-        else if (_activeDrag is DragHandle.TopCenter or DragHandle.BottomCenter or DragHandle.MiddleLeft or DragHandle.MiddleRight)
+        else if (_activeDrag is DragHandle.TopCenter or DragHandle.BottomCenter)
+        {
+            Point center = new(_dragStartX * width, _dragStartY * height);
+            double rad = _dragStartRotationDeg * (Math.PI / 180.0);
+            double cos = Math.Cos(rad);
+            double sin = Math.Sin(rad);
+            double dx = pos.X - center.X;
+            double dy = pos.Y - center.Y;
+            double localY = (-dx * sin) + (dy * cos);
+
+            double currentAxisDist = Math.Max(4.0, Math.Abs(localY));
+            double ratio = currentAxisDist / Math.Max(4.0, _dragStartAxisDist);
+            NormalizedScaleY = Math.Round(Math.Clamp(_dragStartScaleY * ratio, MinScale, MaxScale), 4);
+            if (LinkScaleXY)
+            {
+                NormalizedScale = Math.Round(Math.Clamp(_dragStartScale * ratio, MinScale, MaxScale), 4);
+            }
+        }
+        else if (_activeDrag is DragHandle.MiddleLeft or DragHandle.MiddleRight)
         {
             Point center = new(_dragStartX * width, _dragStartY * height);
             double rad = _dragStartRotationDeg * (Math.PI / 180.0);
@@ -760,13 +804,14 @@ public sealed class PreviewOverlayCanvas : Canvas
             double dx = pos.X - center.X;
             double dy = pos.Y - center.Y;
             double localX = (dx * cos) + (dy * sin);
-            double localY = (-dx * sin) + (dy * cos);
 
-            double currentAxisDist = _activeDrag is DragHandle.TopCenter or DragHandle.BottomCenter
-                ? Math.Max(4.0, Math.Abs(localY))
-                : Math.Max(4.0, Math.Abs(localX));
+            double currentAxisDist = Math.Max(4.0, Math.Abs(localX));
             double ratio = currentAxisDist / Math.Max(4.0, _dragStartAxisDist);
             NormalizedScale = Math.Round(Math.Clamp(_dragStartScale * ratio, MinScale, MaxScale), 4);
+            if (LinkScaleXY)
+            {
+                NormalizedScaleY = Math.Round(Math.Clamp(_dragStartScaleY * ratio, MinScale, MaxScale), 4);
+            }
         }
         else
         {
@@ -774,11 +819,12 @@ public sealed class PreviewOverlayCanvas : Canvas
             double currentDist = Math.Max(4.0, (pos - center).Length);
             double ratio = currentDist / Math.Max(4.0, _dragStartCenterDist);
             NormalizedScale = Math.Round(Math.Clamp(_dragStartScale * ratio, MinScale, MaxScale), 4);
+            NormalizedScaleY = Math.Round(Math.Clamp(_dragStartScaleY * ratio, MinScale, MaxScale), 4);
         }
 
         TransformPreviewChanged?.Invoke(
             this,
-            new PreviewTransformEventArgs(NormalizedX, NormalizedY, NormalizedScale, NormalizedRotationDeg));
+            new PreviewTransformEventArgs(NormalizedX, NormalizedY, NormalizedScale, NormalizedRotationDeg, NormalizedScaleY));
         InvalidateVisual();
     }
 
@@ -818,6 +864,7 @@ public sealed class PreviewOverlayCanvas : Canvas
         _dragStartX = NormalizedX;
         _dragStartY = NormalizedY;
         _dragStartScale = NormalizedScale;
+        _dragStartScaleY = NormalizedScaleY > 0 ? NormalizedScaleY : NormalizedScale;
         _dragStartRotationDeg = NormalizedRotationDeg;
 
         Point center = new(NormalizedX * ActualWidth, NormalizedY * ActualHeight);
@@ -867,13 +914,14 @@ public sealed class PreviewOverlayCanvas : Canvas
             Math.Abs(NormalizedX - _dragStartX) > 1e-4 ||
             Math.Abs(NormalizedY - _dragStartY) > 1e-4 ||
             Math.Abs(NormalizedScale - _dragStartScale) > 1e-4 ||
+            Math.Abs(NormalizedScaleY - _dragStartScaleY) > 1e-4 ||
             Math.Abs(NormalizedRotationDeg - _dragStartRotationDeg) > 1e-4;
 
         if (changed)
         {
             TransformCommitted?.Invoke(
                 this,
-                new PreviewTransformEventArgs(NormalizedX, NormalizedY, NormalizedScale, NormalizedRotationDeg));
+                new PreviewTransformEventArgs(NormalizedX, NormalizedY, NormalizedScale, NormalizedRotationDeg, NormalizedScaleY));
         }
 
         InvalidateVisual();

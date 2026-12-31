@@ -94,9 +94,9 @@
         <!-- Compact Category Filter Pill extending Button.AspectPill -->
         <Style x:Key="PresetCategoryPillStyle" TargetType="{x:Type ToggleButton}" BasedOn="{StaticResource Button.AspectPill}">
             <Setter Property="Height" Value="22" />
-            <Setter Property="Padding" Value="6,0" />
-            <Setter Property="Margin" Value="0,0,3,3" />
-            <Setter Property="FontSize" Value="10.5" />
+            <Setter Property="Padding" Value="5,0" />
+            <Setter Property="Margin" Value="0,0,2,3" />
+            <Setter Property="FontSize" Value="10" />
         </Style>
 
         <!-- Compact Asset Filter Pill extending Button.AspectPill -->
@@ -323,7 +323,7 @@
                     Background="{DynamicResource Surface.Panel}"
                     BorderBrush="{DynamicResource Border.Subtle}"
                     BorderThickness="0,0,0,1"
-                    Padding="10,0,6,0">
+                    Padding="8,0,4,0">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
@@ -332,30 +332,34 @@
 
                     <TextBlock Grid.Column="0"
                                Text="{Binding ActiveSectionTitle}"
-                               Style="{DynamicResource Type.Body}"
+                               Style="{DynamicResource Type.Label}"
                                FontWeight="SemiBold"
                                Foreground="{DynamicResource Text.Primary}"
                                VerticalAlignment="Center"
-                               TextTrimming="CharacterEllipsis" />
+                               TextTrimming="CharacterEllipsis"
+                               ToolTip="{Binding ActiveSectionTitle}" />
 
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                         <!-- Contextual Quick Actions: Presets -->
                         <StackPanel Orientation="Horizontal"
                                     Visibility="{Binding IsPresetsSection, Converter={StaticResource BoolToVis}}">
                             <Button Style="{DynamicResource Button.IconCompact}"
+                                    Width="20" Height="20" MinWidth="20" MinHeight="20"
                                     Command="{Binding RefreshPresetsCommand}"
                                     ToolTip="Refresh Presets">
-                                <Path Style="{DynamicResource Icon.14}" Width="12" Height="12" Data="{DynamicResource Icon.Refresh}" />
+                                <Path Style="{DynamicResource Icon.14}" Width="11" Height="11" Data="{DynamicResource Icon.Refresh}" />
                             </Button>
                             <Button Style="{DynamicResource Button.IconCompact}"
+                                    Width="20" Height="20" MinWidth="20" MinHeight="20"
                                     Command="{Binding ShuffleApplyPresetCommand}"
                                     ToolTip="Shuffle &amp; Apply Visualizer Preset">
-                                <Path Style="{DynamicResource Icon.14}" Width="12" Height="12" Data="{DynamicResource Icon.Shuffle}" />
+                                <Path Style="{DynamicResource Icon.14}" Width="11" Height="11" Data="{DynamicResource Icon.Shuffle}" />
                             </Button>
                             <Button Style="{DynamicResource Button.IconCompact}"
+                                    Width="20" Height="20" MinWidth="20" MinHeight="20"
                                     Command="{Binding ImportExternalProjectCommand}"
                                     ToolTip="Import .viz / .aep / .aepx Template">
-                                <Path Style="{DynamicResource Icon.14}" Width="12" Height="12" Data="{DynamicResource Icon.FolderOpen}" />
+                                <Path Style="{DynamicResource Icon.14}" Width="11" Height="11" Data="{DynamicResource Icon.FolderOpen}" />
                             </Button>
                         </StackPanel>
 
@@ -786,28 +790,38 @@
                         </Button>
                     </Grid>
 
-                    <!-- Category Filter Pills (All | Circle | Spectrum | Waveform) -->
+                    <!-- Category Filter Pills (All | Fav | Circle | Spectrum | Waveform) -->
                     <WrapPanel Grid.Row="1" Margin="6,0,6,4">
-                        <views:CommandDrivenToggleButton Style="{StaticResource PresetCategoryPillStyle}"
-                                                         Content="All"
-                                                         IsChecked="{Binding IsPresetCategoryAll, Mode=OneWay}"
-                                                         Command="{Binding SelectPresetCategoryCommand}"
-                                                         CommandParameter="All" />
-                        <views:CommandDrivenToggleButton Style="{StaticResource PresetCategoryPillStyle}"
-                                                         Content="Circle"
-                                                         IsChecked="{Binding IsPresetCategoryCircle, Mode=OneWay}"
-                                                         Command="{Binding SelectPresetCategoryCommand}"
-                                                         CommandParameter="Circle" />
-                        <views:CommandDrivenToggleButton Style="{StaticResource PresetCategoryPillStyle}"
-                                                         Content="Spectrum"
-                                                         IsChecked="{Binding IsPresetCategorySpectrum, Mode=OneWay}"
-                                                         Command="{Binding SelectPresetCategoryCommand}"
-                                                         CommandParameter="Spectrum" />
-                        <views:CommandDrivenToggleButton Style="{StaticResource PresetCategoryPillStyle}"
-                                                         Content="Waveform"
-                                                         IsChecked="{Binding IsPresetCategoryWaveform, Mode=OneWay}"
-                                                         Command="{Binding SelectPresetCategoryCommand}"
-                                                         CommandParameter="Waveform" />
+                        <controls:CommandDrivenToggleButton Style="{StaticResource PresetCategoryPillStyle}"
+                                                            Content="All"
+                                                            IsChecked="{Binding IsPresetCategoryAll, Mode=OneWay}"
+                                                            Command="{Binding SelectPresetCategoryCommand}"
+                                                            CommandParameter="All" />
+                        <controls:CommandDrivenToggleButton Style="{StaticResource PresetCategoryPillStyle}"
+                                                            IsChecked="{Binding IsPresetCategoryFavorites, Mode=OneWay}"
+                                                            Command="{Binding SelectPresetCategoryCommand}"
+                                                            CommandParameter="Favorites"
+                                                            ToolTip="Favorite Presets">
+                            <Path Width="10" Height="10" Stretch="Uniform"
+                                  Data="{DynamicResource Icon.HeartFilled}"
+                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
+                                  IsHitTestVisible="False" />
+                        </controls:CommandDrivenToggleButton>
+                        <controls:CommandDrivenToggleButton Style="{StaticResource PresetCategoryPillStyle}"
+                                                            Content="Circle"
+                                                            IsChecked="{Binding IsPresetCategoryCircle, Mode=OneWay}"
+                                                            Command="{Binding SelectPresetCategoryCommand}"
+                                                            CommandParameter="Circle" />
+                        <controls:CommandDrivenToggleButton Style="{StaticResource PresetCategoryPillStyle}"
+                                                            Content="Spectrum"
+                                                            IsChecked="{Binding IsPresetCategorySpectrum, Mode=OneWay}"
+                                                            Command="{Binding SelectPresetCategoryCommand}"
+                                                            CommandParameter="Spectrum" />
+                        <controls:CommandDrivenToggleButton Style="{StaticResource PresetCategoryPillStyle}"
+                                                            Content="Waveform"
+                                                            IsChecked="{Binding IsPresetCategoryWaveform, Mode=OneWay}"
+                                                            Command="{Binding SelectPresetCategoryCommand}"
+                                                            CommandParameter="Waveform" />
                     </WrapPanel>
 
                     <!-- 2-Column Preset Card Grid -->
@@ -849,13 +863,13 @@
                                                 </Button>
 
                                                 <!-- Top-Right Favorite Heart ToggleButton -->
-                                                <views:CommandDrivenToggleButton Style="{StaticResource PresetFavoriteToggleStyle}"
-                                                                                 HorizontalAlignment="Right"
-                                                                                 VerticalAlignment="Top"
-                                                                                 Margin="4"
-                                                                                 IsChecked="{Binding IsFavorite, Mode=OneWay}"
-                                                                                 Command="{Binding ToggleFavoriteCommand}"
-                                                                                 ToolTip="Favorite Preset" />
+                                                <controls:CommandDrivenToggleButton Style="{StaticResource PresetFavoriteToggleStyle}"
+                                                                                    HorizontalAlignment="Right"
+                                                                                    VerticalAlignment="Top"
+                                                                                    Margin="4"
+                                                                                    IsChecked="{Binding IsFavorite, Mode=OneWay}"
+                                                                                    Command="{Binding ToggleFavoriteCommand}"
+                                                                                    ToolTip="Favorite Preset" />
 
                                                 <!-- Top-Left Delete Button for Custom User Presets -->
                                                 <Button Style="{DynamicResource Button.IconCompact}"

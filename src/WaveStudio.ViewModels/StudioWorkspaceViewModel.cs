@@ -233,6 +233,11 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
             ImportExternalProjectFileAsync);
 
         _durationUs = Math.Max(project.ComputeEntireProjectDurationUs(), 30_000_000);
+        foreach (string favId in CreatorPresetLibrary.LoadFavoriteIds())
+        {
+            _favoritePresetIds.Add(favId);
+        }
+
         ReloadPresets();
         SyncTracksFromProject();
         UpdateDerivedProperties();
@@ -266,6 +271,7 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
     public IReadOnlyList<string> PresetCategoryOptions { get; } =
     [
         "All",
+        "Favorites",
         "Circle",
         "Spectrum",
         "Waveform"
@@ -324,12 +330,14 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsPresetCategoryAll))]
+    [NotifyPropertyChangedFor(nameof(IsPresetCategoryFavorites))]
     [NotifyPropertyChangedFor(nameof(IsPresetCategoryCircle))]
     [NotifyPropertyChangedFor(nameof(IsPresetCategorySpectrum))]
     [NotifyPropertyChangedFor(nameof(IsPresetCategoryWaveform))]
     private string _selectedPresetCategory = "All";
 
     public bool IsPresetCategoryAll => string.Equals(SelectedPresetCategory, "All", StringComparison.OrdinalIgnoreCase);
+    public bool IsPresetCategoryFavorites => string.Equals(SelectedPresetCategory, "Favorites", StringComparison.OrdinalIgnoreCase);
     public bool IsPresetCategoryCircle => string.Equals(SelectedPresetCategory, "Circle", StringComparison.OrdinalIgnoreCase);
     public bool IsPresetCategorySpectrum => string.Equals(SelectedPresetCategory, "Spectrum", StringComparison.OrdinalIgnoreCase);
     public bool IsPresetCategoryWaveform => string.Equals(SelectedPresetCategory, "Waveform", StringComparison.OrdinalIgnoreCase);
@@ -348,7 +356,7 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(EffectiveMasterVolume))]
-    private double _masterVolume = 0.85;
+    private double _masterVolume = 1.0;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(EffectiveMasterVolume))]
@@ -371,44 +379,21 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
             return;
         }
 
-        SyncMasterAudioToProjectAndEngine();
+        SyncMasterAudioToEngineOnly();
     }
 
     partial void OnIsMasterMutedChanged(bool value)
     {
-        SyncMasterAudioToProjectAndEngine();
+        SyncMasterAudioToEngineOnly();
     }
 
-    private void SyncMasterAudioToProjectAndEngine()
+    /// <summary>
+    /// Applies monitor-only volume/mute to the live preview engine snapshot without mutating
+    /// Project.Tracks or clip.Volume, keeping Undo history, IsDirty, and MP4 Export unaffected.
+    /// </summary>
+    private void SyncMasterAudioToEngineOnly()
     {
-        double volume = EffectiveMasterVolume;
-        bool changed = false;
-
-        foreach (Track track in Project.Tracks)
-        {
-            if (track.Type != TrackType.Audio)
-            {
-                continue;
-            }
-
-            if (track.IsMuted != IsMasterMuted)
-            {
-                track.IsMuted = IsMasterMuted;
-                changed = true;
-            }
-
-            foreach (Clip clip in track.Clips)
-            {
-                double current = clip.Volume ?? 1.0;
-                if (Math.Abs(current - volume) > 1e-4)
-                {
-                    clip.Volume = volume;
-                    changed = true;
-                }
-            }
-        }
-
-        if (changed)
+        if (Project.Tracks.Any(t => t.Type == TrackType.Audio || t.Type == TrackType.Video))
         {
             ProjectRevision++;
             PushSnapshotToEngine();
@@ -488,6 +473,7 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
     [ObservableProperty] private double _overlayX = 0.5;
     [ObservableProperty] private double _overlayY = 0.5;
     [ObservableProperty] private double _overlayScale = 1.0;
+    [ObservableProperty] private double _overlayScaleY = 1.0;
     [ObservableProperty] private double _overlayRotationDeg;
     [ObservableProperty] private double _overlayBaseWidth = 0.5;
     [ObservableProperty] private double _overlayBaseHeight = 0.5;
@@ -1148,6 +1134,12 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
         {
             _favoritePresetIds.Remove(item.Id);
         }
+
+        CreatorPresetLibrary.SaveFavoriteIds(_favoritePresetIds);
+        if (IsPresetCategoryFavorites)
+        {
+            ApplyPresetFilters();
+        }
     }
 
     private void ApplyPresetFilters()
@@ -1157,7 +1149,11 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
 
         IEnumerable<PresetLibraryItemViewModel> items = _allPresetItems;
 
-        if (!string.Equals(category, "All", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(category, "Favorites", StringComparison.OrdinalIgnoreCase))
+        {
+            items = items.Where(p => p.IsFavorite);
+        }
+        else if (!string.Equals(category, "All", StringComparison.OrdinalIgnoreCase))
         {
             items = items.Where(p => string.Equals(p.Category, category, StringComparison.OrdinalIgnoreCase));
         }
@@ -1477,7 +1473,11 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
         {
             Presets.Remove(preset);
             _allPresetItems.RemoveAll(p => string.Equals(p.Id, preset.Id, StringComparison.Ordinal));
-            _favoritePresetIds.Remove(preset.Id);
+            if (_favoritePresetIds.Remove(preset.Id))
+            {
+                CreatorPresetLibrary.SaveFavoriteIds(_favoritePresetIds);
+            }
+
             ApplyPresetFilters();
             _toastService.ShowInfo("Preset Deleted", $"Removed '{preset.Name}'.");
         }
@@ -1655,7 +1655,26 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
                 OnProjectMutated();
             });
 
-        await _dialogService.ShowExportDialogAsync(exportVm);
+        // Ensure Export evaluates the unmodified project audio mix (never attenuated by preview monitor volume/mute).
+        bool restoreMonitorGain = IsMasterMuted || Math.Abs(EffectiveMasterVolume - 1.0) > 1e-4;
+        if (restoreMonitorGain)
+        {
+            ProjectRevision++;
+            PushSnapshotToEngine(ignoreMonitorGain: true);
+        }
+
+        try
+        {
+            await _dialogService.ShowExportDialogAsync(exportVm);
+        }
+        finally
+        {
+            if (restoreMonitorGain)
+            {
+                ProjectRevision++;
+                PushSnapshotToEngine();
+            }
+        }
     }
 
     private Transform2D? _liveDragOriginTransform;
@@ -1665,6 +1684,7 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
 
     /// <summary>
     /// Precision arrow-key nudge for the currently selected visual clip (Shift = 5x step).
+    /// Evaluates v2 animation tracks so nudging never snaps back to stale static coordinates.
     /// </summary>
     public bool NudgeSelectedClip(double dx, double dy)
     {
@@ -1675,15 +1695,23 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
             return false;
         }
 
-        long localUs = Math.Max(0, PlayheadUs - clip.StartUs);
-        double curX = clip.Transform?.X.EvaluateAt(localUs) ?? 0.5;
-        double curY = clip.Transform?.Y.EvaluateAt(localUs) ?? 0.5;
-        double curScale = clip.Transform?.Scale.EvaluateAt(localUs) ?? 1.0;
+        AnimationEvaluationContext evalCtx = new(PlayheadUs, clip.StartUs, clip.DurationUs);
+        AnimationValue posVal = AnimationEvaluator.EvaluateClipProperty(clip, "transform.position", evalCtx);
+        AnimationValue scaleVal = AnimationEvaluator.EvaluateClipProperty(clip, "transform.scale", evalCtx);
+        AnimationValue rotVal = AnimationEvaluator.EvaluateClipProperty(clip, "transform.rotation", evalCtx);
+
+        double curX = posVal.X ?? 0.5;
+        double curY = posVal.Y ?? 0.5;
+        double curSx = scaleVal.X ?? 1.0;
+        double curSy = scaleVal.Y ?? curSx;
+        double curRot = rotVal.FloatValue ?? 0.0;
 
         Inspector.CommitPreviewOverlayTransform(
-            Math.Clamp(curX + dx, 0.0, 1.0),
-            Math.Clamp(curY + dy, 0.0, 1.0),
-            curScale);
+            Math.Clamp(curX + dx, -1.0, 2.0),
+            Math.Clamp(curY + dy, -1.0, 2.0),
+            curSx,
+            curRot,
+            curSy);
         SyncPreviewOverlayFromSelection();
         return true;
     }
@@ -1767,12 +1795,14 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
     }
 
     /// <summary>
-    /// Live 60 FPS GPU preview while dragging/resizing a layer on PreviewOverlayCanvas,
-    /// preserving exact pre-drag Transform so Commit records a clean single Undo step.
+    /// Direct click-to-select on Preview stage (evaluates v2 keyframes, ScaleX/ScaleY, and Rotation).
     /// </summary>
     public void SelectVisualClipAtNormalizedPoint(double nx, double ny)
     {
         long tUs = PlayheadUs;
+        double canvasW = Math.Max(1.0, Project.Canvas.Width);
+        double canvasH = Math.Max(1.0, Project.Canvas.Height);
+
         foreach (Track track in Project.Tracks.OrderByDescending(t => t.ZOrder))
         {
             if (!track.IsVisible || track.IsLocked) continue;
@@ -1782,19 +1812,36 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
             foreach (Clip clip in track.Clips)
             {
                 if (!clip.Enabled || tUs < clip.StartUs || tUs >= clip.EndUs) continue;
-                long localUs = Math.Max(0, tUs - clip.StartUs);
-                double cx = clip.Transform?.X.EvaluateAt(localUs) ?? 0.5;
-                double cy = clip.Transform?.Y.EvaluateAt(localUs) ?? 0.5;
-                double scale = Math.Clamp(clip.Transform?.Scale.EvaluateAt(localUs) ?? 1.0, 0.05, 5.0);
+
+                AnimationEvaluationContext evalCtx = new(tUs, clip.StartUs, clip.DurationUs);
+                AnimationValue posVal = AnimationEvaluator.EvaluateClipProperty(clip, "transform.position", evalCtx);
+                AnimationValue scaleVal = AnimationEvaluator.EvaluateClipProperty(clip, "transform.scale", evalCtx);
+                AnimationValue rotVal = AnimationEvaluator.EvaluateClipProperty(clip, "transform.rotation", evalCtx);
+
+                double cx = posVal.X ?? 0.5;
+                double cy = posVal.Y ?? 0.5;
+                double scaleX = Math.Clamp(scaleVal.X ?? 1.0, 0.05, 5.0);
+                double scaleY = Math.Clamp(scaleVal.Y ?? scaleX, 0.05, 5.0);
+                double rotRad = (rotVal.FloatValue ?? 0.0) * (Math.PI / 180.0);
+
                 (double bw, double bh) = clip.Type switch
                 {
                     TrackType.Image or TrackType.Gif or TrackType.Video => (0.92, 0.92),
                     TrackType.Text => (0.55, 0.16),
                     _ => (0.55, 0.55)
                 };
-                double halfW = Math.Max(0.04, bw * scale * 0.5);
-                double halfH = Math.Max(0.04, bh * scale * 0.5);
-                if (Math.Abs(nx - cx) <= halfW && Math.Abs(ny - cy) <= halfH)
+
+                // Transform click delta into clip-local pixel space to honor Rotation + Aspect Ratio
+                double dxPx = (nx - cx) * canvasW;
+                double dyPx = (ny - cy) * canvasH;
+                double cos = Math.Cos(rotRad);
+                double sin = Math.Sin(rotRad);
+                double localXPx = (dxPx * cos) + (dyPx * sin);
+                double localYPx = (-dxPx * sin) + (dyPx * cos);
+
+                double halfWPx = Math.Max(10.0, bw * scaleX * canvasW * 0.5);
+                double halfHPx = Math.Max(10.0, bh * scaleY * canvasH * 0.5);
+                if (Math.Abs(localXPx) <= halfWPx && Math.Abs(localYPx) <= halfHPx)
                 {
                     Timeline.SelectClip(clip.Id);
                     return;
@@ -1813,23 +1860,60 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
         EnsureLiveDragOriginCaptured(clip);
         clip.Transform ??= new Transform2D();
         long localUs = Math.Max(0, PlayheadUs - clip.StartUs);
-        double x = Math.Clamp(Inspector.PosX, 0.0, 1.0);
-        double y = Math.Clamp(Inspector.PosY, 0.0, 1.0);
-        double s = Math.Clamp(Inspector.ScalePercent / 100.0, 0.05, 5.0);
+        double x = Math.Clamp(Inspector.PosX, -1.0, 2.0);
+        double y = Math.Clamp(Inspector.PosY, -1.0, 2.0);
+        double sx = Math.Clamp(Inspector.ScaleXPercent / 100.0, 0.05, 5.0);
+        double sy = Inspector.LinkScaleXY ? sx : Math.Clamp(Inspector.ScaleYPercent / 100.0, 0.05, 5.0);
+        double rot = Math.Clamp(Inspector.RotationDegrees, -3600.0, 3600.0);
         double o = Math.Clamp(Inspector.OpacityPercent / 100.0, 0.0, 1.0);
+        double ax = Math.Clamp(Inspector.AnchorX, 0.0, 1.0);
+        double ay = Math.Clamp(Inspector.AnchorY, 0.0, 1.0);
+        double skX = Math.Clamp(Inspector.SkewXDegrees, -60.0, 60.0);
+        double skY = Math.Clamp(Inspector.SkewYDegrees, -60.0, 60.0);
 
         if (clip.Transform.X.Keyframes.Count > 0) clip.Transform.X.UpsertKeyframe(localUs, x, Inspector.SelectedKeyframeEasing);
         else clip.Transform.X.Value = x;
         if (clip.Transform.Y.Keyframes.Count > 0) clip.Transform.Y.UpsertKeyframe(localUs, y, Inspector.SelectedKeyframeEasing);
         else clip.Transform.Y.Value = y;
-        if (clip.Transform.Scale.Keyframes.Count > 0) clip.Transform.Scale.UpsertKeyframe(localUs, s, Inspector.SelectedKeyframeEasing);
-        else clip.Transform.Scale.Value = s;
+        if (clip.Transform.Scale.Keyframes.Count > 0) clip.Transform.Scale.UpsertKeyframe(localUs, sx, Inspector.SelectedKeyframeEasing);
+        else clip.Transform.Scale.Value = sx;
+        if (Math.Abs(sx - sy) > 1e-4 || clip.Transform.ScaleY is not null)
+        {
+            clip.Transform.ScaleY ??= ModulatedFloat.From(sy);
+            if (clip.Transform.ScaleY.Keyframes.Count > 0) clip.Transform.ScaleY.UpsertKeyframe(localUs, sy, Inspector.SelectedKeyframeEasing);
+            else clip.Transform.ScaleY.Value = sy;
+        }
+
+        if (clip.Transform.Rotation.Keyframes.Count > 0) clip.Transform.Rotation.UpsertKeyframe(localUs, rot, Inspector.SelectedKeyframeEasing);
+        else clip.Transform.Rotation.Value = rot;
         if (clip.Transform.Opacity.Keyframes.Count > 0) clip.Transform.Opacity.UpsertKeyframe(localUs, o, Inspector.SelectedKeyframeEasing);
         else clip.Transform.Opacity.Value = o;
+        clip.Transform.AnchorX = ax;
+        clip.Transform.AnchorY = ay;
+        clip.Transform.SkewX = skX;
+        clip.Transform.SkewY = skY;
+
+        if (clip.Animation is { Tracks.Count: > 0 } anim)
+        {
+            if (anim.GetTrack("transform.position") is { } posTrack)
+                posTrack.UpsertKeyframe(localUs, AnimationValue.FromVector2(x, y));
+            if (anim.GetTrack("transform.scale") is { } scaleTrack)
+                scaleTrack.UpsertKeyframe(localUs, AnimationValue.FromVector2(sx, sy));
+            if (anim.GetTrack("transform.rotation") is { } rotTrack)
+                rotTrack.UpsertKeyframe(localUs, AnimationValue.FromFloat(rot));
+            if (anim.GetTrack("transform.opacity") is { } opTrack)
+                opTrack.UpsertKeyframe(localUs, AnimationValue.FromFloat(o));
+            if (anim.GetTrack("transform.anchor") is { } anchorTrack)
+                anchorTrack.UpsertKeyframe(localUs, AnimationValue.FromVector2(ax, ay));
+            if (anim.GetTrack("transform.skew") is { } skewTrack)
+                skewTrack.UpsertKeyframe(localUs, AnimationValue.FromVector2(skX, skY));
+        }
 
         OverlayX = x;
         OverlayY = y;
-        OverlayScale = s;
+        OverlayScale = sx;
+        OverlayScaleY = sy;
+        OverlayRotationDeg = rot;
         ProjectRevision++;
         PushSnapshotToEngine();
     }
@@ -1877,9 +1961,9 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
     }
 
     public void PreviewOverlayTransformLive(double normalizedX, double normalizedY, double normalizedScale) =>
-        PreviewOverlayTransform(normalizedX, normalizedY, normalizedScale, OverlayRotationDeg);
+        PreviewOverlayTransform(normalizedX, normalizedY, normalizedScale, OverlayRotationDeg, OverlayScaleY);
 
-    public void PreviewOverlayTransform(double normalizedX, double normalizedY, double normalizedScale, double rotationDeg)
+    public void PreviewOverlayTransform(double normalizedX, double normalizedY, double normalizedScale, double rotationDeg, double? normalizedScaleY = null)
     {
         Clip? clip = Inspector.SelectedClip;
         if (clip is null) return;
@@ -1887,17 +1971,26 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
         EnsureLiveDragOriginCaptured(clip);
         clip.Transform ??= new Transform2D();
         long localUs = Math.Max(0, PlayheadUs - clip.StartUs);
-        double x = Math.Clamp(normalizedX, 0.0, 1.0);
-        double y = Math.Clamp(normalizedY, 0.0, 1.0);
-        double s = Math.Clamp(normalizedScale, 0.05, 5.0);
+        double x = Math.Clamp(normalizedX, -1.0, 2.0);
+        double y = Math.Clamp(normalizedY, -1.0, 2.0);
+        double sx = Math.Clamp(normalizedScale, 0.05, 5.0);
+        double sy = normalizedScaleY.HasValue
+            ? Math.Clamp(normalizedScaleY.Value, 0.05, 5.0)
+            : (Inspector.LinkScaleXY ? sx : Math.Clamp(Inspector.ScaleYPercent / 100.0, 0.05, 5.0));
         double rot = Math.Clamp(rotationDeg, -3600.0, 3600.0);
 
         if (clip.Transform.X.Keyframes.Count > 0) clip.Transform.X.UpsertKeyframe(localUs, x, Inspector.SelectedKeyframeEasing);
         else clip.Transform.X.Value = x;
         if (clip.Transform.Y.Keyframes.Count > 0) clip.Transform.Y.UpsertKeyframe(localUs, y, Inspector.SelectedKeyframeEasing);
         else clip.Transform.Y.Value = y;
-        if (clip.Transform.Scale.Keyframes.Count > 0) clip.Transform.Scale.UpsertKeyframe(localUs, s, Inspector.SelectedKeyframeEasing);
-        else clip.Transform.Scale.Value = s;
+        if (clip.Transform.Scale.Keyframes.Count > 0) clip.Transform.Scale.UpsertKeyframe(localUs, sx, Inspector.SelectedKeyframeEasing);
+        else clip.Transform.Scale.Value = sx;
+        if (Math.Abs(sx - sy) > 1e-4 || clip.Transform.ScaleY is not null)
+        {
+            clip.Transform.ScaleY ??= ModulatedFloat.From(sy);
+            if (clip.Transform.ScaleY.Keyframes.Count > 0) clip.Transform.ScaleY.UpsertKeyframe(localUs, sy, Inspector.SelectedKeyframeEasing);
+            else clip.Transform.ScaleY.Value = sy;
+        }
         if (clip.Transform.Rotation.Keyframes.Count > 0) clip.Transform.Rotation.UpsertKeyframe(localUs, rot, Inspector.SelectedKeyframeEasing);
         else clip.Transform.Rotation.Value = rot;
 
@@ -1910,8 +2003,7 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
 
             if (anim.GetTrack("transform.scale") is { } scaleTrack)
             {
-                double sy = Inspector.LinkScaleXY ? s : Math.Clamp(Inspector.ScaleYPercent / 100.0, 0.05, 5.0);
-                scaleTrack.UpsertKeyframe(localUs, AnimationValue.FromVector2(s, sy));
+                scaleTrack.UpsertKeyframe(localUs, AnimationValue.FromVector2(sx, sy));
             }
 
             if (anim.GetTrack("transform.rotation") is { } rotTrack)
@@ -1922,7 +2014,8 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
 
         OverlayX = x;
         OverlayY = y;
-        OverlayScale = s;
+        OverlayScale = sx;
+        OverlayScaleY = sy;
         OverlayRotationDeg = rot;
         ProjectRevision++;
         PushSnapshotToEngine();
@@ -1935,10 +2028,10 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
         SyncPreviewOverlayFromSelection();
     }
 
-    public void CommitOverlayTransform(double normalizedX, double normalizedY, double normalizedScale, double rotationDeg)
+    public void CommitOverlayTransform(double normalizedX, double normalizedY, double normalizedScale, double rotationDeg, double? normalizedScaleY = null)
     {
         RestoreLiveDragOrigin();
-        Inspector.CommitPreviewOverlayTransform(normalizedX, normalizedY, normalizedScale, rotationDeg);
+        Inspector.CommitPreviewOverlayTransform(normalizedX, normalizedY, normalizedScale, rotationDeg, normalizedScaleY);
         SyncPreviewOverlayFromSelection();
     }
 
@@ -2000,14 +2093,14 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
         return (w, h);
     }
 
-    public void PushSnapshotToEngine()
+    public void PushSnapshotToEngine(bool ignoreMonitorGain = false)
     {
         if (_engineBridge is null || !_engineBridge.IsInitialized)
         {
             return;
         }
 
-        string json = ProjectSerializer.Serialize(Project);
+        string json = BuildEngineSnapshotJson(ignoreMonitorGain);
         WsStatus status = _engineBridge.ApplyProjectSnapshot(ProjectRevision, json, ProjectDirectory);
         if (status != WsStatus.Ok)
         {
@@ -2018,6 +2111,65 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
         }
 
         PreviewInvalidated?.Invoke(this, EventArgs.Empty);
+    }
+
+    public string BuildEngineSnapshotJson(bool ignoreMonitorGain = false)
+    {
+        string json = ProjectSerializer.Serialize(Project);
+        double gain = EffectiveMasterVolume;
+        if (ignoreMonitorGain || (!IsMasterMuted && Math.Abs(gain - 1.0) <= 1e-4))
+        {
+            return json;
+        }
+
+        System.Text.Json.Nodes.JsonNode? root = System.Text.Json.Nodes.JsonNode.Parse(json);
+        if (root?["tracks"] is not System.Text.Json.Nodes.JsonArray tracks)
+        {
+            return json;
+        }
+
+        foreach (System.Text.Json.Nodes.JsonNode? trackNode in tracks)
+        {
+            if (trackNode is not System.Text.Json.Nodes.JsonObject trackObj)
+            {
+                continue;
+            }
+
+            string? trackType = trackObj["type"]?.GetValue<string>();
+            if (string.Equals(trackType, "Audio", StringComparison.OrdinalIgnoreCase))
+            {
+                if (IsMasterMuted)
+                {
+                    trackObj["isMuted"] = true;
+                }
+                else if (trackObj["clips"] is System.Text.Json.Nodes.JsonArray clips)
+                {
+                    foreach (System.Text.Json.Nodes.JsonNode? clipNode in clips)
+                    {
+                        if (clipNode is System.Text.Json.Nodes.JsonObject clipObj)
+                        {
+                            double origVol = clipObj["volume"]?.GetValue<double>() ?? 1.0;
+                            clipObj["volume"] = Math.Clamp(origVol * gain, 0.0, 2.0);
+                        }
+                    }
+                }
+            }
+            else if (string.Equals(trackType, "Video", StringComparison.OrdinalIgnoreCase) &&
+                     trackObj["clips"] is System.Text.Json.Nodes.JsonArray videoClips)
+            {
+                foreach (System.Text.Json.Nodes.JsonNode? clipNode in videoClips)
+                {
+                    if (clipNode is System.Text.Json.Nodes.JsonObject clipObj &&
+                        clipObj["videoAudio"] is System.Text.Json.Nodes.JsonObject vaObj)
+                    {
+                        double origVol = vaObj["volume"]?.GetValue<double>() ?? 1.0;
+                        vaObj["volume"] = IsMasterMuted ? 0.0 : Math.Clamp(origVol * gain, 0.0, 2.0);
+                    }
+                }
+            }
+        }
+
+        return root.ToJsonString(ProjectSerializer.Options);
     }
 
     private void OnLayoutSyncPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -2096,6 +2248,7 @@ public sealed partial class StudioWorkspaceViewModel : ObservableObject, IDispos
             OverlayX = posVal.X ?? 0.5;
             OverlayY = posVal.Y ?? 0.5;
             OverlayScale = scaleVal.X ?? 1.0;
+            OverlayScaleY = scaleVal.Y ?? scaleVal.X ?? 1.0;
             OverlayRotationDeg = rotVal.FloatValue ?? 0.0;
             (OverlayBaseWidth, OverlayBaseHeight) = clip.Type switch
             {

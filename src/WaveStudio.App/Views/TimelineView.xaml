@@ -178,17 +178,17 @@
 
                 <!-- Right Cluster: Keyframe Dopesheet Drawer Toggle, Fit, Violet Zoom Slider + % Readout -->
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                    <ToggleButton Style="{DynamicResource Button.ToggleCompact}"
-                                  IsChecked="{Binding Layout.IsKeyframeTimelineExpanded, Mode=OneWay}"
-                                  Command="{Binding Layout.ToggleKeyframeTimelineCommand}"
-                                  ToolTip="Toggle Keyframe Dopesheet Drawer"
-                                  Margin="0,0,6,0">
+                    <controls:CommandDrivenToggleButton Style="{DynamicResource Button.ToggleCompact}"
+                                                        IsChecked="{Binding Layout.IsKeyframeTimelineExpanded, Mode=OneWay}"
+                                                        Command="{Binding Layout.ToggleKeyframeTimelineCommand}"
+                                                        ToolTip="Toggle Keyframe Dopesheet Drawer"
+                                                        Margin="0,0,6,0">
                         <Path Style="{DynamicResource Icon.14}"
                               Width="12"
                               Height="12"
                               Data="{DynamicResource Icon.Diamond}"
                               Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
-                    </ToggleButton>
+                    </controls:CommandDrivenToggleButton>
 
                     <Border Width="1" Height="16" Background="{DynamicResource Border.Subtle}" Margin="0,0,6,0" />
 
@@ -243,7 +243,7 @@
                             BorderThickness="0,0,0,1"
                             Padding="12,0">
                         <TextBlock x:Name="PlayheadTimecodeText"
-                                   Text="00:00:00.00"
+                                   Text="00:00.000"
                                    Style="{DynamicResource Type.MonoTimecode}"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource Accent.Hover}"
@@ -260,7 +260,8 @@
 
                     <ScrollViewer x:Name="TrackHeaderScroll"
                                   Grid.Row="1"
-                                  VerticalScrollBarVisibility="Auto"
+                                  VerticalScrollBarVisibility="Hidden"
+                                  HorizontalScrollBarVisibility="Disabled"
                                   ScrollChanged="OnTrackHeaderScrollChanged">
                         <ItemsControl ItemsSource="{Binding Timeline.Tracks}">
                             <ItemsControl.ItemTemplate>
@@ -286,8 +287,12 @@
                 </Grid>
             </Border>
 
-            <!-- Right Column: Ruler + Virtualized Clip Lanes + Audio Waveform Overlay -->
+            <!-- Right Column: Ruler + Virtualized Clip Lanes + Audio Waveform Overlay + Vertical/Horizontal ScrollBars -->
             <Grid Grid.Column="1" Background="{DynamicResource Surface.TimelineLane}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="28" />
                     <RowDefinition Height="*" />
@@ -296,6 +301,7 @@
 
                 <controls:TimelineRulerControl x:Name="RulerControl"
                                                Grid.Row="0"
+                                               Grid.Column="0"
                                                PixelsPerSecond="{Binding Timeline.PixelsPerSecond}"
                                                HorizontalScrollOffset="{Binding Timeline.HorizontalScrollOffset}"
                                                DurationUs="{Binding Timeline.DurationUs}"
@@ -307,7 +313,7 @@
                                                PlayheadScrubbed="OnPlayheadScrubbed"
                                                WorkAreaDragCompleted="OnWorkAreaDragCompleted" />
 
-                <Grid Grid.Row="1" ClipToBounds="True" PreviewMouseWheel="OnLanesPreviewMouseWheel">
+                <Grid Grid.Row="1" Grid.Column="0" ClipToBounds="True" PreviewMouseWheel="OnLanesPreviewMouseWheel">
                     <controls:ClipLaneHost x:Name="LaneHost"
                                            PixelsPerSecond="{Binding Timeline.PixelsPerSecond}"
                                            HorizontalScrollOffset="{Binding Timeline.HorizontalScrollOffset}"
@@ -319,6 +325,7 @@
                                            ActiveSnapGuideUs="{Binding Timeline.ActiveSnapGuideUs}"
                                            ActiveSnapLabel="{Binding Timeline.ActiveSnapLabel}"
                                            ClipSelected="OnClipSelected"
+                                           KeyframeClicked="OnKeyframeClicked"
                                            EmptySpaceClicked="OnEmptySpaceClicked"
                                            ClipMovePreview="OnClipMovePreview"
                                            ClipMoveCommitted="OnClipMoveCommitted"
@@ -348,9 +355,21 @@
                                                     ShowFrequencyEnergyStrip="{Binding Timeline.ShowFrequencyEnergyStrip}" />
                 </Grid>
 
+                <!-- Dedicated Vertical Timeline Scrollbar (Right Edge — Never Squishes Track Headers!) -->
+                <ScrollBar x:Name="VerticalScrollBar"
+                           Grid.Row="1"
+                           Grid.Column="1"
+                           Orientation="Vertical"
+                           Minimum="0"
+                           Maximum="0"
+                           ViewportSize="200"
+                           Visibility="Collapsed"
+                           ValueChanged="OnVerticalScrollBarValueChanged" />
+
                 <!-- Horizontal Timeline Scrollbar -->
                 <ScrollBar x:Name="HorizontalScrollBar"
                            Grid.Row="2"
+                           Grid.Column="0"
                            Orientation="Horizontal"
                            Minimum="0"
                            Maximum="2000"
