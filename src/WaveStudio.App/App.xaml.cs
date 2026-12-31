@@ -92,10 +92,22 @@ public partial class App : Application
                 interval: TimeSpan.FromSeconds(Math.Clamp(prefs.AutosaveIntervalSeconds, 10, 600)));
             _autosaveCoordinator.Start();
 
-            // 5. Show MainWindow (Project Hub).
+            // 5. Show MainWindow (or run optional --qa-screenshots visual QA capture mode).
+            string? qaScreenshotsDir = TryParseQaScreenshotsArg(e.Args);
             MainWindow mainWindow = _serviceProvider.GetRequiredService<MainWindow>();
             MainWindow = mainWindow;
             mainWindow.Show();
+
+            if (!string.IsNullOrWhiteSpace(qaScreenshotsDir))
+            {
+                int exitCode = await QaScreenshotRunner.RunAsync(
+                    mainWindow,
+                    mainVm,
+                    themeService,
+                    _serviceProvider.GetRequiredService<IEngineBridge>(),
+                    qaScreenshotsDir);
+                Shutdown(exitCode);
+            }
         }
         catch (Exception ex)
         {
@@ -232,6 +244,24 @@ public partial class App : Application
             // Keep app launchable even if native DLL is missing in dev environments; surface in logs.
             Log.Warning(ex, "Native wavestudio_engine initialization failed; running in UI standby mode.");
         }
+    }
+
+    private static string? TryParseQaScreenshotsArg(string[] args)
+    {
+        for (int i = 0; i < args.Length; i++)
+        {
+            if (string.Equals(args[i], "--qa-screenshots", StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 < args.Length && !string.IsNullOrWhiteSpace(args[i + 1]))
+                {
+                    return args[i + 1];
+                }
+
+                return Path.Combine("docs", "ui", "screenshots");
+            }
+        }
+
+        return null;
     }
 
     internal static void ForwardRustEngineLog(int level, string target, string message)

@@ -7,8 +7,9 @@ using WaveStudio.Core.Common;
 namespace WaveStudio.App.Controls;
 
 /// <summary>
-/// Custom DrawingContext timeline ruler featuring zoom-adaptive time ticks,
-/// draggable Work Area bracket handles, beat marker ticks, and draggable playhead handle.
+/// Custom DrawingContext timeline ruler featuring zoom-adaptive time ticks (0:00, 0:30, 1:00...),
+/// draggable Work Area bracket handles, beat marker ticks, and a luminous purple shield/pentagon
+/// playhead handle cap with smooth drag scrubbing.
 /// Consumes DynamicResource semantic tokens exclusively and auto-repaints on theme switch.
 /// </summary>
 public sealed class TimelineRulerControl : FrameworkElement
@@ -148,12 +149,15 @@ public sealed class TimelineRulerControl : FrameworkElement
             return;
         }
 
-        Brush bgBrush = ResolveBrush("Surface.PanelElevated");
+        Brush bgBrush = ResolveBrush("Surface.Panel");
         Brush borderBrush = ResolveBrush("Border.Subtle");
+        Brush minorTickBrush = ResolveBrush("Border.Default");
         Brush tickBrush = ResolveBrush("Text.Muted");
         Brush labelBrush = ResolveBrush("Text.Secondary");
         Brush workAreaBrush = ResolveBrush("Timeline.WorkArea");
         Brush accentBrush = ResolveBrush("Accent.Primary");
+        Brush accentGlowBrush = ResolveBrush("Accent.Glow");
+        Brush rimBrush = ResolveBrush("Timeline.ClipSelectedBorder");
         Brush beatBrush = ResolveBrush("Timeline.BeatMarker");
         Brush playheadBrush = ResolveBrush("Timeline.Playhead");
         FontFamily monoFont = TryFindResource("Font.Mono") as FontFamily ?? new FontFamily("Cascadia Mono, Consolas");
@@ -173,20 +177,20 @@ public sealed class TimelineRulerControl : FrameworkElement
         {
             double clampedLeft = Math.Max(0, workStartX);
             double clampedRight = Math.Min(width, workEndX);
-            dc.DrawRectangle(workAreaBrush, null, new Rect(clampedLeft, 0, clampedRight - clampedLeft, 8));
+            dc.DrawRectangle(workAreaBrush, null, new Rect(clampedLeft, 0, clampedRight - clampedLeft, 4));
 
             if (workStartX >= -4 && workStartX <= width + 4)
             {
-                dc.DrawRectangle(accentBrush, null, new Rect(workStartX, 0, 3, 10));
+                dc.DrawRectangle(accentBrush, null, new Rect(workStartX, 0, 3, 8));
             }
 
             if (workEndX >= -4 && workEndX <= width + 4)
             {
-                dc.DrawRectangle(accentBrush, null, new Rect(workEndX - 3, 0, 3, 10));
+                dc.DrawRectangle(accentBrush, null, new Rect(workEndX - 3, 0, 3, 8));
             }
         }
 
-        // 3. Adaptive time ticks
+        // 3. Adaptive time ticks + crisp labels (0:00, 0:30, 1:00...)
         double pps = Math.Max(1.0, PixelsPerSecond);
         double majorSec = ChooseMajorTickInterval(pps);
         double minorSec = majorSec / 4.0;
@@ -195,7 +199,7 @@ public sealed class TimelineRulerControl : FrameworkElement
 
         Pen majorPen = new(tickBrush, 1.0);
         majorPen.Freeze();
-        Pen minorPen = new(borderBrush, 1.0);
+        Pen minorPen = new(minorTickBrush, 1.0);
         minorPen.Freeze();
 
         long firstMinorIdx = (long)Math.Floor(visibleStartSec / minorSec);
@@ -213,7 +217,7 @@ public sealed class TimelineRulerControl : FrameworkElement
             double snappedX = Math.Floor(x) + 0.5;
             if (isMajor)
             {
-                dc.DrawLine(majorPen, new Point(snappedX, height - 10), new Point(snappedX, height));
+                dc.DrawLine(majorPen, new Point(snappedX, height - 7), new Point(snappedX, height));
                 string label = FormatRulerTimestamp(sec, majorSec < 1.0);
                 FormattedText ft = new(
                     label,
@@ -223,11 +227,11 @@ public sealed class TimelineRulerControl : FrameworkElement
                     10.5,
                     labelBrush,
                     dpi);
-                dc.DrawText(ft, new Point(snappedX + 4, 8));
+                dc.DrawText(ft, new Point(snappedX + 3, 4));
             }
             else
             {
-                dc.DrawLine(minorPen, new Point(snappedX, height - 5), new Point(snappedX, height));
+                dc.DrawLine(minorPen, new Point(snappedX, height - 4), new Point(snappedX, height));
             }
         }
 
@@ -248,29 +252,45 @@ public sealed class TimelineRulerControl : FrameworkElement
                 }
 
                 double bx = Math.Floor(TimeUsToX(beatUs)) + 0.5;
-                dc.DrawLine(beatPen, new Point(bx, height - 6), new Point(bx, height));
+                dc.DrawLine(beatPen, new Point(bx, height - 5), new Point(bx, height));
             }
         }
 
-        // 5. Playhead cap + hairline
-        double playheadX = TimeUsToX(PlayheadUs);
-        if (playheadX >= -8 && playheadX <= width + 8)
+        // 5. Signature luminous purple shield/pentagon Playhead Handle Cap + hairline stem
+        double playheadX = Math.Floor(TimeUsToX(PlayheadUs)) + 0.5;
+        if (playheadX >= -10 && playheadX <= width + 10)
         {
+            double capTop = Math.Max(2.0, height - 15.0);
+            double capShoulderY = height - 7.0;
+            double capTipY = height - 1.5;
+            const double capHalfW = 5.5;
+
             StreamGeometry cap = new();
             using (StreamGeometryContext ctx = cap.Open())
             {
-                ctx.BeginFigure(new Point(playheadX - 5, 0), isFilled: true, isClosed: true);
-                ctx.LineTo(new Point(playheadX + 5, 0), isStroked: false, isSmoothJoin: false);
-                ctx.LineTo(new Point(playheadX + 5, 8), isStroked: false, isSmoothJoin: false);
-                ctx.LineTo(new Point(playheadX, 13), isStroked: false, isSmoothJoin: false);
-                ctx.LineTo(new Point(playheadX - 5, 8), isStroked: false, isSmoothJoin: false);
+                ctx.BeginFigure(new Point(playheadX - capHalfW + 1.5, capTop), isFilled: true, isClosed: true);
+                ctx.LineTo(new Point(playheadX + capHalfW - 1.5, capTop), isStroked: true, isSmoothJoin: false);
+                ctx.LineTo(new Point(playheadX + capHalfW, capTop + 1.5), isStroked: true, isSmoothJoin: false);
+                ctx.LineTo(new Point(playheadX + capHalfW, capShoulderY), isStroked: true, isSmoothJoin: false);
+                ctx.LineTo(new Point(playheadX, capTipY), isStroked: true, isSmoothJoin: false);
+                ctx.LineTo(new Point(playheadX - capHalfW, capShoulderY), isStroked: true, isSmoothJoin: false);
+                ctx.LineTo(new Point(playheadX - capHalfW, capTop + 1.5), isStroked: true, isSmoothJoin: false);
             }
             cap.Freeze();
-            dc.DrawGeometry(playheadBrush, null, cap);
 
+            Pen glowPen = new(accentGlowBrush, 3.0);
+            glowPen.Freeze();
+            Pen rimPen = new(rimBrush, 1.0);
+            rimPen.Freeze();
             Pen playheadPen = new(playheadBrush, 1.5);
             playheadPen.Freeze();
-            dc.DrawLine(playheadPen, new Point(playheadX, 12), new Point(playheadX, height));
+
+            dc.PushOpacity(0.28);
+            dc.DrawGeometry(null, glowPen, cap);
+            dc.Pop();
+
+            dc.DrawGeometry(playheadBrush, rimPen, cap);
+            dc.DrawLine(playheadPen, new Point(playheadX, capTipY), new Point(playheadX, height));
         }
     }
 
@@ -283,7 +303,7 @@ public sealed class TimelineRulerControl : FrameworkElement
         {
             double startX = TimeUsToX(WorkAreaStartUs);
             double endX = TimeUsToX(WorkAreaEndUs);
-            bool nearBracket = pos.Y <= 12 &&
+            bool nearBracket = pos.Y <= 10 &&
                                (Math.Abs(pos.X - startX) <= BracketHitHalfWidthPx ||
                                 Math.Abs(pos.X - endX) <= BracketHitHalfWidthPx);
             Cursor = nearBracket ? Cursors.SizeWE : Cursors.Hand;
@@ -300,11 +320,11 @@ public sealed class TimelineRulerControl : FrameworkElement
         double startX = TimeUsToX(WorkAreaStartUs);
         double endX = TimeUsToX(WorkAreaEndUs);
 
-        if (pos.Y <= 12 && Math.Abs(pos.X - startX) <= BracketHitHalfWidthPx)
+        if (pos.Y <= 10 && Math.Abs(pos.X - startX) <= BracketHitHalfWidthPx)
         {
             _dragMode = DragMode.WorkAreaStart;
         }
-        else if (pos.Y <= 12 && Math.Abs(pos.X - endX) <= BracketHitHalfWidthPx)
+        else if (pos.Y <= 10 && Math.Abs(pos.X - endX) <= BracketHitHalfWidthPx)
         {
             _dragMode = DragMode.WorkAreaEnd;
         }
@@ -373,7 +393,7 @@ public sealed class TimelineRulerControl : FrameworkElement
 
     private static double ChooseMajorTickInterval(double pixelsPerSecond)
     {
-        const double minMajorSpacingPx = 76.0;
+        const double minMajorSpacingPx = 72.0;
         foreach (double interval in TickIntervalsSec)
         {
             if (interval * pixelsPerSecond >= minMajorSpacingPx)
@@ -390,12 +410,12 @@ public sealed class TimelineRulerControl : FrameworkElement
         TimeSpan ts = TimeSpan.FromSeconds(Math.Max(0, seconds));
         if (ts.TotalHours >= 1)
         {
-            return $"{(int)ts.TotalHours:D2}:{ts.Minutes:D2}:{ts.Seconds:D2}";
+            return $"{(int)ts.TotalHours}:{ts.Minutes:D2}:{ts.Seconds:D2}";
         }
 
         return showTenths
-            ? $"{ts.Minutes:D2}:{ts.Seconds:D2}.{ts.Milliseconds / 100:D1}"
-            : $"{ts.Minutes:D2}:{ts.Seconds:D2}";
+            ? $"{ts.Minutes}:{ts.Seconds:D2}.{ts.Milliseconds / 100:D1}"
+            : $"{ts.Minutes}:{ts.Seconds:D2}";
     }
 
     internal static int BinarySearchFirstGreaterOrEqual(IReadOnlyList<long> sorted, long target)

@@ -32,7 +32,8 @@ public sealed record TimelineLaneRenderItem(
     bool IsVisible,
     bool IsTargetedBySelectedEffect,
     string TrackColorToken,
-    IReadOnlyList<TimelineClipRenderItem> Clips);
+    IReadOnlyList<TimelineClipRenderItem> Clips,
+    bool IsTrackSelected = false);
 
 public sealed record ClipDragEventArgs(
     string ClipId,
@@ -51,15 +52,17 @@ public sealed record TimelineZoomWheelEventArgs(
 
 /// <summary>
 /// Virtualized DrawingContext multi-track clip lane host.
-/// Renders alternating lane rows, Track.* colored Radius.XS clip blocks, 6px trim handles,
-/// FULL/LOOP/MUTED/OFF badges, missing-media diagonal hatching, selection borders,
-/// effect-target highlights, vertical snap guides + timestamp readout, and Playhead hairline.
+/// Renders alternating lane rows, sleek rounded Track.* clip bars, inline keyframe connecting lines
+/// and white-filled purple-bordered diamond markers, 6px trim handles, FULL/LOOP/MUTED/OFF badges,
+/// missing-media diagonal hatching, selection borders, effect-target highlights, vertical snap guides,
+/// and a luminous purple Playhead vertical line cleanly above all lanes.
 /// </summary>
 public sealed class ClipLaneHost : FrameworkElement
 {
     private const double TrimHandleWidthPx = 6.0;
     private const double ClipVerticalInsetPx = 4.0;
-    private const double ClipCornerRadius = 2.0; // Radius.XS
+    private const double ClipCornerRadius = 3.0;
+    private const double KeyframeDiamondHalfSize = 5.0;
 
     private static readonly DependencyProperty ThemeSentinelProperty = DependencyProperty.Register(
         "ThemeSentinel", typeof(Brush), typeof(ClipLaneHost),
@@ -221,11 +224,13 @@ public sealed class ClipLaneHost : FrameworkElement
 
         Brush laneBg = ResolveBrush("Surface.TimelineLane");
         Brush laneAltBg = ResolveBrush("Surface.TimelineLaneAlt");
+        Brush trackSelectedBg = ResolveBrush("Surface.TrackSelected");
         Brush dividerBrush = ResolveBrush("Border.Subtle");
         Brush textPrimary = ResolveBrush("Text.Primary");
         Brush textOnAccent = ResolveBrush("Text.OnAccent");
         Brush selectedBorderBrush = ResolveBrush("Timeline.ClipSelectedBorder");
         Brush accentBrush = ResolveBrush("Accent.Primary");
+        Brush accentGlowBrush = ResolveBrush("Accent.Glow");
         Brush effectHighlightBrush = ResolveBrush("Timeline.EffectTargetHighlight");
         Brush errorBrush = ResolveBrush("Status.Error");
         Brush badgeBg = ResolveBrush("Surface.PanelElevated");
@@ -233,12 +238,20 @@ public sealed class ClipLaneHost : FrameworkElement
 
         Pen dividerPen = new(dividerBrush, 1.0);
         dividerPen.Freeze();
-        Pen selectedPen = new(selectedBorderBrush, 2.0);
+        Pen selectedPen = new(selectedBorderBrush, 1.5);
         selectedPen.Freeze();
-        Pen accentPen = new(accentBrush, 1.0);
-        accentPen.Freeze();
+        Pen topHighlightPen = new(textOnAccent, 1.0);
+        topHighlightPen.Freeze();
         Pen missingHatchPen = new(errorBrush, 1.0);
         missingHatchPen.Freeze();
+        Pen kfLinePen = new(accentGlowBrush, 1.5);
+        kfLinePen.Freeze();
+        Pen kfLineGlowPen = new(accentGlowBrush, 4.0);
+        kfLineGlowPen.Freeze();
+        Pen kfDiamondBorderPen = new(accentBrush, 1.5);
+        kfDiamondBorderPen.Freeze();
+        Pen kfDiamondGlowPen = new(accentGlowBrush, 2.5);
+        kfDiamondGlowPen.Freeze();
 
         FontFamily uiFont = TryFindResource("Font.Text") as FontFamily ?? new FontFamily("Segoe UI");
         FontFamily monoFont = TryFindResource("Font.Mono") as FontFamily ?? new FontFamily("Cascadia Mono, Consolas");
@@ -269,6 +282,14 @@ public sealed class ClipLaneHost : FrameworkElement
 
                 Brush rowBrush = (laneIdx % 2 == 0) ? laneBg : laneAltBg;
                 dc.DrawRectangle(rowBrush, null, new Rect(0, y, width, laneH));
+
+                if (lane.IsTrackSelected)
+                {
+                    dc.PushOpacity(0.24);
+                    dc.DrawRectangle(trackSelectedBg, null, new Rect(0, y, width, laneH));
+                    dc.Pop();
+                }
+
                 dc.DrawLine(dividerPen, new Point(0, Math.Floor(y + laneH) - 0.5), new Point(width, Math.Floor(y + laneH) - 0.5));
 
                 if (lane.IsTargetedBySelectedEffect)
@@ -305,26 +326,46 @@ public sealed class ClipLaneHost : FrameworkElement
 
                     Brush trackBrush = ResolveBrush(clip.TrackColorToken);
                     bool isSelected = string.Equals(clip.ClipId, SelectedClipId, StringComparison.Ordinal);
+                    bool isAudioLane = lane.TrackType == TrackType.Audio;
+                    bool hasKeyframes = clip.KeyframeLocalTimesUs is { Count: > 0 };
 
                     if (!clip.IsEnabled || !lane.IsVisible)
                     {
                         dc.PushOpacity(0.40);
                     }
 
-                    // Base muted clip surface + top semantic color bar
-                    dc.PushOpacity(0.28);
+                    // Base semantic clip fill (translucent on Audio so emerald waveform shines cleanly)
+                    double fillOpacity = isAudioLane ? 0.12 : (isSelected ? 0.62 : 0.48);
+                    dc.PushOpacity(fillOpacity);
                     dc.DrawRoundedRectangle(trackBrush, null, clipRect, ClipCornerRadius, ClipCornerRadius);
                     dc.Pop();
 
-                    dc.DrawRoundedRectangle(
-                        null,
-                        isSelected ? selectedPen : new Pen(trackBrush, 1.0),
-                        clipRect,
-                        ClipCornerRadius,
-                        ClipCornerRadius);
+                    // Crisp 1px top highlight edge inside rounded clip bar
+                    if (!isAudioLane && clipRect.Width > 8)
+                    {
+                        dc.PushOpacity(isSelected ? 0.24 : 0.14);
+                        double topY = Math.Floor(clipRect.Top) + 1.0;
+                        dc.DrawLine(
+                            topHighlightPen,
+                            new Point(clipRect.Left + ClipCornerRadius, topY),
+                            new Point(clipRect.Right - ClipCornerRadius, topY));
+                        dc.Pop();
+                    }
 
-                    // 3px semantic left stripe
-                    dc.DrawRectangle(trackBrush, null, new Rect(clipRect.Left, clipRect.Top, 3, clipRect.Height));
+                    // Outer crisp border (Timeline.ClipSelectedBorder when selected)
+                    Pen borderPen = isSelected ? selectedPen : CreateFrozenPen(trackBrush, 1.0);
+                    dc.DrawRoundedRectangle(null, borderPen, clipRect, ClipCornerRadius, ClipCornerRadius);
+
+                    // 3px semantic left accent bar
+                    if (!isAudioLane)
+                    {
+                        dc.DrawRoundedRectangle(
+                            trackBrush,
+                            null,
+                            new Rect(clipRect.Left, clipRect.Top, 3, clipRect.Height),
+                            ClipCornerRadius,
+                            ClipCornerRadius);
+                    }
 
                     // Missing media diagonal hatching
                     if (clip.IsMissingMedia)
@@ -340,18 +381,32 @@ public sealed class ClipLaneHost : FrameworkElement
                     }
 
                     // Label & Badges
-                    if (rectW >= 28)
+                    if (rectW >= 28 && !isAudioLane)
                     {
                         dc.PushClip(new RectangleGeometry(new Rect(clipRect.Left + 6, clipRect.Top, Math.Max(0, clipRect.Width - 10), clipRect.Height)));
+                        double labelSize = hasKeyframes ? 10.0 : 11.5;
                         FormattedText labelText = new(
                             clip.Label,
                             CultureInfo.InvariantCulture,
                             FlowDirection.LeftToRight,
                             labelFace,
-                            11.5,
+                            labelSize,
                             textPrimary,
                             dpi);
-                        dc.DrawText(labelText, new Point(clipRect.Left + 8, clipRect.Top + 4));
+                        double labelY = hasKeyframes
+                            ? clipRect.Top + 2.0
+                            : clipRect.Top + Math.Max(2.0, (clipRect.Height - labelText.Height) * 0.5);
+
+                        if (hasKeyframes)
+                        {
+                            dc.PushOpacity(0.80);
+                            dc.DrawText(labelText, new Point(clipRect.Left + 8, labelY));
+                            dc.Pop();
+                        }
+                        else
+                        {
+                            dc.DrawText(labelText, new Point(clipRect.Left + 8, labelY));
+                        }
 
                         string? badge = BuildBadgeText(clip);
                         if (!string.IsNullOrWhiteSpace(badge) && rectW >= 96)
@@ -367,38 +422,53 @@ public sealed class ClipLaneHost : FrameworkElement
                             double bx = clipRect.Right - badgeFt.Width - 12;
                             if (bx > clipRect.Left + labelText.Width + 14)
                             {
-                                Rect badgeRect = new(bx - 4, clipRect.Top + 4, badgeFt.Width + 8, badgeFt.Height + 2);
+                                double badgeY = clipRect.Top + Math.Max(2.0, (clipRect.Height - (badgeFt.Height + 2)) * 0.5);
+                                Rect badgeRect = new(bx - 4, badgeY, badgeFt.Width + 8, badgeFt.Height + 2);
                                 dc.DrawRoundedRectangle(badgeBg, dividerPen, badgeRect, 2, 2);
-                                dc.DrawText(badgeFt, new Point(bx, clipRect.Top + 5));
+                                dc.DrawText(badgeFt, new Point(bx, badgeY + 1));
                             }
                         }
 
                         dc.Pop();
                     }
 
-                    // Keyframe diamond markers along clip bottom edge
+                    // Inline keyframe connecting line + white-filled / purple-bordered diamonds centered vertically inside animated clips
                     if (clip.KeyframeLocalTimesUs is { Count: > 0 } kfs)
                     {
-                        double ky = clipRect.Bottom - 6.0;
-                        foreach (long localUs in kfs)
+                        double ky = Math.Floor(clipRect.Top + (clipRect.Height * 0.5)) + 0.5;
+                        dc.PushClip(new RectangleGeometry(clipRect));
+
+                        if (kfs.Count >= 2)
                         {
-                            double kx = TimeUsToX(clip.StartUs + localUs);
-                            if (kx < clipRect.Left + 3 || kx > clipRect.Right - 3)
+                            double firstX = TimeUsToX(startUs + kfs[0]);
+                            double lastX = TimeUsToX(startUs + kfs[^1]);
+                            double lineStart = Math.Max(clipRect.Left + 2.0, firstX);
+                            double lineEnd = Math.Min(clipRect.Right - 2.0, lastX);
+                            if (lineEnd > lineStart)
+                            {
+                                dc.PushOpacity(0.24);
+                                dc.DrawLine(kfLineGlowPen, new Point(lineStart, ky), new Point(lineEnd, ky));
+                                dc.Pop();
+                                dc.DrawLine(kfLinePen, new Point(lineStart, ky), new Point(lineEnd, ky));
+                            }
+                        }
+
+                        for (int i = 0; i < kfs.Count; i++)
+                        {
+                            double kx = TimeUsToX(startUs + kfs[i]);
+                            if (kx < clipRect.Left - KeyframeDiamondHalfSize || kx > clipRect.Right + KeyframeDiamondHalfSize)
                             {
                                 continue;
                             }
 
-                            StreamGeometry diamond = new();
-                            using (StreamGeometryContext g = diamond.Open())
-                            {
-                                g.BeginFigure(new Point(kx, ky - 3.5), true, true);
-                                g.LineTo(new Point(kx + 3.5, ky), true, false);
-                                g.LineTo(new Point(kx, ky + 3.5), true, false);
-                                g.LineTo(new Point(kx - 3.5, ky), true, false);
-                            }
-                            diamond.Freeze();
-                            dc.DrawGeometry(accentBrush, selectedPen, diamond);
+                            StreamGeometry diamond = CreateDiamondGeometry(kx, ky, KeyframeDiamondHalfSize);
+                            dc.PushOpacity(0.35);
+                            dc.DrawGeometry(null, kfDiamondGlowPen, diamond);
+                            dc.Pop();
+                            dc.DrawGeometry(textOnAccent, kfDiamondBorderPen, diamond);
                         }
+
+                        dc.Pop();
                     }
 
                     if (!clip.IsEnabled || !lane.IsVisible)
@@ -416,7 +486,7 @@ public sealed class ClipLaneHost : FrameworkElement
         {
             Pen beatPen = new(ResolveBrush("Timeline.BeatMarker"), 1.0);
             beatPen.Freeze();
-            dc.PushOpacity(0.35);
+            dc.PushOpacity(0.30);
             long minVisibleUs = XToTimeUs(0);
             long maxVisibleUs = XToTimeUs(width);
             int idx = TimelineRulerControl.BinarySearchFirstGreaterOrEqual(beats, minVisibleUs);
@@ -462,12 +532,25 @@ public sealed class ClipLaneHost : FrameworkElement
             }
         }
 
-        // Full-height Playhead hairline
+        // Luminous purple full-height Playhead vertical line cleanly above all lanes
         double playheadX = Math.Floor(TimeUsToX(PlayheadUs)) + 0.5;
-        if (playheadX >= 0 && playheadX <= width)
+        if (playheadX >= -4 && playheadX <= width + 4)
         {
+            Pen outerGlowPen = new(accentGlowBrush, 5.0);
+            outerGlowPen.Freeze();
+            Pen innerGlowPen = new(playheadBrush, 3.0);
+            innerGlowPen.Freeze();
             Pen playheadPen = new(playheadBrush, 1.5);
             playheadPen.Freeze();
+
+            dc.PushOpacity(0.18);
+            dc.DrawLine(outerGlowPen, new Point(playheadX, 0), new Point(playheadX, height));
+            dc.Pop();
+
+            dc.PushOpacity(0.32);
+            dc.DrawLine(innerGlowPen, new Point(playheadX, 0), new Point(playheadX, height));
+            dc.Pop();
+
             dc.DrawLine(playheadPen, new Point(playheadX, 0), new Point(playheadX, height));
         }
     }
@@ -667,6 +750,27 @@ public sealed class ClipLaneHost : FrameworkElement
         }
 
         return new HitResult(null, ClipInteractionMode.None, false);
+    }
+
+    private static StreamGeometry CreateDiamondGeometry(double cx, double cy, double halfSize)
+    {
+        StreamGeometry diamond = new();
+        using (StreamGeometryContext g = diamond.Open())
+        {
+            g.BeginFigure(new Point(cx, cy - halfSize), true, true);
+            g.LineTo(new Point(cx + halfSize, cy), true, false);
+            g.LineTo(new Point(cx, cy + halfSize), true, false);
+            g.LineTo(new Point(cx - halfSize, cy), true, false);
+        }
+        diamond.Freeze();
+        return diamond;
+    }
+
+    private static Pen CreateFrozenPen(Brush brush, double thickness)
+    {
+        Pen pen = new(brush, thickness);
+        pen.Freeze();
+        return pen;
     }
 
     private static string? BuildBadgeText(TimelineClipRenderItem clip)

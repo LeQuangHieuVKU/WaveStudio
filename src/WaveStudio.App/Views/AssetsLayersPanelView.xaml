@@ -6,288 +6,1597 @@
              xmlns:views="clr-namespace:WaveStudio.App.Views"
              AllowDrop="True"
              Drop="OnAssetsDrop"
+             Background="{DynamicResource Surface.Panel}"
              SnapsToDevicePixels="True">
     <UserControl.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
         <views:InverseBoolToVisibilityConverter x:Key="InvBoolToVis" />
+        <views:NullOrEmptyToVisibilityConverter x:Key="NotEmptyToVis" />
         <views:EnumEqualsConverter x:Key="EnumEquals" />
+
+        <!-- Shared compact Nav Rail RadioButton style extending Button.NavRailItem -->
+        <Style x:Key="NavRailRadioStyle" TargetType="{x:Type RadioButton}" BasedOn="{StaticResource Button.NavRailItem}">
+            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="Padding" Value="6,5,2,5" />
+            <Setter Property="Margin" Value="0,1" />
+            <Setter Property="FontSize" Value="10" />
+            <Setter Property="GroupName" Value="LeftNavRail" />
+        </Style>
+
+        <!-- Transparent full-card clickable button (keeps Border.PresetCard hover & focus intact) -->
+        <Style x:Key="PresetCardActionButton" TargetType="{x:Type Button}">
+            <Setter Property="Background" Value="{DynamicResource Surface.Transparent}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Stretch" />
+            <Setter Property="FocusVisualStyle" Value="{DynamicResource StudioFocusVisual}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type Button}">
+                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Overlay Favorite Heart ToggleButton on Preset Cards (high contrast over studio thumbnails in Dark & Light themes) -->
+        <Style x:Key="PresetFavoriteToggleStyle" TargetType="{x:Type ToggleButton}">
+            <Setter Property="Width" Value="22" />
+            <Setter Property="Height" Value="22" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Background" Value="{DynamicResource Surface.OverlayScrim}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource Surface.Transparent}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="FocusVisualStyle" Value="{DynamicResource StudioFocusVisual}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type ToggleButton}">
+                        <Border x:Name="Pill"
+                                Width="22"
+                                Height="22"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="{DynamicResource Radius.Pill}"
+                                Opacity="0.82"
+                                SnapsToDevicePixels="True">
+                            <Path x:Name="HeartIcon"
+                                  Width="11"
+                                  Height="11"
+                                  Stretch="Uniform"
+                                  Data="{DynamicResource Icon.Heart}"
+                                  Fill="{DynamicResource Text.OnAccent}"
+                                  HorizontalAlignment="Center"
+                                  VerticalAlignment="Center"
+                                  IsHitTestVisible="False" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Pill" Property="Opacity" Value="1.0" />
+                                <Setter TargetName="Pill" Property="BorderBrush" Value="{DynamicResource Accent.Primary}" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Pill" Property="Opacity" Value="1.0" />
+                                <Setter TargetName="HeartIcon" Property="Data" Value="{DynamicResource Icon.HeartFilled}" />
+                                <Setter TargetName="HeartIcon" Property="Fill" Value="{DynamicResource Accent.Glow}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Compact Category Filter Pill extending Button.AspectPill -->
+        <Style x:Key="PresetCategoryPillStyle" TargetType="{x:Type ToggleButton}" BasedOn="{StaticResource Button.AspectPill}">
+            <Setter Property="Height" Value="22" />
+            <Setter Property="Padding" Value="6,0" />
+            <Setter Property="Margin" Value="0,0,3,3" />
+            <Setter Property="FontSize" Value="10.5" />
+        </Style>
+
+        <!-- Compact Asset Filter Pill extending Button.AspectPill -->
+        <Style x:Key="AssetFilterPillStyle" TargetType="{x:Type RadioButton}" BasedOn="{StaticResource Button.AspectPill}">
+            <Setter Property="Height" Value="22" />
+            <Setter Property="Padding" Value="7,0" />
+            <Setter Property="Margin" Value="0,0,4,4" />
+            <Setter Property="FontSize" Value="{DynamicResource FontSize.Caption}" />
+            <Setter Property="GroupName" Value="AssetFilter" />
+        </Style>
     </UserControl.Resources>
 
-    <TabControl>
-        <!-- ASSETS TAB -->
-        <TabItem Header="Assets">
-            <Grid>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                </Grid.RowDefinitions>
+    <!-- Two-Column Studio Browser: Left Vertical Navigation Rail (88px) + Contextual Resource Browser (*) -->
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="88" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
 
-                <!-- Action Buttons -->
-                <Grid Grid.Row="0" Margin="8,8,8,6">
+        <!-- =============================================================== -->
+        <!-- COLUMN 0: LEFT VERTICAL NAVIGATION RAIL (78px)                  -->
+        <!-- =============================================================== -->
+        <Border Grid.Column="0"
+                Background="{DynamicResource Surface.NavRail}"
+                BorderBrush="{DynamicResource Border.Subtle}"
+                BorderThickness="0,0,1,0">
+            <ScrollViewer VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="2,6,2,8">
+                    <!-- 1. Project -->
+                    <RadioButton Style="{StaticResource NavRailRadioStyle}"
+                                 IsChecked="{Binding ActiveNavSection, Converter={StaticResource EnumEquals}, ConverterParameter=Project}"
+                                 Command="{Binding SelectNavSectionCommand}"
+                                 CommandParameter="{x:Static vm:LeftNavSection.Project}"
+                                 ToolTip="Project Overview &amp; Layers Stack">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Path Grid.Column="0" Width="11" Height="11" Stretch="Uniform" Margin="0,0,4,0"
+                                  VerticalAlignment="Center" IsHitTestVisible="False"
+                                  Data="{DynamicResource Icon.FolderOpen}"
+                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
+                            <TextBlock Grid.Column="1" Text="Project" VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" TextOptions.TextFormattingMode="Display" />
+                        </Grid>
+                    </RadioButton>
+
+                    <!-- 2. Assets -->
+                    <RadioButton Style="{StaticResource NavRailRadioStyle}"
+                                 IsChecked="{Binding ActiveNavSection, Converter={StaticResource EnumEquals}, ConverterParameter=Assets}"
+                                 Command="{Binding SelectNavSectionCommand}"
+                                 CommandParameter="{x:Static vm:LeftNavSection.Assets}"
+                                 ToolTip="Media Assets (Audio, Images, GIF, Video)">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Path Grid.Column="0" Width="11" Height="11" Stretch="Uniform" Margin="0,0,4,0"
+                                  VerticalAlignment="Center" IsHitTestVisible="False"
+                                  Data="{DynamicResource Icon.Assets}"
+                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
+                            <TextBlock Grid.Column="1" Text="Assets" VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" TextOptions.TextFormattingMode="Display" />
+                        </Grid>
+                    </RadioButton>
+
+                    <!-- 3. Presets (Default Selected) -->
+                    <RadioButton Style="{StaticResource NavRailRadioStyle}"
+                                 IsChecked="{Binding ActiveNavSection, Converter={StaticResource EnumEquals}, ConverterParameter=Presets}"
+                                 Command="{Binding SelectNavSectionCommand}"
+                                 CommandParameter="{x:Static vm:LeftNavSection.Presets}"
+                                 ToolTip="Visualizer &amp; Creator Presets">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Path Grid.Column="0" Width="11" Height="11" Stretch="Uniform" Margin="0,0,4,0"
+                                  VerticalAlignment="Center" IsHitTestVisible="False"
+                                  Data="{DynamicResource Icon.Star}"
+                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
+                            <TextBlock Grid.Column="1" Text="Presets" VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" TextOptions.TextFormattingMode="Display" />
+                        </Grid>
+                    </RadioButton>
+
+                    <!-- 4. Visualizers -->
+                    <RadioButton Style="{StaticResource NavRailRadioStyle}"
+                                 IsChecked="{Binding ActiveNavSection, Converter={StaticResource EnumEquals}, ConverterParameter=Visualizers}"
+                                 Command="{Binding SelectNavSectionCommand}"
+                                 CommandParameter="{x:Static vm:LeftNavSection.Visualizers}"
+                                 ToolTip="Audio-Reactive Visualizers">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Path Grid.Column="0" Width="11" Height="11" Stretch="Uniform" Margin="0,0,4,0"
+                                  VerticalAlignment="Center" IsHitTestVisible="False"
+                                  Data="{DynamicResource Icon.AudioReactivity}"
+                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
+                            <TextBlock Grid.Column="1" Text="Visualizers" VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" TextOptions.TextFormattingMode="Display" />
+                        </Grid>
+                    </RadioButton>
+
+                    <!-- 5. Effects -->
+                    <RadioButton Style="{StaticResource NavRailRadioStyle}"
+                                 IsChecked="{Binding ActiveNavSection, Converter={StaticResource EnumEquals}, ConverterParameter=Effects}"
+                                 Command="{Binding SelectNavSectionCommand}"
+                                 CommandParameter="{x:Static vm:LeftNavSection.Effects}"
+                                 ToolTip="Audio-Reactive &amp; Visual Effects">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Path Grid.Column="0" Width="11" Height="11" Stretch="Uniform" Margin="0,0,4,0"
+                                  VerticalAlignment="Center" IsHitTestVisible="False"
+                                  Data="{DynamicResource Icon.Sparkles}"
+                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
+                            <TextBlock Grid.Column="1" Text="Effects" VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" TextOptions.TextFormattingMode="Display" />
+                        </Grid>
+                    </RadioButton>
+
+                    <!-- 6. Text -->
+                    <RadioButton Style="{StaticResource NavRailRadioStyle}"
+                                 IsChecked="{Binding ActiveNavSection, Converter={StaticResource EnumEquals}, ConverterParameter=Text}"
+                                 Command="{Binding SelectNavSectionCommand}"
+                                 CommandParameter="{x:Static vm:LeftNavSection.Text}"
+                                 ToolTip="Titles, Branding &amp; Synced Lyrics">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Path Grid.Column="0" Width="11" Height="11" Stretch="Uniform" Margin="0,0,4,0"
+                                  VerticalAlignment="Center" IsHitTestVisible="False"
+                                  Data="{DynamicResource Icon.TrackText}"
+                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
+                            <TextBlock Grid.Column="1" Text="Text" VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" TextOptions.TextFormattingMode="Display" />
+                        </Grid>
+                    </RadioButton>
+
+                    <!-- 7. Elements -->
+                    <RadioButton Style="{StaticResource NavRailRadioStyle}"
+                                 IsChecked="{Binding ActiveNavSection, Converter={StaticResource EnumEquals}, ConverterParameter=Elements}"
+                                 Command="{Binding SelectNavSectionCommand}"
+                                 CommandParameter="{x:Static vm:LeftNavSection.Elements}"
+                                 ToolTip="Design Elements &amp; Local AI Assistant">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Path Grid.Column="0" Width="11" Height="11" Stretch="Uniform" Margin="0,0,4,0"
+                                  VerticalAlignment="Center" IsHitTestVisible="False"
+                                  Data="{DynamicResource Icon.Elements}"
+                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
+                            <TextBlock Grid.Column="1" Text="Elements" VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" TextOptions.TextFormattingMode="Display" />
+                        </Grid>
+                    </RadioButton>
+
+                    <!-- 8. Transitions -->
+                    <RadioButton Style="{StaticResource NavRailRadioStyle}"
+                                 IsChecked="{Binding ActiveNavSection, Converter={StaticResource EnumEquals}, ConverterParameter=Transitions}"
+                                 Command="{Binding SelectNavSectionCommand}"
+                                 CommandParameter="{x:Static vm:LeftNavSection.Transitions}"
+                                 ToolTip="Opacity Keyframe Transitions &amp; Intro/Outro Cards">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Path Grid.Column="0" Width="11" Height="11" Stretch="Uniform" Margin="0,0,4,0"
+                                  VerticalAlignment="Center" IsHitTestVisible="False"
+                                  Data="{DynamicResource Icon.Transitions}"
+                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
+                            <TextBlock Grid.Column="1" Text="Transitions" VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" TextOptions.TextFormattingMode="Display" />
+                        </Grid>
+                    </RadioButton>
+
+                    <!-- 9. Audio -->
+                    <RadioButton Style="{StaticResource NavRailRadioStyle}"
+                                 IsChecked="{Binding ActiveNavSection, Converter={StaticResource EnumEquals}, ConverterParameter=Audio}"
+                                 Command="{Binding SelectNavSectionCommand}"
+                                 CommandParameter="{x:Static vm:LeftNavSection.Audio}"
+                                 ToolTip="Primary Audio, Live Meters &amp; Timeline Display">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Path Grid.Column="0" Width="11" Height="11" Stretch="Uniform" Margin="0,0,4,0"
+                                  VerticalAlignment="Center" IsHitTestVisible="False"
+                                  Data="{DynamicResource Icon.MusicNote}"
+                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
+                            <TextBlock Grid.Column="1" Text="Audio" VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" TextOptions.TextFormattingMode="Display" />
+                        </Grid>
+                    </RadioButton>
+                </StackPanel>
+            </ScrollViewer>
+        </Border>
+
+        <!-- =============================================================== -->
+        <!-- COLUMN 1: RIGHT ADJACENT RESOURCE BROWSER                       -->
+        <!-- =============================================================== -->
+        <Grid Grid.Column="1" Background="{DynamicResource Surface.Panel}">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="34" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <!-- Section Header Row (34px) -->
+            <Border Grid.Row="0"
+                    Background="{DynamicResource Surface.Panel}"
+                    BorderBrush="{DynamicResource Border.Subtle}"
+                    BorderThickness="0,0,0,1"
+                    Padding="10,0,6,0">
+                <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="6" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <Button Grid.Column="0"
-                            Style="{DynamicResource Button.Primary}"
-                            Height="28"
-                            Command="{Binding Assets.ImportMediaCommand}">
-                        <StackPanel Orientation="Horizontal">
-                            <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.Plus}" Fill="{DynamicResource Text.OnAccent}" Margin="0,0,6,0" />
-                            <TextBlock Text="Import Media..." Foreground="{DynamicResource Text.OnAccent}" VerticalAlignment="Center" />
+
+                    <TextBlock Grid.Column="0"
+                               Text="{Binding ActiveSectionTitle}"
+                               Style="{DynamicResource Type.Body}"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource Text.Primary}"
+                               VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" />
+
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <!-- Contextual Quick Actions: Presets -->
+                        <StackPanel Orientation="Horizontal"
+                                    Visibility="{Binding IsPresetsSection, Converter={StaticResource BoolToVis}}">
+                            <Button Style="{DynamicResource Button.IconCompact}"
+                                    Command="{Binding RefreshPresetsCommand}"
+                                    ToolTip="Refresh Presets">
+                                <Path Style="{DynamicResource Icon.14}" Width="12" Height="12" Data="{DynamicResource Icon.Refresh}" />
+                            </Button>
+                            <Button Style="{DynamicResource Button.IconCompact}"
+                                    Command="{Binding ShuffleApplyPresetCommand}"
+                                    ToolTip="Shuffle &amp; Apply Visualizer Preset">
+                                <Path Style="{DynamicResource Icon.14}" Width="12" Height="12" Data="{DynamicResource Icon.Shuffle}" />
+                            </Button>
+                            <Button Style="{DynamicResource Button.IconCompact}"
+                                    Command="{Binding ImportExternalProjectCommand}"
+                                    ToolTip="Import .viz / .aep / .aepx Template">
+                                <Path Style="{DynamicResource Icon.14}" Width="12" Height="12" Data="{DynamicResource Icon.FolderOpen}" />
+                            </Button>
                         </StackPanel>
-                    </Button>
-                    <Button Grid.Column="2"
-                            Style="{DynamicResource Button.Secondary}"
-                            Height="28"
-                            Padding="8,0"
-                            Command="{Binding Assets.ReplaceProjectAudioCommand}"
-                            ToolTip="Replace Project Audio (Guided Option A/B)">
-                        <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.Refresh}" />
-                    </Button>
+
+                        <!-- Contextual Quick Actions: Assets -->
+                        <StackPanel Orientation="Horizontal"
+                                    Visibility="{Binding IsAssetsSection, Converter={StaticResource BoolToVis}}">
+                            <Button Style="{DynamicResource Button.IconCompact}"
+                                    Command="{Binding Assets.ImportMediaCommand}"
+                                    ToolTip="Import Media...">
+                                <Path Style="{DynamicResource Icon.14}" Width="12" Height="12" Data="{DynamicResource Icon.Plus}" />
+                            </Button>
+                            <Button Style="{DynamicResource Button.IconCompact}"
+                                    Command="{Binding Assets.ReplaceProjectAudioCommand}"
+                                    ToolTip="Replace Project Audio">
+                                <Path Style="{DynamicResource Icon.14}" Width="12" Height="12" Data="{DynamicResource Icon.Refresh}" />
+                            </Button>
+                        </StackPanel>
+
+                        <!-- Contextual Quick Actions: Project -->
+                        <StackPanel Orientation="Horizontal"
+                                    Visibility="{Binding IsProjectSection, Converter={StaticResource BoolToVis}}">
+                            <Button Style="{DynamicResource Button.IconCompact}"
+                                    Command="{Binding SaveCommand}"
+                                    ToolTip="Save Project (Ctrl+S)">
+                                <Path Style="{DynamicResource Icon.14}" Width="12" Height="12" Data="{DynamicResource Icon.Save}" />
+                            </Button>
+                            <Button Style="{DynamicResource Button.IconCompact}"
+                                    Command="{Binding OpenProjectSettingsCommand}"
+                                    ToolTip="Project Settings">
+                                <Path Style="{DynamicResource Icon.14}" Width="12" Height="12" Data="{DynamicResource Icon.Settings}" />
+                            </Button>
+                        </StackPanel>
+
+                        <!-- Contextual Quick Actions: Visualizers -->
+                        <StackPanel Orientation="Horizontal"
+                                    Visibility="{Binding IsVisualizersSection, Converter={StaticResource BoolToVis}}">
+                            <Button Style="{DynamicResource Button.IconCompact}"
+                                    Command="{Binding ShuffleApplyPresetCommand}"
+                                    ToolTip="Shuffle &amp; Apply Visualizer Preset">
+                                <Path Style="{DynamicResource Icon.14}" Width="12" Height="12" Data="{DynamicResource Icon.Shuffle}" />
+                            </Button>
+                        </StackPanel>
+
+                        <!-- Contextual Quick Actions: Audio -->
+                        <StackPanel Orientation="Horizontal"
+                                    Visibility="{Binding IsAudioSection, Converter={StaticResource BoolToVis}}">
+                            <Button Style="{DynamicResource Button.IconCompact}"
+                                    Command="{Binding Assets.ReplaceProjectAudioCommand}"
+                                    ToolTip="Import / Replace Project Audio">
+                                <Path Style="{DynamicResource Icon.14}" Width="12" Height="12" Data="{DynamicResource Icon.Refresh}" />
+                            </Button>
+                        </StackPanel>
+
+                        <!-- Collapse Left Panel Button -->
+                        <Button Style="{DynamicResource Button.IconCompact}"
+                                Margin="2,0,0,0"
+                                Command="{Binding Layout.ToggleLeftPanelCommand}"
+                                ToolTip="Collapse Left Browser Panel">
+                            <Path Style="{DynamicResource Icon.14}" Width="12" Height="12" Data="{DynamicResource Icon.ChevronLeft}" />
+                        </Button>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- =========================================================== -->
+            <!-- SECTION CONTENT HOST (9 Real Contextual Views)              -->
+            <!-- =========================================================== -->
+            <Grid Grid.Row="1">
+
+                <!-- ======================================================= -->
+                <!-- 1. PROJECT SECTION (Overview + Layers Z-Order Stack)    -->
+                <!-- ======================================================= -->
+                <Grid Visibility="{Binding IsProjectSection, Converter={StaticResource BoolToVis}}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <!-- Project Overview Card -->
+                    <Border Grid.Row="0"
+                            Background="{DynamicResource Surface.Card}"
+                            BorderBrush="{DynamicResource Border.Subtle}"
+                            BorderThickness="1"
+                            CornerRadius="{DynamicResource Radius.MD}"
+                            Margin="8,8,8,6"
+                            Padding="10,8">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0"
+                                           Text="{Binding ProjectName}"
+                                           Style="{DynamicResource Type.Body}"
+                                           FontWeight="SemiBold"
+                                           TextTrimming="CharacterEllipsis"
+                                           VerticalAlignment="Center" />
+                                <Border Grid.Column="1" Style="{DynamicResource Border.Badge}" Margin="6,0,0,0">
+                                    <TextBlock Text="{Binding SaveStatusText}" Style="{DynamicResource Type.MonoSmall}" />
+                                </Border>
+                            </Grid>
+
+                            <TextBlock Text="{Binding CanvasBadgeText}"
+                                       Style="{DynamicResource Type.MonoSmall}"
+                                       Foreground="{DynamicResource Text.Secondary}"
+                                       TextTrimming="CharacterEllipsis"
+                                       Margin="0,0,0,2" />
+
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                <TextBlock Text="Work Area: " Style="{DynamicResource Type.Caption}" />
+                                <TextBlock Text="{Binding Inspector.WorkAreaDisplay}"
+                                           Style="{DynamicResource Type.MonoSmall}"
+                                           Foreground="{DynamicResource Text.Secondary}" />
+                            </StackPanel>
+
+                            <UniformGrid Columns="2">
+                                <Button Style="{DynamicResource Button.Secondary}"
+                                        Height="26"
+                                        MinHeight="26"
+                                        Padding="6,0"
+                                        Margin="0,0,3,4"
+                                        Command="{Binding ReturnToHubCommand}"
+                                        ToolTip="Return to Project Hub">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Style="{DynamicResource Icon.14}" Width="11" Height="11" Data="{DynamicResource Icon.ArrowLeft}" Margin="0,0,4,0" />
+                                        <TextBlock Text="Hub" FontSize="{DynamicResource FontSize.Caption}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{DynamicResource Button.Primary}"
+                                        Height="26"
+                                        MinHeight="26"
+                                        Padding="6,0"
+                                        Margin="3,0,0,4"
+                                        Command="{Binding SaveCommand}"
+                                        ToolTip="Save Project (Ctrl+S)">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Style="{DynamicResource Icon.14}" Width="11" Height="11" Data="{DynamicResource Icon.Save}" Fill="{DynamicResource Text.OnAccent}" Margin="0,0,4,0" />
+                                        <TextBlock Text="Save" FontSize="{DynamicResource FontSize.Caption}" Foreground="{DynamicResource Text.OnAccent}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{DynamicResource Button.Secondary}"
+                                        Height="26"
+                                        MinHeight="26"
+                                        Padding="6,0"
+                                        Margin="0,0,3,0"
+                                        Command="{Binding SaveAsTemplateCommand}"
+                                        ToolTip="Save current composition as a reusable template">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Style="{DynamicResource Icon.14}" Width="11" Height="11" Data="{DynamicResource Icon.Template}" Margin="0,0,4,0" />
+                                        <TextBlock Text="Template" FontSize="{DynamicResource FontSize.Caption}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{DynamicResource Button.Secondary}"
+                                        Height="26"
+                                        MinHeight="26"
+                                        Padding="6,0"
+                                        Margin="3,0,0,0"
+                                        Command="{Binding OpenProjectSettingsCommand}"
+                                        ToolTip="Open Project Settings in Inspector">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Style="{DynamicResource Icon.14}" Width="11" Height="11" Data="{DynamicResource Icon.Settings}" Margin="0,0,4,0" />
+                                        <TextBlock Text="Settings" FontSize="{DynamicResource FontSize.Caption}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                            </UniformGrid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Layers Stack Subheader -->
+                    <Border Grid.Row="1"
+                            BorderBrush="{DynamicResource Border.Subtle}"
+                            BorderThickness="0,1,0,1"
+                            Background="{DynamicResource Surface.NavRail}"
+                            Padding="10,5">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Path Grid.Column="0" Style="{DynamicResource Icon.14}" Width="12" Height="12" Data="{DynamicResource Icon.Layers}" Margin="0,0,6,0" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Text="LAYERS (Z-ORDER)" Style="{DynamicResource Type.Section}" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="2" Text="{Binding Layers.Layers.Count}" Style="{DynamicResource Type.MonoSmall}" VerticalAlignment="Center" />
+                        </Grid>
+                    </Border>
+
+                    <!-- Full Layers Management Stack -->
+                    <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                        <ItemsControl ItemsSource="{Binding Layers.Layers}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <controls:TrackHeaderRowControl TrackName="{Binding Name}"
+                                                                    TrackType="{Binding Type}"
+                                                                    IsTrackVisible="{Binding IsVisible, Mode=TwoWay}"
+                                                                    IsTrackMuted="{Binding IsMuted, Mode=TwoWay}"
+                                                                    IsTrackLocked="{Binding IsLocked, Mode=TwoWay}"
+                                                                    IsTargetedBySelectedEffect="{Binding IsTargetedBySelectedEffect}"
+                                                                    SelectCommand="{Binding SelectCommand}"
+                                                                    DeleteCommand="{Binding DeleteCommand}"
+                                                                    MoveUpCommand="{Binding MoveUpCommand}"
+                                                                    MoveDownCommand="{Binding MoveDownCommand}" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
                 </Grid>
 
-                <!-- Missing Media Summary Banner -->
-                <Border Grid.Row="1"
-                        Background="{DynamicResource Status.WarningSubtle}"
-                        BorderBrush="{DynamicResource Status.Warning}"
-                        BorderThickness="1"
-                        CornerRadius="{DynamicResource Radius.SM}"
-                        Margin="8,0,8,6"
-                        Padding="8,6"
-                        Visibility="{Binding Assets.HasMissingMedia, Converter={StaticResource BoolToVis}}">
-                    <Grid>
+                <!-- ======================================================= -->
+                <!-- 2. ASSETS SECTION (Full Media Import, Relink & Drag)    -->
+                <!-- ======================================================= -->
+                <Grid Visibility="{Binding IsAssetsSection, Converter={StaticResource BoolToVis}}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <!-- Action Buttons -->
+                    <Grid Grid.Row="0" Margin="8,8,8,6">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="6" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="{Binding Assets.MissingMediaBannerText}"
-                                   Style="{DynamicResource Type.Caption}"
-                                   Foreground="{DynamicResource Status.Warning}"
-                                   TextWrapping="Wrap"
-                                   VerticalAlignment="Center" />
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="6,0,0,0">
+                        <Button Grid.Column="0"
+                                Style="{DynamicResource Button.Primary}"
+                                Height="28"
+                                Command="{Binding Assets.ImportMediaCommand}">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.Plus}" Fill="{DynamicResource Text.OnAccent}" Margin="0,0,6,0" />
+                                <TextBlock Text="Import Media..." Foreground="{DynamicResource Text.OnAccent}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button Grid.Column="2"
+                                Style="{DynamicResource Button.Secondary}"
+                                Height="28"
+                                Padding="8,0"
+                                Command="{Binding Assets.ReplaceProjectAudioCommand}"
+                                ToolTip="Replace Project Audio (Guided Option A/B)">
+                            <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.Refresh}" />
+                        </Button>
+                    </Grid>
+
+                    <!-- Missing Media Summary Banner -->
+                    <Border Grid.Row="1"
+                            Background="{DynamicResource Status.WarningSubtle}"
+                            BorderBrush="{DynamicResource Status.Warning}"
+                            BorderThickness="1"
+                            CornerRadius="{DynamicResource Radius.SM}"
+                            Margin="8,0,8,6"
+                            Padding="8,6"
+                            Visibility="{Binding Assets.HasMissingMedia, Converter={StaticResource BoolToVis}}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{Binding Assets.MissingMediaBannerText}"
+                                       Style="{DynamicResource Type.Caption}"
+                                       Foreground="{DynamicResource Status.Warning}"
+                                       TextWrapping="Wrap"
+                                       VerticalAlignment="Center" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="6,0,0,0">
+                                <Button Style="{DynamicResource Button.Secondary}"
+                                        Content="Relink"
+                                        Height="24"
+                                        MinHeight="24"
+                                        Padding="8,0"
+                                        Command="{Binding Assets.RelinkFirstMissingCommand}" />
+                                <Button Style="{DynamicResource Button.Secondary}"
+                                        Content="Batch..."
+                                        Height="24"
+                                        MinHeight="24"
+                                        Padding="6,0"
+                                        Margin="4,0,0,0"
+                                        ToolTip="Scan a folder to relink all missing media at once"
+                                        Command="{Binding Assets.BatchRelinkFromFolderCommand}" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <!-- Search Input with Magnifier -->
+                    <Grid Grid.Row="2" Margin="8,0,8,6">
+                        <TextBox Padding="26,4,24,4"
+                                 MinHeight="28"
+                                 Text="{Binding Assets.SearchQuery, UpdateSourceTrigger=PropertyChanged}"
+                                 Tag="Filter assets..." />
+                        <Path Style="{DynamicResource Icon.14}"
+                              Width="12" Height="12"
+                              Data="{DynamicResource Icon.Search}"
+                              Fill="{DynamicResource Text.Muted}"
+                              HorizontalAlignment="Left"
+                              VerticalAlignment="Center"
+                              Margin="8,0,0,0" />
+                        <Button Style="{DynamicResource Button.IconCompact}"
+                                Width="20" Height="20" MinWidth="20" MinHeight="20"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Center"
+                                Margin="0,0,4,0"
+                                ToolTip="Clear Search"
+                                Visibility="{Binding Assets.SearchQuery, Converter={StaticResource NotEmptyToVis}}"
+                                Click="OnClearAssetSearchClick">
+                            <Path Style="{DynamicResource Icon.14}" Width="10" Height="10" Data="{DynamicResource Icon.Close}" />
+                        </Button>
+                    </Grid>
+
+                    <!-- Filter Pills -->
+                    <WrapPanel Grid.Row="3" Margin="8,0,8,4">
+                        <RadioButton Style="{StaticResource AssetFilterPillStyle}" Content="All"
+                                     IsChecked="{Binding Assets.ActiveFilter, Converter={StaticResource EnumEquals}, ConverterParameter=All}" />
+                        <RadioButton Style="{StaticResource AssetFilterPillStyle}" Content="Audio"
+                                     IsChecked="{Binding Assets.ActiveFilter, Converter={StaticResource EnumEquals}, ConverterParameter=Audio}" />
+                        <RadioButton Style="{StaticResource AssetFilterPillStyle}" Content="Image"
+                                     IsChecked="{Binding Assets.ActiveFilter, Converter={StaticResource EnumEquals}, ConverterParameter=Image}" />
+                        <RadioButton Style="{StaticResource AssetFilterPillStyle}" Content="GIF"
+                                     IsChecked="{Binding Assets.ActiveFilter, Converter={StaticResource EnumEquals}, ConverterParameter=Gif}" />
+                        <RadioButton Style="{StaticResource AssetFilterPillStyle}" Content="Video"
+                                     IsChecked="{Binding Assets.ActiveFilter, Converter={StaticResource EnumEquals}, ConverterParameter=Video}" />
+                    </WrapPanel>
+
+                    <!-- Asset List (Drag-to-Timeline + Context Menu) -->
+                    <Grid Grid.Row="4">
+                        <StackPanel VerticalAlignment="Center"
+                                    HorizontalAlignment="Center"
+                                    Margin="16"
+                                    Visibility="{Binding Assets.HasNoAssets, Converter={StaticResource BoolToVis}}">
+                            <Path Style="{DynamicResource Icon.20}" Data="{DynamicResource Icon.Assets}" Fill="{DynamicResource Text.Muted}" HorizontalAlignment="Center" Margin="0,0,0,8" />
+                            <TextBlock Text="Drop audio, images, GIFs, or video here"
+                                       Style="{DynamicResource Type.Label}"
+                                       TextAlignment="Center"
+                                       TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <ListBox ItemsSource="{Binding Assets.FilteredAssets}"
+                                 SelectedItem="{Binding Assets.SelectedAsset}"
+                                 Padding="6,0,6,6">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid MouseMove="OnAssetItemMouseMove">
+                                        <Grid.ContextMenu>
+                                            <ContextMenu>
+                                                <MenuItem Header="Add to Timeline" Command="{Binding PlacementTarget.Tag.AddToTimelineCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" CommandParameter="{Binding}" />
+                                                <MenuItem Header="Relink Media..." Command="{Binding PlacementTarget.Tag.RelinkAssetCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" CommandParameter="{Binding}" />
+                                                <MenuItem Header="Reveal in File Explorer" Command="{Binding PlacementTarget.Tag.RevealInExplorerCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" CommandParameter="{Binding}" />
+                                                <Separator />
+                                                <MenuItem Header="Remove Unused" IsEnabled="{Binding IsUnused}" Command="{Binding PlacementTarget.Tag.RemoveUnusedAssetCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" CommandParameter="{Binding}" />
+                                            </ContextMenu>
+                                        </Grid.ContextMenu>
+                                        <Grid.Tag>
+                                            <Binding Path="DataContext.Assets" RelativeSource="{RelativeSource AncestorType=UserControl}" />
+                                        </Grid.Tag>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="8" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <Border Grid.Column="0" Style="{DynamicResource Border.Badge}" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding TypeLabel}" Style="{DynamicResource Type.MonoSmall}" />
+                                        </Border>
+
+                                        <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding DisplayName}" Style="{DynamicResource Type.Label}" Foreground="{DynamicResource Text.Primary}" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding MetadataSummary}" Style="{DynamicResource Type.Caption}" TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+
+                                        <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Button Style="{DynamicResource Button.Ghost}"
+                                                    Content="Relink"
+                                                    Foreground="{DynamicResource Status.Warning}"
+                                                    Padding="6,2"
+                                                    MinHeight="22"
+                                                    Command="{Binding DataContext.Assets.RelinkAssetCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    CommandParameter="{Binding}"
+                                                    Visibility="{Binding IsMissing, Converter={StaticResource BoolToVis}}" />
+                                            <Button Style="{DynamicResource Button.IconCompact}"
+                                                    Command="{Binding DataContext.Assets.AddToTimelineCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    CommandParameter="{Binding}"
+                                                    ToolTip="Add to Timeline">
+                                                <Path Style="{DynamicResource Icon.14}" Width="12" Height="12" Data="{DynamicResource Icon.Plus}" />
+                                            </Button>
+                                        </StackPanel>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </Grid>
+                </Grid>
+
+                <!-- ======================================================= -->
+                <!-- 3. PRESETS SECTION (Default - Reference 1:1 2-Col Grid) -->
+                <!-- ======================================================= -->
+                <Grid Visibility="{Binding IsPresetsSection, Converter={StaticResource BoolToVis}}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <!-- Search Box with Magnifier -->
+                    <Grid Grid.Row="0" Margin="8,8,8,6">
+                        <TextBox Padding="26,4,24,4"
+                                 MinHeight="28"
+                                 Text="{Binding PresetSearchQuery, UpdateSourceTrigger=PropertyChanged}"
+                                 Tag="Search presets..." />
+                        <Path Style="{DynamicResource Icon.14}"
+                              Width="12" Height="12"
+                              Data="{DynamicResource Icon.Search}"
+                              Fill="{DynamicResource Text.Muted}"
+                              HorizontalAlignment="Left"
+                              VerticalAlignment="Center"
+                              Margin="8,0,0,0" />
+                        <Button Style="{DynamicResource Button.IconCompact}"
+                                Width="20" Height="20" MinWidth="20" MinHeight="20"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Center"
+                                Margin="0,0,4,0"
+                                ToolTip="Clear Search"
+                                Visibility="{Binding PresetSearchQuery, Converter={StaticResource NotEmptyToVis}}"
+                                Click="OnClearPresetSearchClick">
+                            <Path Style="{DynamicResource Icon.14}" Width="10" Height="10" Data="{DynamicResource Icon.Close}" />
+                        </Button>
+                    </Grid>
+
+                    <!-- Category Filter Pills (All | Circle | Spectrum | Waveform) -->
+                    <WrapPanel Grid.Row="1" Margin="6,0,6,4">
+                        <views:CommandDrivenToggleButton Style="{StaticResource PresetCategoryPillStyle}"
+                                                         Content="All"
+                                                         IsChecked="{Binding IsPresetCategoryAll, Mode=OneWay}"
+                                                         Command="{Binding SelectPresetCategoryCommand}"
+                                                         CommandParameter="All" />
+                        <views:CommandDrivenToggleButton Style="{StaticResource PresetCategoryPillStyle}"
+                                                         Content="Circle"
+                                                         IsChecked="{Binding IsPresetCategoryCircle, Mode=OneWay}"
+                                                         Command="{Binding SelectPresetCategoryCommand}"
+                                                         CommandParameter="Circle" />
+                        <views:CommandDrivenToggleButton Style="{StaticResource PresetCategoryPillStyle}"
+                                                         Content="Spectrum"
+                                                         IsChecked="{Binding IsPresetCategorySpectrum, Mode=OneWay}"
+                                                         Command="{Binding SelectPresetCategoryCommand}"
+                                                         CommandParameter="Spectrum" />
+                        <views:CommandDrivenToggleButton Style="{StaticResource PresetCategoryPillStyle}"
+                                                         Content="Waveform"
+                                                         IsChecked="{Binding IsPresetCategoryWaveform, Mode=OneWay}"
+                                                         Command="{Binding SelectPresetCategoryCommand}"
+                                                         CommandParameter="Waveform" />
+                    </WrapPanel>
+
+                    <!-- 2-Column Preset Card Grid -->
+                    <Grid Grid.Row="2">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Disabled"
+                                      Padding="5,2,5,6">
+                            <ItemsControl ItemsSource="{Binding FilteredPresets}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <UniformGrid Columns="2" VerticalAlignment="Top" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Style="{DynamicResource Border.PresetCard}"
+                                                Margin="3"
+                                                Padding="4"
+                                                ToolTip="{Binding Description}">
+                                            <Grid>
+                                                <!-- Main Clickable Card Surface -->
+                                                <Button Style="{StaticResource PresetCardActionButton}"
+                                                        Command="{Binding ApplyCommand}">
+                                                    <StackPanel>
+                                                        <controls:PresetPreviewThumbnail Height="68"
+                                                                                         CornerRadius="4"
+                                                                                         PresetKind="{Binding PreviewKind}"
+                                                                                         PresetName="{Binding Name}"
+                                                                                         PrimaryColor="{Binding PrimaryHex}"
+                                                                                         SecondaryColor="{Binding SecondaryHex}" />
+                                                        <TextBlock Text="{Binding Name}"
+                                                                   Style="{DynamicResource Type.Label}"
+                                                                   FontSize="{DynamicResource FontSize.Caption}"
+                                                                   FontWeight="Medium"
+                                                                   Foreground="{DynamicResource Text.Primary}"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   Margin="3,5,3,2" />
+                                                    </StackPanel>
+                                                </Button>
+
+                                                <!-- Top-Right Favorite Heart ToggleButton -->
+                                                <views:CommandDrivenToggleButton Style="{StaticResource PresetFavoriteToggleStyle}"
+                                                                                 HorizontalAlignment="Right"
+                                                                                 VerticalAlignment="Top"
+                                                                                 Margin="4"
+                                                                                 IsChecked="{Binding IsFavorite, Mode=OneWay}"
+                                                                                 Command="{Binding ToggleFavoriteCommand}"
+                                                                                 ToolTip="Favorite Preset" />
+
+                                                <!-- Top-Left Delete Button for Custom User Presets -->
+                                                <Button Style="{DynamicResource Button.IconCompact}"
+                                                        Width="20" Height="20" MinWidth="20" MinHeight="20"
+                                                        HorizontalAlignment="Left"
+                                                        VerticalAlignment="Top"
+                                                        Margin="4"
+                                                        Background="{DynamicResource Surface.OverlayScrim}"
+                                                        ToolTip="Delete Custom Preset"
+                                                        Visibility="{Binding IsBuiltIn, Converter={StaticResource InvBoolToVis}}"
+                                                        Command="{Binding DeleteCommand}">
+                                                    <Path Style="{DynamicResource Icon.14}" Width="10" Height="10"
+                                                          Data="{DynamicResource Icon.Trash}"
+                                                          Fill="{DynamicResource Text.OnAccent}" />
+                                                </Button>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+
+                        <!-- Empty Search State -->
+                        <StackPanel VerticalAlignment="Center"
+                                    HorizontalAlignment="Center"
+                                    Margin="16"
+                                    IsHitTestVisible="False">
+                            <StackPanel.Style>
+                                <Style TargetType="{x:Type StackPanel}">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding FilteredPresets.Count}" Value="0">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </StackPanel.Style>
+                            <Path Style="{DynamicResource Icon.20}" Data="{DynamicResource Icon.Star}" Fill="{DynamicResource Text.Muted}" HorizontalAlignment="Center" Margin="0,0,0,6" />
+                            <TextBlock Text="No matching presets"
+                                       Style="{DynamicResource Type.Label}"
+                                       TextAlignment="Center" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Bottom Footer Actions -->
+                    <Border Grid.Row="3"
+                            Background="{DynamicResource Surface.Panel}"
+                            BorderBrush="{DynamicResource Border.Subtle}"
+                            BorderThickness="0,1,0,0"
+                            Padding="8,6">
+                        <StackPanel>
                             <Button Style="{DynamicResource Button.Secondary}"
-                                    Content="Relink"
+                                    Height="26"
+                                    MinHeight="26"
+                                    Padding="8,0"
+                                    Margin="0,0,0,4"
+                                    Command="{Binding SaveSelectedClipAsPresetCommand}"
+                                    ToolTip="Save the currently selected Visualizer, Effect, or Text clip as a reusable preset">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Style="{DynamicResource Icon.14}" Width="11" Height="11" Data="{DynamicResource Icon.Plus}" Margin="0,0,5,0" />
+                                    <TextBlock Text="Save Selected Clip as Preset" FontSize="{DynamicResource FontSize.Caption}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </Button>
+                            <Button Style="{DynamicResource Button.Ghost}"
                                     Height="24"
                                     MinHeight="24"
                                     Padding="8,0"
-                                    Command="{Binding Assets.RelinkFirstMissingCommand}" />
-                            <Button Style="{DynamicResource Button.Secondary}"
-                                    Content="Batch..."
-                                    Height="24"
-                                    MinHeight="24"
-                                    Padding="6,0"
-                                    Margin="4,0,0,0"
-                                    ToolTip="Scan a folder to relink all missing media at once"
-                                    Command="{Binding Assets.BatchRelinkFromFolderCommand}" />
+                                    Command="{Binding ImportExternalProjectCommand}"
+                                    ToolTip="Import Avee Player (.viz) or After Effects (.aep / .aepx) template">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Style="{DynamicResource Icon.14}" Width="11" Height="11" Data="{DynamicResource Icon.FolderOpen}" Margin="0,0,5,0" />
+                                    <TextBlock Text="Import .viz / .aep..." FontSize="{DynamicResource FontSize.Caption}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
                         </StackPanel>
-                    </Grid>
-                </Border>
+                    </Border>
+                </Grid>
 
-                <!-- Search Input -->
-                <TextBox Grid.Row="2"
-                         Margin="8,0,8,6"
-                         Text="{Binding Assets.SearchQuery, UpdateSourceTrigger=PropertyChanged}"
-                         Tag="Filter assets..." />
+                <!-- ======================================================= -->
+                <!-- 4. VISUALIZERS SECTION (2-Column 1-Click Studio Cards)  -->
+                <!-- ======================================================= -->
+                <ScrollViewer Visibility="{Binding IsVisualizersSection, Converter={StaticResource BoolToVis}}"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled"
+                              Padding="8">
+                    <StackPanel>
+                        <TextBlock Text="1-click add audio-reactive visualizer layers at the playhead."
+                                   Style="{DynamicResource Type.Caption}"
+                                   TextWrapping="Wrap"
+                                   Margin="2,0,2,8" />
 
-                <!-- Filter Chips -->
-                <WrapPanel Grid.Row="3" Margin="8,0,8,6">
-                    <RadioButton Style="{DynamicResource RadioButton.Segmented}" Padding="7,4" GroupName="AssetFilter" Content="All"
-                                 IsChecked="{Binding Assets.ActiveFilter, Converter={StaticResource EnumEquals}, ConverterParameter=All}" />
-                    <RadioButton Style="{DynamicResource RadioButton.Segmented}" Padding="7,4" GroupName="AssetFilter" Content="Audio"
-                                 IsChecked="{Binding Assets.ActiveFilter, Converter={StaticResource EnumEquals}, ConverterParameter=Audio}" />
-                    <RadioButton Style="{DynamicResource RadioButton.Segmented}" Padding="7,4" GroupName="AssetFilter" Content="Image"
-                                 IsChecked="{Binding Assets.ActiveFilter, Converter={StaticResource EnumEquals}, ConverterParameter=Image}" />
-                    <RadioButton Style="{DynamicResource RadioButton.Segmented}" Padding="7,4" GroupName="AssetFilter" Content="GIF"
-                                 IsChecked="{Binding Assets.ActiveFilter, Converter={StaticResource EnumEquals}, ConverterParameter=Gif}" />
-                    <RadioButton Style="{DynamicResource RadioButton.Segmented}" Padding="7,4" GroupName="AssetFilter" Content="Video"
-                                 IsChecked="{Binding Assets.ActiveFilter, Converter={StaticResource EnumEquals}, ConverterParameter=Video}" />
-                </WrapPanel>
+                        <UniformGrid Columns="2" Margin="-3,0,-3,8">
+                            <!-- Circle Visualizer -->
+                            <Border Style="{DynamicResource Border.PresetCard}" Margin="3" Padding="4"
+                                    ToolTip="Add a radial Circle Visualizer layer">
+                                <Button Style="{StaticResource PresetCardActionButton}"
+                                        Command="{Binding Timeline.AddQuickClipCommand}"
+                                        CommandParameter="Circle">
+                                    <StackPanel>
+                                        <controls:PresetPreviewThumbnail Height="68" CornerRadius="4"
+                                                                         PresetKind="Circle"
+                                                                         PresetName="Circle Visualizer" />
+                                        <TextBlock Text="Circle Visualizer"
+                                                   Style="{DynamicResource Type.Label}"
+                                                   FontSize="{DynamicResource FontSize.Caption}"
+                                                   FontWeight="Medium"
+                                                   Foreground="{DynamicResource Text.Primary}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Margin="3,5,3,2" />
+                                    </StackPanel>
+                                </Button>
+                            </Border>
 
-                <!-- Asset List -->
-                <Grid Grid.Row="4">
-                    <StackPanel VerticalAlignment="Center"
-                                HorizontalAlignment="Center"
-                                Margin="16"
-                                Visibility="{Binding Assets.HasNoAssets, Converter={StaticResource BoolToVis}}">
-                        <Path Style="{DynamicResource Icon.20}" Data="{DynamicResource Icon.Assets}" Fill="{DynamicResource Text.Muted}" HorizontalAlignment="Center" Margin="0,0,0,8" />
-                        <TextBlock Text="Drop audio, images, GIFs, or video here"
-                                   Style="{DynamicResource Type.Label}"
-                                   TextAlignment="Center"
-                                   TextWrapping="Wrap" />
+                            <!-- Spectrum Bars -->
+                            <Border Style="{DynamicResource Border.PresetCard}" Margin="3" Padding="4"
+                                    ToolTip="Add a multi-bar Spectrum Visualizer layer">
+                                <Button Style="{StaticResource PresetCardActionButton}"
+                                        Command="{Binding Timeline.AddQuickClipCommand}"
+                                        CommandParameter="Spectrum">
+                                    <StackPanel>
+                                        <controls:PresetPreviewThumbnail Height="68" CornerRadius="4"
+                                                                         PresetKind="Spectrum"
+                                                                         PresetName="Spectrum Bars" />
+                                        <TextBlock Text="Spectrum Bars"
+                                                   Style="{DynamicResource Type.Label}"
+                                                   FontSize="{DynamicResource FontSize.Caption}"
+                                                   FontWeight="Medium"
+                                                   Foreground="{DynamicResource Text.Primary}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Margin="3,5,3,2" />
+                                    </StackPanel>
+                                </Button>
+                            </Border>
+
+                            <!-- Waveform Silk -->
+                            <Border Style="{DynamicResource Border.PresetCard}" Margin="3" Padding="4"
+                                    ToolTip="Add a smooth Waveform Silk layer">
+                                <Button Style="{StaticResource PresetCardActionButton}"
+                                        Command="{Binding Timeline.AddQuickClipCommand}"
+                                        CommandParameter="Waveform">
+                                    <StackPanel>
+                                        <controls:PresetPreviewThumbnail Height="68" CornerRadius="4"
+                                                                         PresetKind="Waveform"
+                                                                         PresetName="Waveform Silk" />
+                                        <TextBlock Text="Waveform Silk"
+                                                   Style="{DynamicResource Type.Label}"
+                                                   FontSize="{DynamicResource FontSize.Caption}"
+                                                   FontWeight="Medium"
+                                                   Foreground="{DynamicResource Text.Primary}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Margin="3,5,3,2" />
+                                    </StackPanel>
+                                </Button>
+                            </Border>
+
+                            <!-- Particle Field -->
+                            <Border Style="{DynamicResource Border.PresetCard}" Margin="3" Padding="4"
+                                    ToolTip="Add a beat-reactive Particle Field layer">
+                                <Button Style="{StaticResource PresetCardActionButton}"
+                                        Command="{Binding Timeline.AddQuickClipCommand}"
+                                        CommandParameter="Particles">
+                                    <StackPanel>
+                                        <controls:PresetPreviewThumbnail Height="68" CornerRadius="4"
+                                                                         PresetKind="Particles"
+                                                                         PresetName="Particle Field" />
+                                        <TextBlock Text="Particle Field"
+                                                   Style="{DynamicResource Type.Label}"
+                                                   FontSize="{DynamicResource FontSize.Caption}"
+                                                   FontWeight="Medium"
+                                                   Foreground="{DynamicResource Text.Primary}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Margin="3,5,3,2" />
+                                    </StackPanel>
+                                </Button>
+                            </Border>
+                        </UniformGrid>
+
+                        <Button Style="{DynamicResource Button.Secondary}"
+                                Height="28"
+                                Command="{Binding SelectNavSectionCommand}"
+                                CommandParameter="{x:Static vm:LeftNavSection.Presets}">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Style="{DynamicResource Icon.14}" Width="12" Height="12" Data="{DynamicResource Icon.Star}" Margin="0,0,6,0" />
+                                <TextBlock Text="Browse All Presets" FontSize="{DynamicResource FontSize.Caption}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
                     </StackPanel>
+                </ScrollViewer>
 
-                    <ListBox ItemsSource="{Binding Assets.FilteredAssets}"
-                             SelectedItem="{Binding Assets.SelectedAsset}"
-                             Padding="6,0,6,6">
-                        <ListBox.ItemTemplate>
-                            <DataTemplate>
-                                <Grid MouseMove="OnAssetItemMouseMove">
-                                    <Grid.ContextMenu>
-                                        <ContextMenu>
-                                            <MenuItem Header="Add to Timeline" Command="{Binding PlacementTarget.Tag.AddToTimelineCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" CommandParameter="{Binding}" />
-                                            <MenuItem Header="Relink Media..." Command="{Binding PlacementTarget.Tag.RelinkAssetCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" CommandParameter="{Binding}" />
-                                            <MenuItem Header="Reveal in File Explorer" Command="{Binding PlacementTarget.Tag.RevealInExplorerCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" CommandParameter="{Binding}" />
-                                            <Separator />
-                                            <MenuItem Header="Remove Unused" IsEnabled="{Binding IsUnused}" Command="{Binding PlacementTarget.Tag.RemoveUnusedAssetCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" CommandParameter="{Binding}" />
-                                        </ContextMenu>
-                                    </Grid.ContextMenu>
-                                    <Grid.Tag>
-                                        <Binding Path="DataContext.Assets" RelativeSource="{RelativeSource AncestorType=UserControl}" />
-                                    </Grid.Tag>
+                <!-- ======================================================= -->
+                <!-- 5. EFFECTS SECTION (1-Click Audio-Reactive FX Cards)    -->
+                <!-- ======================================================= -->
+                <ScrollViewer Visibility="{Binding IsEffectsSection, Converter={StaticResource BoolToVis}}"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled"
+                              Padding="8">
+                    <StackPanel>
+                        <TextBlock Text="1-click add audio-reactive effect layers to your composition."
+                                   Style="{DynamicResource Type.Caption}"
+                                   TextWrapping="Wrap"
+                                   Margin="2,0,2,8" />
+
+                        <!-- Bass Pulse -->
+                        <Border Style="{DynamicResource Border.PresetCard}" Margin="0,0,0,6" Padding="8">
+                            <Button Style="{StaticResource PresetCardActionButton}"
+                                    Command="{Binding Timeline.AddQuickClipCommand}"
+                                    CommandParameter="BassPulse">
+                                <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="8" />
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-
-                                    <Border Grid.Column="0" Style="{DynamicResource Border.Badge}" VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding TypeLabel}" Style="{DynamicResource Type.MonoSmall}" />
+                                    <Border Grid.Column="0" Width="28" Height="28"
+                                            Background="{DynamicResource Accent.SubtleFill}"
+                                            CornerRadius="{DynamicResource Radius.SM}">
+                                        <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.AudioReactivity}" Fill="{DynamicResource Accent.Glow}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                     </Border>
-
                                     <StackPanel Grid.Column="2" VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding DisplayName}" Style="{DynamicResource Type.Label}" Foreground="{DynamicResource Text.Primary}" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Text="{Binding MetadataSummary}" Style="{DynamicResource Type.Caption}" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="Bass Pulse" Style="{DynamicResource Type.Label}" FontWeight="SemiBold" Foreground="{DynamicResource Text.Primary}" />
+                                        <TextBlock Text="Audio-driven low-end zoom pulse" Style="{DynamicResource Type.Caption}" TextTrimming="CharacterEllipsis" />
                                     </StackPanel>
-
-                                    <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <Button Style="{DynamicResource Button.Ghost}"
-                                                Content="Relink"
-                                                Foreground="{DynamicResource Status.Warning}"
-                                                Padding="6,2"
-                                                MinHeight="22"
-                                                Command="{Binding DataContext.Assets.RelinkAssetCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                CommandParameter="{Binding}"
-                                                Visibility="{Binding IsMissing, Converter={StaticResource BoolToVis}}" />
-                                        <Button Style="{DynamicResource Button.IconCompact}"
-                                                Command="{Binding DataContext.Assets.AddToTimelineCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                CommandParameter="{Binding}"
-                                                ToolTip="Add to Timeline">
-                                            <Path Style="{DynamicResource Icon.14}" Width="12" Height="12" Data="{DynamicResource Icon.Plus}" />
-                                        </Button>
-                                    </StackPanel>
+                                    <Path Grid.Column="3" Style="{DynamicResource Icon.14}" Width="12" Height="12" Data="{DynamicResource Icon.Plus}" VerticalAlignment="Center" />
                                 </Grid>
-                            </DataTemplate>
-                        </ListBox.ItemTemplate>
-                    </ListBox>
-                </Grid>
-            </Grid>
-        </TabItem>
+                            </Button>
+                        </Border>
 
-        <!-- LAYERS TAB (Z-Order Stack) -->
-        <TabItem Header="Layers">
-            <ScrollViewer VerticalScrollBarVisibility="Auto">
-                <ItemsControl ItemsSource="{Binding Layers.Layers}">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <controls:TrackHeaderRowControl TrackName="{Binding Name}"
-                                                            TrackType="{Binding Type}"
-                                                            IsTrackVisible="{Binding IsVisible, Mode=TwoWay}"
-                                                            IsTrackMuted="{Binding IsMuted, Mode=TwoWay}"
-                                                            IsTrackLocked="{Binding IsLocked, Mode=TwoWay}"
-                                                            IsTargetedBySelectedEffect="{Binding IsTargetedBySelectedEffect}"
-                                                            SelectCommand="{Binding SelectCommand}"
-                                                            DeleteCommand="{Binding DeleteCommand}"
-                                                            MoveUpCommand="{Binding MoveUpCommand}"
-                                                            MoveDownCommand="{Binding MoveDownCommand}" />
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-            </ScrollViewer>
-        </TabItem>
+                        <!-- Beat Flash -->
+                        <Border Style="{DynamicResource Border.PresetCard}" Margin="0,0,0,6" Padding="8">
+                            <Button Style="{StaticResource PresetCardActionButton}"
+                                    Command="{Binding Timeline.AddQuickClipCommand}"
+                                    CommandParameter="BeatFlash">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Width="28" Height="28"
+                                            Background="{DynamicResource Accent.SubtleFill}"
+                                            CornerRadius="{DynamicResource Radius.SM}">
+                                        <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.Beat}" Fill="{DynamicResource Accent.Glow}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Beat Flash" Style="{DynamicResource Type.Label}" FontWeight="SemiBold" Foreground="{DynamicResource Text.Primary}" />
+                                        <TextBlock Text="Synced highlight flash on beat hits" Style="{DynamicResource Type.Caption}" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                    <Path Grid.Column="3" Style="{DynamicResource Icon.14}" Width="12" Height="12" Data="{DynamicResource Icon.Plus}" VerticalAlignment="Center" />
+                                </Grid>
+                            </Button>
+                        </Border>
 
-        <!-- PRESETS TAB (Visualizer, Branding, Intro/Outro, Custom) -->
-        <TabItem Header="Presets">
-            <Grid>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                </Grid.RowDefinitions>
+                        <!-- Glow / Bloom -->
+                        <Border Style="{DynamicResource Border.PresetCard}" Margin="0,0,0,6" Padding="8">
+                            <Button Style="{StaticResource PresetCardActionButton}"
+                                    Command="{Binding Timeline.AddQuickClipCommand}"
+                                    CommandParameter="Glow">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Width="28" Height="28"
+                                            Background="{DynamicResource Accent.SubtleFill}"
+                                            CornerRadius="{DynamicResource Radius.SM}">
+                                        <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.Sparkles}" Fill="{DynamicResource Accent.Glow}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Glow / Bloom" Style="{DynamicResource Type.Label}" FontWeight="SemiBold" Foreground="{DynamicResource Text.Primary}" />
+                                        <TextBlock Text="Soft neon halo across bright layers" Style="{DynamicResource Type.Caption}" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                    <Path Grid.Column="3" Style="{DynamicResource Icon.14}" Width="12" Height="12" Data="{DynamicResource Icon.Plus}" VerticalAlignment="Center" />
+                                </Grid>
+                            </Button>
+                        </Border>
 
-                <Grid Grid.Row="0" Margin="8,8,8,6">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="6" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <Button Grid.Column="0"
-                            Style="{DynamicResource Button.Secondary}"
-                            Height="28"
-                            Command="{Binding SaveSelectedClipAsPresetCommand}"
-                            ToolTip="Save the currently selected Visualizer, Effect, or Text clip as a reusable preset">
-                        <TextBlock Text="+ Save Preset" VerticalAlignment="Center" />
-                    </Button>
-                    <Button Grid.Column="2"
-                            Style="{DynamicResource Button.Secondary}"
-                            Height="28"
-                            Padding="8,0"
-                            Command="{Binding ImportExternalProjectCommand}"
-                            ToolTip="Import Avee Player (.viz) or After Effects (.aep / .aepx) template">
-                        <TextBlock Text="Import .viz / .aep" VerticalAlignment="Center" />
-                    </Button>
-                </Grid>
+                        <!-- Vignette -->
+                        <Border Style="{DynamicResource Border.PresetCard}" Margin="0,0,0,6" Padding="8">
+                            <Button Style="{StaticResource PresetCardActionButton}"
+                                    Command="{Binding Timeline.AddQuickClipCommand}"
+                                    CommandParameter="Vignette">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Width="28" Height="28"
+                                            Background="{DynamicResource Accent.SubtleFill}"
+                                            CornerRadius="{DynamicResource Radius.SM}">
+                                        <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.TrackEffect}" Fill="{DynamicResource Accent.Glow}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Vignette" Style="{DynamicResource Type.Label}" FontWeight="SemiBold" Foreground="{DynamicResource Text.Primary}" />
+                                        <TextBlock Text="Cinematic darkened edge framing" Style="{DynamicResource Type.Caption}" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                    <Path Grid.Column="3" Style="{DynamicResource Icon.14}" Width="12" Height="12" Data="{DynamicResource Icon.Plus}" VerticalAlignment="Center" />
+                                </Grid>
+                            </Button>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
 
-                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="6,0,6,6">
-                    <ItemsControl ItemsSource="{Binding Presets}">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <Border Background="{DynamicResource Surface.PanelElevated}"
-                                        BorderBrush="{DynamicResource Border.Subtle}"
-                                        BorderThickness="1"
-                                        CornerRadius="{DynamicResource Radius.SM}"
-                                        Padding="8,7"
-                                        Margin="0,0,0,6">
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel Grid.Column="0" Margin="0,0,6,0">
-                                            <StackPanel Orientation="Horizontal">
+                <!-- ======================================================= -->
+                <!-- 6. TEXT SECTION (Title & Branding + Synced Lyrics)      -->
+                <!-- ======================================================= -->
+                <ScrollViewer Visibility="{Binding IsTextSection, Converter={StaticResource BoolToVis}}"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled"
+                              Padding="8">
+                    <StackPanel>
+                        <TextBlock Text="Add titles, artist branding, or time-synced lyrics."
+                                   Style="{DynamicResource Type.Caption}"
+                                   TextWrapping="Wrap"
+                                   Margin="2,0,2,8" />
+
+                        <!-- Title & Branding -->
+                        <Border Style="{DynamicResource Border.PresetCard}" Margin="0,0,0,6" Padding="8">
+                            <Button Style="{StaticResource PresetCardActionButton}"
+                                    Command="{Binding Timeline.AddQuickClipCommand}"
+                                    CommandParameter="Text">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Width="28" Height="28"
+                                            Background="{DynamicResource Accent.SubtleFill}"
+                                            CornerRadius="{DynamicResource Radius.SM}">
+                                        <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.TrackText}" Fill="{DynamicResource Accent.Glow}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Title &amp; Branding" Style="{DynamicResource Type.Label}" FontWeight="SemiBold" Foreground="{DynamicResource Text.Primary}" />
+                                        <TextBlock Text="Add customizable text layer at playhead" Style="{DynamicResource Type.Caption}" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                    <Path Grid.Column="3" Style="{DynamicResource Icon.14}" Width="12" Height="12" Data="{DynamicResource Icon.Plus}" VerticalAlignment="Center" />
+                                </Grid>
+                            </Button>
+                        </Border>
+
+                        <!-- Open Lyrics Editor -->
+                        <Border Style="{DynamicResource Border.PresetCard}" Margin="0,0,0,6" Padding="8">
+                            <Button Style="{StaticResource PresetCardActionButton}"
+                                    Command="{Binding OpenLyricsEditorCommand}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Width="28" Height="28"
+                                            Background="{DynamicResource Accent.SubtleFill}"
+                                            CornerRadius="{DynamicResource Radius.SM}">
+                                        <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.Rename}" Fill="{DynamicResource Accent.Glow}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Open Lyrics Editor..." Style="{DynamicResource Type.Label}" FontWeight="SemiBold" Foreground="{DynamicResource Text.Primary}" />
+                                        <TextBlock Text="Tap-sync &amp; edit timed lyric lines" Style="{DynamicResource Type.Caption}" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                    <Path Grid.Column="3" Style="{DynamicResource Icon.14}" Width="11" Height="11" Data="{DynamicResource Icon.ChevronRight}" VerticalAlignment="Center" />
+                                </Grid>
+                            </Button>
+                        </Border>
+
+                        <!-- Import Lyrics -->
+                        <Border Style="{DynamicResource Border.PresetCard}" Margin="0,0,0,6" Padding="8">
+                            <Button Style="{StaticResource PresetCardActionButton}"
+                                    Command="{Binding ImportLyricsCommand}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Width="28" Height="28"
+                                            Background="{DynamicResource Accent.SubtleFill}"
+                                            CornerRadius="{DynamicResource Radius.SM}">
+                                        <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.FolderOpen}" Fill="{DynamicResource Accent.Glow}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Import Lyrics (.lrc / .srt)..." Style="{DynamicResource Type.Label}" FontWeight="SemiBold" Foreground="{DynamicResource Text.Primary}" />
+                                        <TextBlock Text="Load subtitle cues onto a Lyrics track" Style="{DynamicResource Type.Caption}" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                    <Path Grid.Column="3" Style="{DynamicResource Icon.14}" Width="11" Height="11" Data="{DynamicResource Icon.ChevronRight}" VerticalAlignment="Center" />
+                                </Grid>
+                            </Button>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- ======================================================= -->
+                <!-- 7. ELEMENTS SECTION (Design Overlays + Local AI Assist) -->
+                <!-- ======================================================= -->
+                <ScrollViewer Visibility="{Binding IsElementsSection, Converter={StaticResource BoolToVis}}"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled"
+                              Padding="8">
+                    <StackPanel>
+                        <TextBlock Text="Drop studio design elements or launch the on-device AI assistant."
+                                   Style="{DynamicResource Type.Caption}"
+                                   TextWrapping="Wrap"
+                                   Margin="2,0,2,8" />
+
+                        <!-- Track Progress Bar -->
+                        <Border Style="{DynamicResource Border.PresetCard}" Margin="0,0,0,6" Padding="8">
+                            <Button Style="{StaticResource PresetCardActionButton}"
+                                    Command="{Binding AddProgressBarElementCommand}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Width="28" Height="28"
+                                            Background="{DynamicResource Accent.SubtleFill}"
+                                            CornerRadius="{DynamicResource Radius.SM}">
+                                        <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.AudioReactivity}" Fill="{DynamicResource Accent.Glow}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Track Progress Bar" Style="{DynamicResource Type.Label}" FontWeight="SemiBold" Foreground="{DynamicResource Text.Primary}" />
+                                        <TextBlock Text="Bottom horizontal audio progress overlay" Style="{DynamicResource Type.Caption}" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                    <Path Grid.Column="3" Style="{DynamicResource Icon.14}" Width="12" Height="12" Data="{DynamicResource Icon.Plus}" VerticalAlignment="Center" />
+                                </Grid>
+                            </Button>
+                        </Border>
+
+                        <!-- Rounded Frame -->
+                        <Border Style="{DynamicResource Border.PresetCard}" Margin="0,0,0,6" Padding="8">
+                            <Button Style="{StaticResource PresetCardActionButton}"
+                                    Command="{Binding AddRoundedFrameElementCommand}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Width="28" Height="28"
+                                            Background="{DynamicResource Accent.SubtleFill}"
+                                            CornerRadius="{DynamicResource Radius.SM}">
+                                        <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.Elements}" Fill="{DynamicResource Accent.Glow}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Rounded Frame" Style="{DynamicResource Type.Label}" FontWeight="SemiBold" Foreground="{DynamicResource Text.Primary}" />
+                                        <TextBlock Text="Luminous circular artwork framing ring" Style="{DynamicResource Type.Caption}" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                    <Path Grid.Column="3" Style="{DynamicResource Icon.14}" Width="12" Height="12" Data="{DynamicResource Icon.Plus}" VerticalAlignment="Center" />
+                                </Grid>
+                            </Button>
+                        </Border>
+
+                        <!-- Channel Watermark -->
+                        <Border Style="{DynamicResource Border.PresetCard}" Margin="0,0,0,6" Padding="8">
+                            <Button Style="{StaticResource PresetCardActionButton}"
+                                    Command="{Binding AddWatermarkElementCommand}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Width="28" Height="28"
+                                            Background="{DynamicResource Accent.SubtleFill}"
+                                            CornerRadius="{DynamicResource Radius.SM}">
+                                        <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.TrackText}" Fill="{DynamicResource Accent.Glow}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Channel Watermark" Style="{DynamicResource Type.Label}" FontWeight="SemiBold" Foreground="{DynamicResource Text.Primary}" />
+                                        <TextBlock Text="Subtle corner branding overlay" Style="{DynamicResource Type.Caption}" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                    <Path Grid.Column="3" Style="{DynamicResource Icon.14}" Width="12" Height="12" Data="{DynamicResource Icon.Plus}" VerticalAlignment="Center" />
+                                </Grid>
+                            </Button>
+                        </Border>
+
+                        <!-- Local AI Assistant -->
+                        <Border Style="{DynamicResource Border.PresetCard}" Margin="0,4,0,6" Padding="8"
+                                BorderBrush="{DynamicResource Accent.Primary}">
+                            <Button Style="{StaticResource PresetCardActionButton}"
+                                    Command="{Binding OpenAiAssistantCommand}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Width="28" Height="28"
+                                            Background="{DynamicResource Accent.Primary}"
+                                            CornerRadius="{DynamicResource Radius.SM}">
+                                        <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.Sparkles}" Fill="{DynamicResource Text.OnAccent}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Local AI Assistant..." Style="{DynamicResource Type.Label}" FontWeight="SemiBold" Foreground="{DynamicResource Text.Primary}" />
+                                        <TextBlock Text="On-device smart composition proposals" Style="{DynamicResource Type.Caption}" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                    <Path Grid.Column="3" Style="{DynamicResource Icon.14}" Width="11" Height="11" Data="{DynamicResource Icon.ChevronRight}" VerticalAlignment="Center" />
+                                </Grid>
+                            </Button>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- ======================================================= -->
+                <!-- 8. TRANSITIONS SECTION (Opacity Fades + Intro/Outro)    -->
+                <!-- ======================================================= -->
+                <ScrollViewer Visibility="{Binding IsTransitionsSection, Converter={StaticResource BoolToVis}}"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled"
+                              Padding="8">
+                    <StackPanel>
+                        <TextBlock Text="CLIP OPACITY KEYFRAMES"
+                                   Style="{DynamicResource Type.Section}"
+                                   Margin="2,0,2,6" />
+
+                        <!-- Fade-In (1s) -->
+                        <Border Style="{DynamicResource Border.PresetCard}" Margin="0,0,0,6" Padding="8">
+                            <Button Style="{StaticResource PresetCardActionButton}"
+                                    Command="{Binding ApplyFadeInTransitionCommand}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Width="28" Height="28"
+                                            Background="{DynamicResource Accent.SubtleFill}"
+                                            CornerRadius="{DynamicResource Radius.SM}">
+                                        <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.Transitions}" Fill="{DynamicResource Accent.Glow}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Fade-In (1s)" Style="{DynamicResource Type.Label}" FontWeight="SemiBold" Foreground="{DynamicResource Text.Primary}" />
+                                        <TextBlock Text="Smooth v2 opacity ramp on selected clip" Style="{DynamicResource Type.Caption}" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                    <Path Grid.Column="3" Style="{DynamicResource Icon.14}" Width="12" Height="12" Data="{DynamicResource Icon.Diamond}" Fill="{DynamicResource Keyframe.Diamond}" VerticalAlignment="Center" />
+                                </Grid>
+                            </Button>
+                        </Border>
+
+                        <!-- Fade-Out (1s) -->
+                        <Border Style="{DynamicResource Border.PresetCard}" Margin="0,0,0,10" Padding="8">
+                            <Button Style="{StaticResource PresetCardActionButton}"
+                                    Command="{Binding ApplyFadeOutTransitionCommand}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Width="28" Height="28"
+                                            Background="{DynamicResource Accent.SubtleFill}"
+                                            CornerRadius="{DynamicResource Radius.SM}">
+                                        <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.Transitions}" Fill="{DynamicResource Accent.Glow}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Fade-Out (1s)" Style="{DynamicResource Type.Label}" FontWeight="SemiBold" Foreground="{DynamicResource Text.Primary}" />
+                                        <TextBlock Text="Smooth v2 opacity fade at clip end" Style="{DynamicResource Type.Caption}" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                    <Path Grid.Column="3" Style="{DynamicResource Icon.14}" Width="12" Height="12" Data="{DynamicResource Icon.Diamond}" Fill="{DynamicResource Keyframe.Diamond}" VerticalAlignment="Center" />
+                                </Grid>
+                            </Button>
+                        </Border>
+
+                        <!-- Intro / Outro Presets -->
+                        <TextBlock Text="INTRO &amp; OUTRO PRESETS"
+                                   Style="{DynamicResource Type.Section}"
+                                   Margin="2,0,2,6" />
+
+                        <ItemsControl ItemsSource="{Binding Presets}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Margin="0,0,0,6" Padding="4" ToolTip="{Binding Description}">
+                                        <Border.Style>
+                                            <Style TargetType="{x:Type Border}" BasedOn="{StaticResource Border.PresetCard}">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Category}" Value="IntroOutro">
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                        <Button Style="{StaticResource PresetCardActionButton}"
+                                                Command="{Binding DataContext.ApplyPresetCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                CommandParameter="{Binding}">
+                                            <StackPanel>
+                                                <controls:PresetPreviewThumbnail Height="56"
+                                                                                 CornerRadius="4"
+                                                                                 PresetKind="IntroOutro"
+                                                                                 PresetName="{Binding Name}" />
                                                 <TextBlock Text="{Binding Name}"
                                                            Style="{DynamicResource Type.Label}"
-                                                           Foreground="{DynamicResource Text.Primary}"
+                                                           FontSize="{DynamicResource FontSize.Caption}"
                                                            FontWeight="SemiBold"
-                                                           TextTrimming="CharacterEllipsis" />
-                                                <Border Style="{DynamicResource Border.Badge}" Margin="6,0,0,0">
-                                                    <TextBlock Text="{Binding Category}" Style="{DynamicResource Type.MonoSmall}" />
-                                                </Border>
+                                                           Foreground="{DynamicResource Text.Primary}"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Margin="4,5,4,1" />
+                                                <TextBlock Text="{Binding Description}"
+                                                           Style="{DynamicResource Type.Caption}"
+                                                           TextWrapping="Wrap"
+                                                           Margin="4,0,4,2" />
                                             </StackPanel>
-                                            <TextBlock Text="{Binding Description}"
-                                                       Style="{DynamicResource Type.Caption}"
-                                                       TextWrapping="Wrap"
-                                                       Margin="0,3,0,0" />
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                            <Button Style="{DynamicResource Button.Secondary}"
-                                                    Content="Apply"
-                                                    Height="24"
-                                                    MinHeight="24"
-                                                    Padding="8,0"
-                                                    Command="{Binding DataContext.ApplyPresetCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                    CommandParameter="{Binding}" />
-                                            <Button Style="{DynamicResource Button.IconCompact}"
-                                                    Margin="4,0,0,0"
-                                                    ToolTip="Delete Custom Preset"
-                                                    Visibility="{Binding IsBuiltIn, Converter={StaticResource InvBoolToVis}}"
-                                                    Command="{Binding DataContext.DeletePresetCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                    CommandParameter="{Binding}">
-                                                <Path Style="{DynamicResource Icon.14}" Width="11" Height="11" Data="{DynamicResource Icon.Trash}" />
-                                            </Button>
-                                        </StackPanel>
-                                    </Grid>
-                                </Border>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
+                                        </Button>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- ======================================================= -->
+                <!-- 9. AUDIO SECTION (Primary Track, Live Meters, Toggles)  -->
+                <!-- ======================================================= -->
+                <ScrollViewer Visibility="{Binding IsAudioSection, Converter={StaticResource BoolToVis}}"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled"
+                              Padding="8">
+                    <StackPanel>
+                        <!-- Primary Project Audio Card -->
+                        <Border Background="{DynamicResource Surface.Card}"
+                                BorderBrush="{DynamicResource Border.Subtle}"
+                                BorderThickness="1"
+                                CornerRadius="{DynamicResource Radius.MD}"
+                                Padding="10,8"
+                                Margin="0,0,0,8">
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                    <Path Style="{DynamicResource Icon.14}" Width="12" Height="12" Data="{DynamicResource Icon.MusicNote}" Fill="{DynamicResource Track.Audio}" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                    <TextBlock Text="PRIMARY PROJECT AUDIO" Style="{DynamicResource Type.Section}" VerticalAlignment="Center" />
+                                </StackPanel>
+
+                                <TextBlock Text="{Binding Inspector.PrimaryAudioDisplay}"
+                                           Style="{DynamicResource Type.Label}"
+                                           Foreground="{DynamicResource Text.Primary}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,0,0,8" />
+
+                                <Button Style="{DynamicResource Button.Primary}"
+                                        Height="28"
+                                        Command="{Binding Assets.ReplaceProjectAudioCommand}"
+                                        ToolTip="Import or Replace Primary Project Audio (Guided Option A/B)">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Style="{DynamicResource Icon.14}" Width="12" Height="12" Data="{DynamicResource Icon.Refresh}" Fill="{DynamicResource Text.OnAccent}" Margin="0,0,6,0" />
+                                        <TextBlock Text="Import / Replace Audio..." FontSize="{DynamicResource FontSize.Caption}" Foreground="{DynamicResource Text.OnAccent}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Live Bass / Mid / Treble Meters & Master Volume -->
+                        <Border Background="{DynamicResource Surface.Card}"
+                                BorderBrush="{DynamicResource Border.Subtle}"
+                                BorderThickness="1"
+                                CornerRadius="{DynamicResource Radius.MD}"
+                                Padding="10,8"
+                                Margin="0,0,0,8">
+                            <StackPanel>
+                                <TextBlock Text="LIVE FREQUENCY METERS" Style="{DynamicResource Type.Section}" Margin="0,0,0,6" />
+
+                                <controls:AudioMeterControl Label="BASS"
+                                                            Level="{Binding BassLevel}"
+                                                            PeakLevel="{Binding BassPeakLevel}"
+                                                            IsBeatActive="{Binding IsBeatActive}"
+                                                            Margin="0,0,0,4" />
+                                <controls:AudioMeterControl Label="MID "
+                                                            Level="{Binding MidLevel}"
+                                                            PeakLevel="{Binding MidLevel}"
+                                                            IsBeatActive="{Binding IsBeatActive}"
+                                                            Margin="0,0,0,4" />
+                                <controls:AudioMeterControl Label="HIGH"
+                                                            Level="{Binding TrebleLevel}"
+                                                            PeakLevel="{Binding TrebleLevel}"
+                                                            IsBeatActive="{Binding IsBeatActive}"
+                                                            Margin="0,0,0,8" />
+
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="6" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button Grid.Column="0"
+                                            Style="{DynamicResource Button.IconCompact}"
+                                            Command="{Binding ToggleMasterMuteCommand}"
+                                            ToolTip="Toggle Master Audio Mute">
+                                        <Path>
+                                            <Path.Style>
+                                                <Style TargetType="{x:Type Path}" BasedOn="{StaticResource Icon.14}">
+                                                    <Setter Property="Data" Value="{DynamicResource Icon.VolumeOn}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsMasterMuted}" Value="True">
+                                                            <Setter Property="Data" Value="{DynamicResource Icon.VolumeOff}" />
+                                                            <Setter Property="Fill" Value="{DynamicResource Status.Warning}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Path.Style>
+                                        </Path>
+                                    </Button>
+                                    <Slider Grid.Column="2"
+                                            Style="{DynamicResource Slider.Violet}"
+                                            Minimum="0"
+                                            Maximum="1"
+                                            Value="{Binding MasterVolume, Mode=TwoWay}"
+                                            ToolTip="Master Audio Volume" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Timeline Audio Display Toggles -->
+                        <Border Background="{DynamicResource Surface.Card}"
+                                BorderBrush="{DynamicResource Border.Subtle}"
+                                BorderThickness="1"
+                                CornerRadius="{DynamicResource Radius.MD}"
+                                Padding="10,8">
+                            <StackPanel>
+                                <TextBlock Text="TIMELINE AUDIO OVERLAYS" Style="{DynamicResource Type.Section}" Margin="0,0,0,6" />
+                                <CheckBox Content="Show Beat Markers"
+                                          IsChecked="{Binding Timeline.ShowBeatMarkers, Mode=TwoWay}"
+                                          Margin="0,0,0,6" />
+                                <CheckBox Content="Show Frequency Energy Strip"
+                                          IsChecked="{Binding Timeline.ShowFrequencyEnergyStrip, Mode=TwoWay}" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
                 </ScrollViewer>
             </Grid>
-        </TabItem>
-    </TabControl>
+        </Grid>
+    </Grid>
 </UserControl>

@@ -224,6 +224,18 @@ public sealed partial class AnimationInspectorViewModel : ObservableObject
     private string? _selectedPropertyId;
 
     [ObservableProperty]
+    private string _selectedAnimatedPropertyName = "Position";
+
+    [ObservableProperty]
+    private IReadOnlyList<long> _selectedPropertyKeyframeTimesUs = [];
+
+    [ObservableProperty]
+    private long _selectedPropertyDurationUs = 1_000_000L;
+
+    [ObservableProperty]
+    private long _selectedPropertyPlayheadLocalUs;
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsCurveEditable))]
     [NotifyPropertyChangedFor(nameof(IsCurveReadOnly))]
     private bool _hasSelectedKeyframe;
@@ -242,7 +254,20 @@ public sealed partial class AnimationInspectorViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsCurveEditable))]
     [NotifyPropertyChangedFor(nameof(IsCurveReadOnly))]
+    [NotifyPropertyChangedFor(nameof(IsCurveLinear))]
+    [NotifyPropertyChangedFor(nameof(IsCurveEaseIn))]
+    [NotifyPropertyChangedFor(nameof(IsCurveEaseOut))]
+    [NotifyPropertyChangedFor(nameof(IsCurveEaseInOut))]
+    [NotifyPropertyChangedFor(nameof(IsCurveHold))]
+    [NotifyPropertyChangedFor(nameof(IsCurveCustomBezier))]
     private EasingPreset _selectedEasingPreset = EasingPreset.EaseInOut;
+
+    public bool IsCurveLinear => SelectedEasingPreset == EasingPreset.Linear;
+    public bool IsCurveEaseIn => SelectedEasingPreset == EasingPreset.EaseIn;
+    public bool IsCurveEaseOut => SelectedEasingPreset == EasingPreset.EaseOut;
+    public bool IsCurveEaseInOut => SelectedEasingPreset == EasingPreset.EaseInOut;
+    public bool IsCurveHold => SelectedEasingPreset == EasingPreset.Hold;
+    public bool IsCurveCustomBezier => SelectedEasingPreset == EasingPreset.CustomBezier;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(BezierPointsReadout))]
@@ -300,6 +325,7 @@ public sealed partial class AnimationInspectorViewModel : ObservableObject
         OnPropertyChanged(nameof(ClipLocalTimeUs));
         RefreshRowStates();
         SyncEasingEditorFromCurrentSelection();
+        RefreshSelectedPropertyMiniStrip();
     }
 
     public void UpdatePlayhead(long globalPlayheadUs)
@@ -312,6 +338,7 @@ public sealed partial class AnimationInspectorViewModel : ObservableObject
 
         // Fast path: update row values & key indicators without rebuilding ObservableCollections.
         RefreshRowStates();
+        RefreshSelectedPropertyMiniStrip();
     }
 
     public void RefreshFromModel()
@@ -319,6 +346,7 @@ public sealed partial class AnimationInspectorViewModel : ObservableObject
         RebuildPropertyRowsIfNeeded(force: false);
         RefreshRowStates();
         RevalidateSelectionAndSyncEasing();
+        RefreshSelectedPropertyMiniStrip();
     }
 
     public void SyncSelectionFromTimeline(IReadOnlyList<KeyframeRef> selectedKeys)
@@ -351,6 +379,7 @@ public sealed partial class AnimationInspectorViewModel : ObservableObject
 
         SyncEasingEditorFromCurrentSelection();
         UpdateRowSelectionFlags();
+        RefreshSelectedPropertyMiniStrip();
     }
 
     public bool RecordOrSetProperty(string propertyId, AnimationValue value, string? description = null)
@@ -542,6 +571,72 @@ public sealed partial class AnimationInspectorViewModel : ObservableObject
 
         SyncEasingEditorFromCurrentSelection();
         UpdateRowSelectionFlags();
+        RefreshSelectedPropertyMiniStrip();
+    }
+
+    [RelayCommand]
+    public void SelectCurvePreset(string? presetName)
+    {
+        if (string.IsNullOrWhiteSpace(presetName))
+        {
+            return;
+        }
+
+        string normalized = presetName.Trim().Replace(" ", string.Empty, StringComparison.Ordinal)
+            .Replace("-", string.Empty, StringComparison.Ordinal)
+            .Replace("_", string.Empty, StringComparison.Ordinal);
+
+        EasingPreset preset;
+        if (string.Equals(normalized, "custom", StringComparison.OrdinalIgnoreCase))
+        {
+            preset = EasingPreset.CustomBezier;
+        }
+        else if (!Enum.TryParse(normalized, ignoreCase: true, out preset))
+        {
+            return;
+        }
+
+        SelectedEasingPreset = preset;
+    }
+
+    [RelayCommand]
+    public void ToggleSelectedPropertyKeyframe()
+    {
+        string? propId = ResolveEffectiveSelectedPropertyId();
+        if (!string.IsNullOrWhiteSpace(propId))
+        {
+            ToggleKeyframeForProperty(propId);
+        }
+    }
+
+    [RelayCommand]
+    public void JumpToSelectedPropertyPrevKeyframe()
+    {
+        string? propId = ResolveEffectiveSelectedPropertyId();
+        if (!string.IsNullOrWhiteSpace(propId))
+        {
+            JumpToPreviousKeyframe(propId);
+        }
+    }
+
+    [RelayCommand]
+    public void JumpToSelectedPropertyNextKeyframe()
+    {
+        string? propId = ResolveEffectiveSelectedPropertyId();
+        if (!string.IsNullOrWhiteSpace(propId))
+        {
+            JumpToNextKeyframe(propId);
+        }
+    }
+
+    [RelayCommand]
+    public void ClearSelectedPropertyTrack()
+    {
+        string? propId = ResolveEffectiveSelectedPropertyId();
+        if (!string.IsNullOrWhiteSpace(propId))
+        {
+            ClearPropertyTrack(propId);
+        }
     }
 
     [RelayCommand]
@@ -865,6 +960,7 @@ public sealed partial class AnimationInspectorViewModel : ObservableObject
 
         SyncEasingEditorFromCurrentSelection();
         UpdateRowSelectionFlags();
+        RefreshSelectedPropertyMiniStrip();
     }
 
     private void SyncEasingEditorFromCurrentSelection()
@@ -918,6 +1014,122 @@ public sealed partial class AnimationInspectorViewModel : ObservableObject
         {
             _syncingEasing = false;
         }
+    }
+
+    private string? ResolveEffectiveSelectedPropertyId()
+    {
+        if (!string.IsNullOrWhiteSpace(SelectedPropertyId) && _rowsById.ContainsKey(SelectedPropertyId))
+        {
+            return SelectedPropertyId;
+        }
+
+        return TransformProperties.FirstOrDefault()?.PropertyId
+            ?? AppearanceProperties.FirstOrDefault()?.PropertyId
+            ?? EffectProperties.FirstOrDefault()?.PropertyId;
+    }
+
+    private void RefreshSelectedPropertyMiniStrip()
+    {
+        SelectedPropertyPlayheadLocalUs = ClipLocalTimeUs;
+        SelectedPropertyDurationUs = Math.Max(1L, _selectedClip?.DurationUs ?? 1_000_000L);
+
+        string? propId = ResolveEffectiveSelectedPropertyId();
+        if (string.IsNullOrWhiteSpace(propId) || _selectedClip is null)
+        {
+            SelectedAnimatedPropertyName = "Position";
+            if (SelectedPropertyKeyframeTimesUs.Count > 0)
+            {
+                SelectedPropertyKeyframeTimesUs = [];
+            }
+
+            return;
+        }
+
+        SelectedAnimatedPropertyName = PropertyRegistry.TryGet(propId, out PropertyDefinition def)
+            ? def.DisplayName
+            : propId;
+
+        List<long> times = CollectPropertyKeyframeTimes(_selectedClip, propId);
+        if (!AreKeyframeTimeListsEqual(SelectedPropertyKeyframeTimesUs, times))
+        {
+            SelectedPropertyKeyframeTimesUs = times;
+        }
+    }
+
+    private static List<long> CollectPropertyKeyframeTimes(Clip clip, string propertyId)
+    {
+        AnimationTrack? track = clip.Animation?.GetTrack(propertyId);
+        if (track is { Keyframes.Count: > 0 })
+        {
+            HashSet<long> set = [];
+            for (int i = 0; i < track.Keyframes.Count; i++)
+            {
+                set.Add(track.Keyframes[i].TimeUs);
+            }
+
+            List<long> result = [.. set];
+            result.Sort();
+            return result;
+        }
+
+        if (clip.Transform is { } tr)
+        {
+            HashSet<long>? legacy = null;
+            static void AddChannel(ref HashSet<long>? target, ModulatedFloat? ch)
+            {
+                if (ch is null || ch.Keyframes.Count == 0) return;
+                target ??= [];
+                for (int i = 0; i < ch.Keyframes.Count; i++)
+                {
+                    target.Add(ch.Keyframes[i].TimeUs);
+                }
+            }
+
+            switch (propertyId)
+            {
+                case "transform.position":
+                    AddChannel(ref legacy, tr.X);
+                    AddChannel(ref legacy, tr.Y);
+                    break;
+                case "transform.scale":
+                    AddChannel(ref legacy, tr.Scale);
+                    AddChannel(ref legacy, tr.ScaleY);
+                    break;
+                case "transform.rotation":
+                    AddChannel(ref legacy, tr.Rotation);
+                    break;
+                case "transform.opacity":
+                    AddChannel(ref legacy, tr.Opacity);
+                    break;
+            }
+
+            if (legacy is { Count: > 0 })
+            {
+                List<long> result = [.. legacy];
+                result.Sort();
+                return result;
+            }
+        }
+
+        return [];
+    }
+
+    private static bool AreKeyframeTimeListsEqual(IReadOnlyList<long> a, IReadOnlyList<long> b)
+    {
+        if (a.Count != b.Count)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < a.Count; i++)
+        {
+            if (a[i] != b[i])
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private bool WouldEasingChangeAnySelectedKeyframe(InterpolationMode interp, EasingDefinition easing)

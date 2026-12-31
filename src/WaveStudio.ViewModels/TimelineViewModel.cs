@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using WaveStudio.Core.Animation;
 using WaveStudio.Core.Commands;
 using WaveStudio.Core.Common;
 using WaveStudio.Core.Media;
@@ -110,6 +111,9 @@ public sealed partial class TimelineViewModel : ObservableObject
     private string? _selectedClipId;
 
     [ObservableProperty]
+    private string? _selectedTrackId;
+
+    [ObservableProperty]
     private string? _selectedEffectTargetSummary;
 
     [ObservableProperty]
@@ -148,6 +152,9 @@ public sealed partial class TimelineViewModel : ObservableObject
         DurationUs = Math.Max(_project.ComputeEntireProjectDurationUs(), Math.Max(WorkAreaEndUs, 30_000_000));
 
         Tracks.Clear();
+        (Track? selectedClipTrack, _) = FindClip(SelectedClipId);
+        string? activeTrackId = selectedClipTrack?.Id ?? SelectedTrackId;
+        int trackNumber = 1;
         foreach (Track track in _project.Tracks.OrderByDescending(t => t.ZOrder))
         {
             Tracks.Add(new TrackRowViewModel(
@@ -156,7 +163,11 @@ public sealed partial class TimelineViewModel : ObservableObject
                 onMoveUp: MoveTrackUp,
                 onMoveDown: MoveTrackDown,
                 onSelect: SelectTrackRow,
-                onDelete: DeleteTrackRow));
+                onDelete: DeleteTrackRow)
+            {
+                TrackNumber = trackNumber++,
+                IsSelected = activeTrackId is not null && string.Equals(track.Id, activeTrackId, StringComparison.Ordinal)
+            });
         }
 
         // Sync primary audio clip timing for waveform alignment.
@@ -203,10 +214,94 @@ public sealed partial class TimelineViewModel : ObservableObject
         return asset is not null && !AssetPathResolver.Exists(asset, _projectDir);
     }
 
+    public IReadOnlyList<long>? GetClipKeyframeLocalTimesUs(Clip? clip) => CollectClipKeyframeLocalTimesUs(clip);
+
+    /// <summary>
+    /// Collects sorted, deduplicated clip-local keyframe timestamps from BOTH v2 Clip.Animation tracks
+    /// and legacy ModulatedFloat channels so ClipLaneHost renders inline diamond markers for every animated clip.
+    /// </summary>
+    public static IReadOnlyList<long>? CollectClipKeyframeLocalTimesUs(Clip? clip)
+    {
+        if (clip is null)
+        {
+            return null;
+        }
+
+        HashSet<long>? unique = null;
+
+        static void AddFromChannel(ref HashSet<long>? target, ModulatedFloat? channel)
+        {
+            if (channel is null || channel.Keyframes.Count == 0)
+            {
+                return;
+            }
+
+            target ??= [];
+            for (int i = 0; i < channel.Keyframes.Count; i++)
+            {
+                target.Add(channel.Keyframes[i].TimeUs);
+            }
+        }
+
+        if (clip.Animation is { Tracks.Count: > 0 } anim)
+        {
+            for (int i = 0; i < anim.Tracks.Count; i++)
+            {
+                AnimationTrack track = anim.Tracks[i];
+                if (track.Keyframes.Count == 0)
+                {
+                    continue;
+                }
+
+                unique ??= [];
+                for (int k = 0; k < track.Keyframes.Count; k++)
+                {
+                    unique.Add(track.Keyframes[k].TimeUs);
+                }
+            }
+        }
+
+        if (clip.Transform is { } tr)
+        {
+            AddFromChannel(ref unique, tr.X);
+            AddFromChannel(ref unique, tr.Y);
+            AddFromChannel(ref unique, tr.Scale);
+            AddFromChannel(ref unique, tr.ScaleY);
+            AddFromChannel(ref unique, tr.Rotation);
+            AddFromChannel(ref unique, tr.Opacity);
+        }
+
+        if (clip.Visualizer is { } viz)
+        {
+            AddFromChannel(ref unique, viz.Sensitivity);
+            AddFromChannel(ref unique, viz.Intensity);
+        }
+
+        if (clip.Effect is { } fx)
+        {
+            AddFromChannel(ref unique, fx.Sensitivity);
+            AddFromChannel(ref unique, fx.Intensity);
+            AddFromChannel(ref unique, fx.MinScale);
+            AddFromChannel(ref unique, fx.MaxScale);
+            AddFromChannel(ref unique, fx.FlashIntensity);
+        }
+
+        if (unique is null || unique.Count == 0)
+        {
+            return null;
+        }
+
+        List<long> sorted = [.. unique];
+        sorted.Sort();
+        return sorted;
+    }
+
     public void SelectClip(string? clipId)
     {
         SelectedClipId = clipId;
         (Track? track, Clip? clip) = FindClip(clipId);
+        SelectedTrackId = track?.Id;
+        UpdateTrackSelectionFlags(SelectedTrackId);
         UpdateEffectTargets();
         _onSelectionChanged(track, clip);
         TimelineVisualsInvalidated?.Invoke(this, EventArgs.Empty);
@@ -216,9 +311,19 @@ public sealed partial class TimelineViewModel : ObservableObject
     {
         if (row is null) return;
         SelectedClipId = null;
+        SelectedTrackId = row.Id;
+        UpdateTrackSelectionFlags(SelectedTrackId);
         UpdateEffectTargets();
         _onSelectionChanged(row.Track, null);
         TimelineVisualsInvalidated?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void UpdateTrackSelectionFlags(string? selectedTrackId)
+    {
+        foreach (TrackRowViewModel row in Tracks)
+        {
+            row.IsSelected = selectedTrackId is not null && string.Equals(row.Id, selectedTrackId, StringComparison.Ordinal);
+        }
     }
 
     public void DeleteTrackRow(TrackRowViewModel? row)
@@ -861,7 +966,14 @@ public sealed partial class TimelineViewModel : ObservableObject
                 affected.Add(t.Id);
             }
 
-            string effectLabel = clip.Effect.Kind == EffectKind.BassPulse ? "Bass Pulse" : "Beat Flash";
+            string effectLabel = clip.Effect.Kind switch
+            {
+                EffectKind.BassPulse => "Bass Pulse",
+                EffectKind.BeatFlash => "Beat Flash",
+                EffectKind.Glow => "Glow / Bloom",
+                EffectKind.Vignette => "Vignette",
+                _ => clip.Effect.Kind.ToString()
+            };
             summary = clip.Effect.Targeting.Mode == EffectTargetMode.AllBelow
                 ? $"{effectLabel} -> {targets.Count} layer(s) below"
                 : $"{effectLabel} -> {targets.Count} specific track(s)";

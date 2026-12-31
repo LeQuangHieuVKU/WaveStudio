@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -24,6 +25,7 @@ public partial class TimelineView : UserControl
     {
         if (_workspace is not null)
         {
+            _workspace.PropertyChanged -= OnWorkspacePropertyChanged;
             _workspace.Timeline.TimelineVisualsInvalidated -= OnTimelineVisualsInvalidated;
             _workspace.Timeline.PropertyChanged -= OnTimelinePropertyChanged;
         }
@@ -31,9 +33,15 @@ public partial class TimelineView : UserControl
         _workspace = DataContext as StudioWorkspaceViewModel;
         if (_workspace is not null)
         {
+            _workspace.PropertyChanged += OnWorkspacePropertyChanged;
             _workspace.Timeline.TimelineVisualsInvalidated += OnTimelineVisualsInvalidated;
             _workspace.Timeline.PropertyChanged += OnTimelinePropertyChanged;
+            UpdatePlayheadTimecodeDisplay(_workspace.PlayheadUs);
             RebuildLaneItems();
+        }
+        else
+        {
+            UpdatePlayheadTimecodeDisplay(0);
         }
     }
 
@@ -41,22 +49,82 @@ public partial class TimelineView : UserControl
     {
         if (_workspace is not null)
         {
+            _workspace.PropertyChanged -= OnWorkspacePropertyChanged;
             _workspace.Timeline.TimelineVisualsInvalidated -= OnTimelineVisualsInvalidated;
             _workspace.Timeline.PropertyChanged -= OnTimelinePropertyChanged;
         }
     }
 
-    private void OnTimelinePropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    private void OnWorkspacePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (_workspace is null)
+        {
+            return;
+        }
+
+        if (e.PropertyName is nameof(StudioWorkspaceViewModel.PlayheadUs))
+        {
+            long playheadUs = _workspace.PlayheadUs;
+            if (Dispatcher.CheckAccess())
+            {
+                UpdatePlayheadTimecodeDisplay(playheadUs);
+            }
+            else
+            {
+                Dispatcher.InvokeAsync(() => UpdatePlayheadTimecodeDisplay(playheadUs));
+            }
+        }
+    }
+
+    private void OnTimelinePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_workspace is null)
+        {
+            return;
+        }
+
         if (e.PropertyName is nameof(TimelineViewModel.ZoomPercent) or nameof(TimelineViewModel.DurationUs))
         {
             Dispatcher.InvokeAsync(UpdateScrollExtents);
+        }
+        else if (e.PropertyName is nameof(TimelineViewModel.PlayheadUs))
+        {
+            long playheadUs = _workspace.Timeline.PlayheadUs;
+            if (Dispatcher.CheckAccess())
+            {
+                UpdatePlayheadTimecodeDisplay(playheadUs);
+            }
+            else
+            {
+                Dispatcher.InvokeAsync(() => UpdatePlayheadTimecodeDisplay(playheadUs));
+            }
         }
     }
 
     private void OnTimelineVisualsInvalidated(object? sender, EventArgs e)
     {
         Dispatcher.InvokeAsync(RebuildLaneItems);
+    }
+
+    private void UpdatePlayheadTimecodeDisplay(long playheadUs)
+    {
+        PlayheadTimecodeText.Text = FormatPlayheadTimecode(playheadUs);
+    }
+
+    private static string FormatPlayheadTimecode(long timeUs)
+    {
+        bool negative = timeUs < 0;
+        long absUs = negative ? -timeUs : timeUs;
+        long totalCentis = absUs / 10_000L;
+        long centis = totalCentis % 100;
+        long totalSec = totalCentis / 100;
+        long sec = totalSec % 60;
+        long totalMin = totalSec / 60;
+        long min = totalMin % 60;
+        long hours = totalMin / 60;
+
+        string prefix = negative ? "-" : string.Empty;
+        return $"{prefix}{hours:D2}:{min:D2}:{sec:D2}.{centis:D2}";
     }
 
     private void RebuildLaneItems()
@@ -76,18 +144,7 @@ public partial class TimelineView : UserControl
                     ? clip.VideoAudio is null || !clip.VideoAudio.Enabled
                     : trackRow.IsMuted;
 
-                List<long>? kfTimes = null;
-                if (clip.Transform is { } tr &&
-                    (tr.X.Keyframes.Count > 0 || tr.Y.Keyframes.Count > 0 || tr.Scale.Keyframes.Count > 0 || tr.Opacity.Keyframes.Count > 0))
-                {
-                    kfTimes = tr.X.Keyframes.Select(k => k.TimeUs)
-                        .Concat(tr.Y.Keyframes.Select(k => k.TimeUs))
-                        .Concat(tr.Scale.Keyframes.Select(k => k.TimeUs))
-                        .Concat(tr.Opacity.Keyframes.Select(k => k.TimeUs))
-                        .Distinct()
-                        .OrderBy(t => t)
-                        .ToList();
-                }
+                IReadOnlyList<long>? kfTimes = _workspace.Timeline.GetClipKeyframeLocalTimesUs(clip);
 
                 clips.Add(new TimelineClipRenderItem(
                     ClipId: clip.Id,
@@ -112,7 +169,8 @@ public partial class TimelineView : UserControl
                 IsVisible: trackRow.IsVisible,
                 IsTargetedBySelectedEffect: trackRow.IsTargetedBySelectedEffect,
                 TrackColorToken: trackRow.TrackColorToken,
-                Clips: clips));
+                Clips: clips,
+                IsTrackSelected: trackRow.IsSelected));
         }
 
         LaneHost.Lanes = lanes;
@@ -158,25 +216,14 @@ public partial class TimelineView : UserControl
         HorizontalScrollBar.Maximum = Math.Max(0.0, totalWidth - viewportW);
     }
 
-    private void OnAddElementButtonClick(object sender, RoutedEventArgs e)
+    private void OnAddMenuButtonClick(object sender, RoutedEventArgs e)
     {
-        if (AddElementButton.ContextMenu is not null)
+        if (AddMenuButton.ContextMenu is not null)
         {
-            AddElementButton.ContextMenu.PlacementTarget = AddElementButton;
-            AddElementButton.ContextMenu.Placement = PlacementMode.Bottom;
-            AddElementButton.ContextMenu.DataContext = DataContext;
-            AddElementButton.ContextMenu.IsOpen = true;
-        }
-    }
-
-    private void OnAddTrackButtonClick(object sender, RoutedEventArgs e)
-    {
-        if (AddTrackButton.ContextMenu is not null)
-        {
-            AddTrackButton.ContextMenu.PlacementTarget = AddTrackButton;
-            AddTrackButton.ContextMenu.Placement = PlacementMode.Bottom;
-            AddTrackButton.ContextMenu.DataContext = DataContext;
-            AddTrackButton.ContextMenu.IsOpen = true;
+            AddMenuButton.ContextMenu.PlacementTarget = AddMenuButton;
+            AddMenuButton.ContextMenu.Placement = PlacementMode.Bottom;
+            AddMenuButton.ContextMenu.DataContext = DataContext;
+            AddMenuButton.ContextMenu.IsOpen = true;
         }
     }
 

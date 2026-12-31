@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using WaveStudio.App.Controls;
 using WaveStudio.ViewModels;
 
 namespace WaveStudio.App.Views;
@@ -19,6 +20,55 @@ public partial class InspectorPanelView : UserControl
     private void OnTrackNameLostFocus(object sender, KeyboardFocusChangedEventArgs e) => Inspector?.CommitTrackName();
     private void OnTransformPreviewChanged(object? sender, double e) => Workspace?.PreviewTransformSlidersLive();
     private void OnTransformCommitted(object? sender, double e) => Workspace?.CommitTransformFromInspector();
+
+    private void OnTransformNumberBoxMouseMove(object sender, MouseEventArgs e)
+    {
+        if (e.LeftButton == MouseButtonState.Pressed && sender is ScrubbableNumberBox box && box.IsMouseCaptured)
+        {
+            Workspace?.PreviewTransformSlidersLive();
+        }
+    }
+
+    private void OnFocusAnimatedPropertyClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string propertyId } && !string.IsNullOrWhiteSpace(propertyId))
+        {
+            Inspector?.Animation.SelectProperty(propertyId);
+        }
+    }
+
+    private void OnMiniStripKeyframeClicked(object? sender, long localUs)
+    {
+        if (Workspace is null || Inspector?.SelectedClip is not { } clip)
+        {
+            return;
+        }
+
+        long targetGlobalUs = clip.StartUs + Math.Max(0L, localUs);
+        Workspace.SeekTo(targetGlobalUs);
+
+        string? propId = Inspector.Animation.SelectedPropertyId
+            ?? Inspector.Animation.TransformProperties.FirstOrDefault()?.PropertyId
+            ?? Inspector.Animation.AppearanceProperties.FirstOrDefault()?.PropertyId
+            ?? Inspector.Animation.EffectProperties.FirstOrDefault()?.PropertyId;
+
+        if (!string.IsNullOrWhiteSpace(propId))
+        {
+            Inspector.Animation.SelectProperty(propId);
+        }
+    }
+
+    private void OnMiniStripPlayheadScrubbed(object? sender, long localUs)
+    {
+        if (Workspace is null || Inspector?.SelectedClip is not { } clip)
+        {
+            return;
+        }
+
+        long targetGlobalUs = clip.StartUs + Math.Max(0L, localUs);
+        Workspace.SeekTo(targetGlobalUs);
+    }
+
     private void OnImageFilterCommitted(object? sender, double e) => Inspector?.CommitImageFilter();
     private void OnImageFilterColorCommitted(object? sender, string hex) => Inspector?.CommitImageFilter();
     private void OnImageFilterLostFocus(object sender, KeyboardFocusChangedEventArgs e) => Inspector?.CommitImageFilter();

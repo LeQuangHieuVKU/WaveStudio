@@ -1,6 +1,10 @@
 <UserControl x:Class="WaveStudio.App.Views.StudioWorkspaceView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+             xmlns:coreAbs="clr-namespace:WaveStudio.Core.Abstractions;assembly=WaveStudio.Core"
+             xmlns:models="clr-namespace:WaveStudio.Core.Models;assembly=WaveStudio.Core"
+             xmlns:vm="clr-namespace:WaveStudio.ViewModels;assembly=WaveStudio.ViewModels"
              xmlns:controls="clr-namespace:WaveStudio.App.Controls"
              xmlns:views="clr-namespace:WaveStudio.App.Views"
              Background="{DynamicResource Surface.Window}"
@@ -12,151 +16,417 @@
         <views:ResourceKeyToBrushConverter x:Key="KeyToBrush" />
     </UserControl.Resources>
 
-    <!-- Exact Spec Section 2.3 Four-Zone Studio Editor Grid -->
+    <!-- WaveStudio Pro 5-Zone Studio Workspace Layout -->
     <Grid x:Name="WorkspaceRootGrid">
         <Grid.RowDefinitions>
-            <RowDefinition Height="40" />
+            <RowDefinition Height="42" />
             <RowDefinition Height="*" MinHeight="260" />
             <RowDefinition x:Name="TimelineSplitterRow" Height="4" />
-            <RowDefinition x:Name="TimelineRow" Height="280" MinHeight="180" />
+            <RowDefinition x:Name="TimelineRow" Height="270" MinHeight="180" />
         </Grid.RowDefinitions>
 
         <!-- =============================================================== -->
-        <!-- ZONE 1: Top Bar (40px)                                          -->
+        <!-- ZONE A: Top Application Bar (42px Frameless Studio Header)      -->
         <!-- =============================================================== -->
         <Border Grid.Row="0"
                 Background="{DynamicResource Surface.PanelElevated}"
                 BorderBrush="{DynamicResource Border.Subtle}"
                 BorderThickness="0,0,0,1"
-                Padding="8,0">
+                Padding="10,0,4,0">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <!-- Left Cluster: Hub, Project Name, File Menu, Undo/Redo -->
-                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                <!-- Left Cluster: Brand Mark + Native 6-Menu Application Bar -->
+                <StackPanel Grid.Column="0"
+                            Orientation="Horizontal"
+                            VerticalAlignment="Center"
+                            shell:WindowChrome.IsHitTestVisibleInChrome="True">
                     <Button Style="{DynamicResource Button.Ghost}"
+                            Padding="6,4"
+                            MinHeight="28"
                             Command="{Binding ReturnToHubCommand}"
-                            ToolTip="Return to Project Hub (keeps active project open)">
-                        <StackPanel Orientation="Horizontal">
-                            <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.ArrowLeft}" Margin="0,0,6,0" />
-                            <TextBlock Text="Hub" VerticalAlignment="Center" />
+                            ToolTip="WaveStudio Pro — Click to return to Project Hub (keeps active project open)">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Path Style="{DynamicResource Icon.16}"
+                                  Width="18"
+                                  Height="16"
+                                  Data="{DynamicResource Icon.WaveStudioMark}"
+                                  Fill="{DynamicResource Accent.Primary}"
+                                  Margin="0,0,7,0" />
+                            <TextBlock Text="WaveStudio Pro"
+                                       Style="{DynamicResource Type.Body}"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource Text.Primary}"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Text="v1.0.0"
+                                       Style="{DynamicResource Type.Caption}"
+                                       Foreground="{DynamicResource Text.Muted}"
+                                       VerticalAlignment="Center"
+                                       Margin="6,1,0,0" />
                         </StackPanel>
                     </Button>
 
-                    <Border Width="1" Height="18" Background="{DynamicResource Border.Subtle}" Margin="6,0" />
+                    <!-- 6 Native Studio Application Menus -->
+                    <Menu Style="{DynamicResource Menu.TopBar}" Margin="6,0,0,0">
+                        <MenuItem Style="{DynamicResource MenuItem.TopBar}" Header="File">
+                            <MenuItem Header="Back to Project Hub" Command="{Binding ReturnToHubCommand}" />
+                            <Separator />
+                            <MenuItem Header="Save Project" InputGestureText="Ctrl+S" Command="{Binding SaveCommand}" />
+                            <MenuItem Header="Save as Template..." Command="{Binding SaveAsTemplateCommand}" />
+                            <Separator />
+                            <MenuItem Header="Import Media..." Command="{Binding Assets.ImportMediaCommand}" />
+                            <MenuItem Header="Import .viz / .aep / .aepx Template..." Command="{Binding ImportExternalProjectCommand}" />
+                            <MenuItem Header="Import Lyrics (.lrc / .srt)..." Command="{Binding ImportLyricsCommand}" />
+                            <Separator />
+                            <MenuItem Header="Collect Media into Project" Command="{Binding Assets.CollectMediaIntoProjectCommand}" />
+                            <MenuItem Header="Reveal Project Folder" Command="{Binding RevealProjectFolderCommand}" />
+                            <Separator />
+                            <MenuItem Header="Settings..." Command="{Binding OpenSettingsCommand}" />
+                            <MenuItem Header="Exit" InputGestureText="Alt+F4" Click="OnExitMenuItemClick" />
+                        </MenuItem>
 
-                    <Ellipse Width="6"
-                             Height="6"
-                             Fill="{DynamicResource Accent.Primary}"
-                             VerticalAlignment="Center"
-                             Margin="0,0,6,0"
-                             ToolTip="Unsaved changes"
-                             Visibility="{Binding IsDirty, Converter={StaticResource BoolToVis}}" />
+                        <MenuItem Style="{DynamicResource MenuItem.TopBar}" Header="Edit">
+                            <MenuItem Header="Undo" InputGestureText="Ctrl+Z" Command="{Binding UndoCommand}" />
+                            <MenuItem Header="Redo" InputGestureText="Ctrl+Y" Command="{Binding RedoCommand}" />
+                            <Separator />
+                            <MenuItem Header="Duplicate Clip" InputGestureText="Ctrl+D" Command="{Binding DuplicateSelectedClipCommand}" />
+                            <MenuItem Header="Delete Clip" InputGestureText="Delete" Command="{Binding DeleteSelectedClipCommand}" />
+                            <MenuItem Header="Split at Playhead" InputGestureText="S" Command="{Binding Timeline.SplitAtPlayheadCommand}" />
+                            <Separator />
+                            <MenuItem Header="Copy Keyframes" Command="{Binding KeyframeTimeline.CopySelectedCommand}" />
+                            <MenuItem Header="Paste Keyframes" Command="{Binding KeyframeTimeline.PasteAtPlayheadCommand}" />
+                        </MenuItem>
 
-                    <TextBlock Text="{Binding ProjectTitleWithDirty}"
-                               Style="{DynamicResource Type.Body}"
-                               FontWeight="SemiBold"
-                               VerticalAlignment="Center"
-                               MaxWidth="200"
-                               TextTrimming="CharacterEllipsis"
-                               Margin="0,0,8,0" />
+                        <MenuItem Style="{DynamicResource MenuItem.TopBar}" Header="Project">
+                            <MenuItem Header="Project Settings" Command="{Binding OpenProjectSettingsCommand}" />
+                            <MenuItem Header="Replace Project Audio..." Command="{Binding Assets.ReplaceProjectAudioCommand}" />
+                            <MenuItem Header="Batch Relink Missing Media..." Command="{Binding Assets.BatchRelinkFromFolderCommand}" />
+                            <Separator />
+                            <MenuItem Header="Aspect 16:9 (1920x1080)"
+                                      Command="{Binding SetCanvasPresetCommand}"
+                                      CommandParameter="{x:Static models:CanvasPreset.Landscape16x9}">
+                                <MenuItem.Icon>
+                                    <Path Style="{DynamicResource Icon.14}"
+                                          Width="12"
+                                          Height="12"
+                                          Fill="{DynamicResource Accent.Primary}"
+                                          Data="{DynamicResource Icon.Check}"
+                                          Visibility="{Binding IsAspect16x9, Converter={StaticResource BoolToVis}}" />
+                                </MenuItem.Icon>
+                            </MenuItem>
+                            <MenuItem Header="Aspect 9:16 (1080x1920)"
+                                      Command="{Binding SetCanvasPresetCommand}"
+                                      CommandParameter="{x:Static models:CanvasPreset.Portrait9x16}">
+                                <MenuItem.Icon>
+                                    <Path Style="{DynamicResource Icon.14}"
+                                          Width="12"
+                                          Height="12"
+                                          Fill="{DynamicResource Accent.Primary}"
+                                          Data="{DynamicResource Icon.Check}"
+                                          Visibility="{Binding IsAspect9x16, Converter={StaticResource BoolToVis}}" />
+                                </MenuItem.Icon>
+                            </MenuItem>
+                            <MenuItem Header="Aspect 1:1 (1080x1080)"
+                                      Command="{Binding SetCanvasPresetCommand}"
+                                      CommandParameter="{x:Static models:CanvasPreset.Square1x1}">
+                                <MenuItem.Icon>
+                                    <Path Style="{DynamicResource Icon.14}"
+                                          Width="12"
+                                          Height="12"
+                                          Fill="{DynamicResource Accent.Primary}"
+                                          Data="{DynamicResource Icon.Check}"
+                                          Visibility="{Binding IsAspect1x1, Converter={StaticResource BoolToVis}}" />
+                                </MenuItem.Icon>
+                            </MenuItem>
+                            <Separator />
+                            <MenuItem Header="AI Assistant (Local)..." Command="{Binding OpenAiAssistantCommand}" />
+                            <MenuItem Header="Lyrics Editor..." Command="{Binding OpenLyricsEditorCommand}" />
+                        </MenuItem>
 
-                    <!-- File / Project Menu Button -->
-                    <Button x:Name="FileMenuButton"
-                            Style="{DynamicResource Button.Ghost}"
-                            Click="OnFileMenuButtonClick"
-                            Margin="0,0,6,0">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="File" VerticalAlignment="Center" Margin="0,0,4,0" />
-                            <Path Style="{DynamicResource Icon.14}" Width="10" Height="10" Data="{DynamicResource Icon.ChevronDown}" />
-                        </StackPanel>
-                        <Button.ContextMenu>
-                            <ContextMenu>
-                                <MenuItem Header="Save Project" InputGestureText="Ctrl+S" Command="{Binding SaveCommand}" />
-                                <MenuItem Header="Save as Template..." Command="{Binding SaveAsTemplateCommand}" />
-                                <MenuItem Header="Replace Project Audio..." Command="{Binding Assets.ReplaceProjectAudioCommand}" />
-                                <MenuItem Header="Import Lyrics (.lrc / .srt)..." Command="{Binding ImportLyricsCommand}" />
-                                <MenuItem Header="Lyrics Editor..." Command="{Binding OpenLyricsEditorCommand}" />
-                                <MenuItem Header="Import .viz / .aep / .aepx Template..." Command="{Binding ImportExternalProjectCommand}" />
-                                <MenuItem Header="AI Assistant (Local)..." Command="{Binding OpenAiAssistantCommand}" />
-                                <MenuItem Header="Collect Media into Project" Command="{Binding Assets.CollectMediaIntoProjectCommand}" />
-                                <MenuItem Header="Batch Relink Missing Media..." Command="{Binding Assets.BatchRelinkFromFolderCommand}" />
-                                <MenuItem Header="Project Settings" Command="{Binding OpenProjectSettingsCommand}" />
-                                <Separator />
-                                <MenuItem Header="Reset Workspace Layout" InputGestureText="Ctrl+Shift+R" Command="{Binding ResetLayoutCommand}" />
-                                <MenuItem Header="Reveal Project Folder" Command="{Binding RevealProjectFolderCommand}" />
-                            </ContextMenu>
-                        </Button.ContextMenu>
-                    </Button>
+                        <MenuItem Style="{DynamicResource MenuItem.TopBar}" Header="View">
+                            <MenuItem Header="Toggle Left Browser" Command="{Binding Layout.ToggleLeftPanelCommand}">
+                                <MenuItem.Icon>
+                                    <Path Style="{DynamicResource Icon.14}"
+                                          Width="12"
+                                          Height="12"
+                                          Fill="{DynamicResource Accent.Primary}"
+                                          Data="{DynamicResource Icon.Check}"
+                                          Visibility="{Binding Layout.IsLeftExpanded, Converter={StaticResource BoolToVis}}" />
+                                </MenuItem.Icon>
+                            </MenuItem>
+                            <MenuItem Header="Toggle Right Inspector" Command="{Binding Layout.ToggleRightPanelCommand}">
+                                <MenuItem.Icon>
+                                    <Path Style="{DynamicResource Icon.14}"
+                                          Width="12"
+                                          Height="12"
+                                          Fill="{DynamicResource Accent.Primary}"
+                                          Data="{DynamicResource Icon.Check}"
+                                          Visibility="{Binding Layout.IsRightExpanded, Converter={StaticResource BoolToVis}}" />
+                                </MenuItem.Icon>
+                            </MenuItem>
+                            <MenuItem Header="Toggle Bottom Timeline" Command="{Binding Layout.ToggleTimelinePanelCommand}">
+                                <MenuItem.Icon>
+                                    <Path Style="{DynamicResource Icon.14}"
+                                          Width="12"
+                                          Height="12"
+                                          Fill="{DynamicResource Accent.Primary}"
+                                          Data="{DynamicResource Icon.Check}"
+                                          Visibility="{Binding Layout.IsTimelineExpanded, Converter={StaticResource BoolToVis}}" />
+                                </MenuItem.Icon>
+                            </MenuItem>
+                            <MenuItem Header="Toggle Keyframe Drawer" Command="{Binding Layout.ToggleKeyframeTimelineCommand}">
+                                <MenuItem.Icon>
+                                    <Path Style="{DynamicResource Icon.14}"
+                                          Width="12"
+                                          Height="12"
+                                          Fill="{DynamicResource Accent.Primary}"
+                                          Data="{DynamicResource Icon.Check}"
+                                          Visibility="{Binding Layout.IsKeyframeTimelineExpanded, Converter={StaticResource BoolToVis}}" />
+                                </MenuItem.Icon>
+                            </MenuItem>
+                            <Separator />
+                            <MenuItem Header="Toggle Grid" IsCheckable="True" IsChecked="{Binding ShowPreviewGuides, Mode=TwoWay}">
+                                <MenuItem.Icon>
+                                    <Path Style="{DynamicResource Icon.14}"
+                                          Width="12"
+                                          Height="12"
+                                          Fill="{DynamicResource Accent.Primary}"
+                                          Data="{DynamicResource Icon.Check}"
+                                          Visibility="{Binding ShowPreviewGuides, Converter={StaticResource BoolToVis}}" />
+                                </MenuItem.Icon>
+                            </MenuItem>
+                            <MenuItem Header="Toggle Safe Area" IsCheckable="True" IsChecked="{Binding ShowSafeArea, Mode=TwoWay}">
+                                <MenuItem.Icon>
+                                    <Path Style="{DynamicResource Icon.14}"
+                                          Width="12"
+                                          Height="12"
+                                          Fill="{DynamicResource Accent.Primary}"
+                                          Data="{DynamicResource Icon.Check}"
+                                          Visibility="{Binding ShowSafeArea, Converter={StaticResource BoolToVis}}" />
+                                </MenuItem.Icon>
+                            </MenuItem>
+                            <MenuItem Header="Fit Preview" InputGestureText="F" Command="{Binding FitPreviewCommand}" />
+                            <MenuItem Header="Fullscreen Preview" Command="{Binding ToggleFullscreenPreviewCommand}">
+                                <MenuItem.Icon>
+                                    <Path Style="{DynamicResource Icon.14}"
+                                          Width="12"
+                                          Height="12"
+                                          Fill="{DynamicResource Accent.Primary}"
+                                          Data="{DynamicResource Icon.Check}"
+                                          Visibility="{Binding IsFullscreenPreview, Converter={StaticResource BoolToVis}}" />
+                                </MenuItem.Icon>
+                            </MenuItem>
+                            <Separator />
+                            <MenuItem Header="Switch Dark / Light Theme" Command="{Binding ToggleThemeCommand}" />
+                        </MenuItem>
 
-                    <Button Style="{DynamicResource Button.Ghost}"
-                            Command="{Binding SaveCommand}"
-                            ToolTip="Save Project (Ctrl+S)"
-                            Margin="0,0,4,0">
-                        <TextBlock Text="Save" VerticalAlignment="Center" />
-                    </Button>
+                        <MenuItem Style="{DynamicResource MenuItem.TopBar}" Header="Window">
+                            <MenuItem Header="Visualizer Workspace"
+                                      Command="{Binding SetWorkspaceModeCommand}"
+                                      CommandParameter="{x:Static vm:StudioWorkspaceMode.Visualizer}">
+                                <MenuItem.Icon>
+                                    <Path Style="{DynamicResource Icon.14}"
+                                          Width="12"
+                                          Height="12"
+                                          Fill="{DynamicResource Accent.Primary}"
+                                          Data="{DynamicResource Icon.Check}"
+                                          Visibility="{Binding IsVisualizerMode, Converter={StaticResource BoolToVis}}" />
+                                </MenuItem.Icon>
+                            </MenuItem>
+                            <MenuItem Header="Animation Workspace"
+                                      Command="{Binding SetWorkspaceModeCommand}"
+                                      CommandParameter="{x:Static vm:StudioWorkspaceMode.Animation}">
+                                <MenuItem.Icon>
+                                    <Path Style="{DynamicResource Icon.14}"
+                                          Width="12"
+                                          Height="12"
+                                          Fill="{DynamicResource Accent.Primary}"
+                                          Data="{DynamicResource Icon.Check}"
+                                          Visibility="{Binding IsAnimationMode, Converter={StaticResource BoolToVis}}" />
+                                </MenuItem.Icon>
+                            </MenuItem>
+                            <MenuItem Header="Export Dialog..." Command="{Binding OpenExportStatusCommand}" />
+                            <Separator />
+                            <MenuItem Header="Reset Workspace Layout" InputGestureText="Ctrl+Shift+R" Command="{Binding ResetLayoutCommand}" />
+                        </MenuItem>
 
-                    <Button Style="{DynamicResource Button.Icon}"
-                            Command="{Binding UndoCommand}"
-                            ToolTip="{Binding UndoTooltip}"
-                            Margin="0,0,2,0">
-                        <Path Style="{DynamicResource Icon.16}" Data="{DynamicResource Icon.Undo}" />
-                    </Button>
-                    <Button Style="{DynamicResource Button.Icon}"
-                            Command="{Binding RedoCommand}"
-                            ToolTip="{Binding RedoTooltip}">
-                        <Path Style="{DynamicResource Icon.16}" Data="{DynamicResource Icon.Redo}" />
-                    </Button>
+                        <MenuItem Style="{DynamicResource MenuItem.TopBar}" Header="Help">
+                            <MenuItem Header="Hardware &amp; GPU Status" Click="OnShowHardwareStatusMenuClick" />
+                            <MenuItem Header="Keyboard Shortcuts..." Command="{Binding OpenSettingsCommand}" />
+                        </MenuItem>
+                    </Menu>
                 </StackPanel>
 
-                <!-- Center Cluster: Canvas Preset Badge -->
-                <Button Grid.Column="1"
-                        Style="{DynamicResource Button.Ghost}"
-                        HorizontalAlignment="Center"
-                        VerticalAlignment="Center"
-                        Command="{Binding OpenProjectSettingsCommand}"
-                        ToolTip="Click to edit Canvas Preset and FPS in Inspector">
-                    <Border Style="{DynamicResource Border.Badge}">
-                        <TextBlock Text="{Binding CanvasBadgeText}" Style="{DynamicResource Type.MonoSmall}" Foreground="{DynamicResource Text.Primary}" />
-                    </Border>
-                </Button>
+                <!-- Center-Left Cluster: Project Title + Saved Status + Undo/Redo -->
+                <!-- Empty space around this cluster remains draggable WindowChrome caption! -->
+                <Grid Grid.Column="1"
+                      HorizontalAlignment="Center"
+                      VerticalAlignment="Center"
+                      Margin="10,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
 
-                <!-- Right Cluster: Preview Quality, Backend Status, Panel Toggles, Theme, Export -->
-                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                    <ComboBox Width="76"
-                              Height="26"
-                              MinHeight="26"
-                              ItemsSource="{Binding PreviewQualityOptions}"
-                              SelectedItem="{Binding PreviewQuality}"
-                              ToolTip="Preview Resolution Scale"
-                              Margin="0,0,8,0" />
+                    <!-- Project File Name -->
+                    <StackPanel Grid.Column="0"
+                                Orientation="Horizontal"
+                                VerticalAlignment="Center">
+                        <Path Style="{DynamicResource Icon.14}"
+                              Width="13"
+                              Height="13"
+                              Data="{DynamicResource Icon.FolderOpen}"
+                              Fill="{DynamicResource Text.Secondary}"
+                              Margin="0,0,6,0" />
+                        <TextBlock Text="{Binding ProjectTitleWithDirty}"
+                                   Style="{DynamicResource Type.Body}"
+                                   FontWeight="Medium"
+                                   Foreground="{DynamicResource Text.Primary}"
+                                   VerticalAlignment="Center"
+                                   MaxWidth="220"
+                                   TextTrimming="CharacterEllipsis"
+                                   ToolTip="{Binding ProjectTitleWithDirty}" />
+                    </StackPanel>
 
+                    <!-- CloudCheck + Saved / Unsaved Status Button -->
+                    <Button Grid.Column="1"
+                            Style="{DynamicResource Button.Ghost}"
+                            Padding="6,3"
+                            MinHeight="24"
+                            Margin="8,0,8,0"
+                            Command="{Binding SaveCommand}"
+                            ToolTip="Save Project (Ctrl+S)"
+                            shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Path Width="14" Height="14" Margin="0,0,5,0">
+                                <Path.Style>
+                                    <Style TargetType="Path" BasedOn="{StaticResource Icon.14}">
+                                        <Setter Property="Data" Value="{DynamicResource Icon.CloudCheck}" />
+                                        <Setter Property="Fill" Value="{DynamicResource Status.Success}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsDirty}" Value="True">
+                                                <Setter Property="Fill" Value="{DynamicResource Status.Warning}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Path.Style>
+                            </Path>
+                            <TextBlock Text="{Binding SaveStatusText}"
+                                       Style="{DynamicResource Type.Caption}"
+                                       Foreground="{DynamicResource Text.Secondary}"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <!-- Undo / Redo Buttons -->
+                    <StackPanel Grid.Column="2"
+                                Orientation="Horizontal"
+                                VerticalAlignment="Center"
+                                shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                        <Button Style="{DynamicResource Button.Icon}"
+                                Width="26"
+                                Height="26"
+                                MinWidth="26"
+                                MinHeight="26"
+                                Command="{Binding UndoCommand}"
+                                ToolTip="{Binding UndoTooltip}"
+                                Margin="0,0,2,0">
+                            <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.Undo}" />
+                        </Button>
+                        <Button Style="{DynamicResource Button.Icon}"
+                                Width="26"
+                                Height="26"
+                                MinWidth="26"
+                                MinHeight="26"
+                                Command="{Binding RedoCommand}"
+                                ToolTip="{Binding RedoTooltip}">
+                            <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.Redo}" />
+                        </Button>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Center-Right Cluster: Signature Workspace Mode Switcher -->
+                <StackPanel Grid.Column="2"
+                            Orientation="Horizontal"
+                            VerticalAlignment="Center"
+                            Margin="4,0,10,0"
+                            shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                    <RadioButton Style="{DynamicResource Button.WorkspacePill}"
+                                 GroupName="WorkspaceMode"
+                                 IsChecked="{Binding IsVisualizerMode, Mode=OneWay}"
+                                 Command="{Binding SetWorkspaceModeCommand}"
+                                 CommandParameter="{x:Static vm:StudioWorkspaceMode.Visualizer}"
+                                 ToolTip="Visualizer Workspace"
+                                 Margin="0,0,6,0">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Path Style="{DynamicResource Icon.14}"
+                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
+                                  Data="{DynamicResource Icon.AudioReactivity}"
+                                  Margin="0,0,6,0" />
+                            <TextBlock Text="Visualizer" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </RadioButton>
+
+                    <RadioButton Style="{DynamicResource Button.WorkspacePill}"
+                                 GroupName="WorkspaceMode"
+                                 IsChecked="{Binding IsAnimationMode, Mode=OneWay}"
+                                 Command="{Binding SetWorkspaceModeCommand}"
+                                 CommandParameter="{x:Static vm:StudioWorkspaceMode.Animation}"
+                                 ToolTip="Animation &amp; Keyframes Workspace"
+                                 Margin="0,0,6,0">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Path Style="{DynamicResource Icon.14}"
+                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
+                                  Data="{DynamicResource Icon.Diamond}"
+                                  Margin="0,0,6,0" />
+                            <TextBlock Text="Animation" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </RadioButton>
+
+                    <RadioButton Style="{DynamicResource Button.WorkspacePill}"
+                                 GroupName="WorkspaceMode"
+                                 IsChecked="{Binding IsExportMode, Mode=OneWay}"
+                                 Command="{Binding SetWorkspaceModeCommand}"
+                                 CommandParameter="{x:Static vm:StudioWorkspaceMode.Export}"
+                                 ToolTip="Export MP4 Video">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Path Style="{DynamicResource Icon.14}"
+                                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
+                                  Data="{DynamicResource Icon.Export}"
+                                  Margin="0,0,6,0" />
+                            <TextBlock Text="Export" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </RadioButton>
+                </StackPanel>
+
+                <!-- Right Cluster: Compact GPU Status + Theme + Window Min / Max-Restore / Close -->
+                <StackPanel Grid.Column="3"
+                            Orientation="Horizontal"
+                            VerticalAlignment="Center"
+                            shell:WindowChrome.IsHitTestVisibleInChrome="True">
                     <ToggleButton x:Name="HardwareInfoToggle"
                                   Style="{DynamicResource Button.Toggle}"
                                   Height="26"
-                                  Padding="8,0"
-                                  Margin="0,0,8,0"
+                                  MinWidth="26"
+                                  Padding="7,0"
+                                  Margin="0,0,4,0"
                                   Click="OnHardwareInfoToggleClick"
                                   ToolTip="{Binding RenderBackendLabel}">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Ellipse Width="7"
-                                     Height="7"
+                            <Ellipse Width="6"
+                                     Height="6"
                                      Fill="{DynamicResource Status.Success}"
-                                     Margin="0,0,6,0" />
-                            <TextBlock Text="{Binding RenderBackendLabel}"
-                                       Style="{DynamicResource Type.Caption}"
-                                       Foreground="{DynamicResource Text.Primary}"
-                                       MaxWidth="160"
-                                       TextTrimming="CharacterEllipsis"
-                                       Visibility="{Binding Layout.IsCompactTopBar, Converter={StaticResource InvBoolToVis}}" />
+                                     Margin="0,0,5,0" />
                             <TextBlock Text="GPU"
                                        Style="{DynamicResource Type.Caption}"
                                        Foreground="{DynamicResource Text.Primary}"
-                                       Visibility="{Binding Layout.IsCompactTopBar, Converter={StaticResource BoolToVis}}" />
+                                       VerticalAlignment="Center" />
                         </StackPanel>
                     </ToggleButton>
 
@@ -178,44 +448,18 @@
                                                            OpenSettingsCommand="{Binding OpenSettingsCommand}" />
                     </Popup>
 
-                    <!-- Panel Toggles -->
-                    <ToggleButton Style="{DynamicResource Button.Toggle}"
-                                  IsChecked="{Binding Layout.IsLeftExpanded, Mode=OneWay}"
-                                  Command="{Binding Layout.ToggleLeftPanelCommand}"
-                                  ToolTip="Toggle Assets and Layers Panel"
-                                  Margin="0,0,2,0">
-                        <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.PanelLeft}" />
-                    </ToggleButton>
-                    <ToggleButton Style="{DynamicResource Button.Toggle}"
-                                  IsChecked="{Binding Layout.IsRightExpanded, Mode=OneWay}"
-                                  Command="{Binding Layout.ToggleRightPanelCommand}"
-                                  ToolTip="Toggle Inspector Panel"
-                                  Margin="0,0,2,0">
-                        <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.PanelRight}" />
-                    </ToggleButton>
-                    <ToggleButton Style="{DynamicResource Button.Toggle}"
-                                  IsChecked="{Binding Layout.IsTimelineExpanded, Mode=OneWay}"
-                                  Command="{Binding Layout.ToggleTimelinePanelCommand}"
-                                  ToolTip="Toggle Timeline Panel"
-                                  Margin="0,0,2,0">
-                        <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.PanelBottom}" />
-                    </ToggleButton>
-                    <ToggleButton Style="{DynamicResource Button.Toggle}"
-                                  IsChecked="{Binding Layout.IsKeyframeTimelineExpanded, Mode=OneWay}"
-                                  Command="{Binding Layout.ToggleKeyframeTimelineCommand}"
-                                  ToolTip="Toggle Keyframe Timeline Drawer"
-                                  Margin="0,0,6,0">
-                        <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.Diamond}" />
-                    </ToggleButton>
-
-                    <!-- Theme Toggle -->
+                    <!-- Dark / Light Theme Toggle -->
                     <Button Style="{DynamicResource Button.Icon}"
+                            Width="26"
+                            Height="26"
+                            MinWidth="26"
+                            MinHeight="26"
                             Command="{Binding ToggleThemeCommand}"
                             ToolTip="Switch Dark / Light Theme"
-                            Margin="0,0,8,0">
+                            Margin="0,0,6,0">
                         <Path>
                             <Path.Style>
-                                <Style TargetType="Path" BasedOn="{StaticResource Icon.16}">
+                                <Style TargetType="Path" BasedOn="{StaticResource Icon.14}">
                                     <Setter Property="Data" Value="{DynamicResource Icon.Sun}" />
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding IsDarkTheme}" Value="False">
@@ -227,36 +471,47 @@
                         </Path>
                     </Button>
 
-                    <!-- Local AI Assistant CTA -->
-                    <Button Style="{DynamicResource Button.Secondary}"
-                            Height="28"
-                            Padding="10,0"
-                            Margin="0,0,6,0"
-                            Command="{Binding OpenAiAssistantCommand}"
-                            ToolTip="Local AI Composition Assistant (100% On-Device, Schema-Validated, Undoable)">
-                        <TextBlock Text="AI Assist" VerticalAlignment="Center" />
-                    </Button>
+                    <Border Width="1"
+                            Height="16"
+                            Background="{DynamicResource Border.Subtle}"
+                            Margin="2,0,4,0" />
 
-                    <!-- Export Primary CTA -->
-                    <Button Style="{DynamicResource Button.Primary}"
-                            Height="28"
-                            Padding="12,0"
-                            Command="{Binding OpenExportStatusCommand}"
-                            ToolTip="Export MP4 Video">
-                        <StackPanel Orientation="Horizontal">
-                            <Path Style="{DynamicResource Icon.14}"
-                                  Data="{DynamicResource Icon.Export}"
-                                  Fill="{DynamicResource Text.OnAccent}"
-                                  Margin="0,0,6,0" />
-                            <TextBlock Text="Export" Foreground="{DynamicResource Text.OnAccent}" VerticalAlignment="Center" />
-                        </StackPanel>
+                    <!-- Native Frameless Window Chrome Controls -->
+                    <Button Style="{DynamicResource Button.WindowChrome}"
+                            Click="OnMinimizeWindowClick"
+                            ToolTip="Minimize">
+                        <Path Style="{DynamicResource Icon.14}"
+                              Width="11"
+                              Height="11"
+                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="{DynamicResource Icon.Minimize}" />
+                    </Button>
+                    <Button x:Name="WindowMaxRestoreButton"
+                            Style="{DynamicResource Button.WindowChrome}"
+                            Click="OnMaxRestoreWindowClick"
+                            ToolTip="Maximize">
+                        <Path x:Name="WindowMaxRestoreIcon"
+                              Style="{DynamicResource Icon.14}"
+                              Width="11"
+                              Height="11"
+                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="{DynamicResource Icon.Maximize}" />
+                    </Button>
+                    <Button Style="{DynamicResource Button.WindowChromeClose}"
+                            Click="OnCloseWindowClick"
+                            ToolTip="Close">
+                        <Path Style="{DynamicResource Icon.14}"
+                              Width="11"
+                              Height="11"
+                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="{DynamicResource Icon.Close}" />
                     </Button>
                 </StackPanel>
             </Grid>
         </Border>
 
         <!-- =============================================================== -->
-        <!-- UPPER STUDIO GRID + EXPANDABLE KEYFRAME TIMELINE DRAWER         -->
+        <!-- UPPER STUDIO GRID (ZONES B, C, D) + KEYFRAME DRAWER             -->
         <!-- =============================================================== -->
         <Grid x:Name="UpperAndKeyframeGrid" Grid.Row="1">
             <Grid.RowDefinitions>
@@ -265,265 +520,442 @@
                 <RowDefinition x:Name="KeyframeTimelineRow" Height="0" />
             </Grid.RowDefinitions>
 
-        <Grid x:Name="UpperStudioGrid" Grid.Row="0">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition x:Name="LeftPanelCol" Width="280" MinWidth="220" MaxWidth="440" />
-                <ColumnDefinition x:Name="LeftSplitterCol" Width="4" />
-                <ColumnDefinition Width="*" MinWidth="420" />
-                <ColumnDefinition x:Name="RightSplitterCol" Width="4" />
-                <ColumnDefinition x:Name="RightPanelCol" Width="320" MinWidth="260" MaxWidth="480" />
-            </Grid.ColumnDefinitions>
+            <Grid x:Name="UpperStudioGrid" Grid.Row="0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition x:Name="LeftPanelCol" Width="318" MinWidth="276" MaxWidth="480" />
+                    <ColumnDefinition x:Name="LeftSplitterCol" Width="4" />
+                    <ColumnDefinition Width="*" MinWidth="420" />
+                    <ColumnDefinition x:Name="RightSplitterCol" Width="4" />
+                    <ColumnDefinition x:Name="RightPanelCol" Width="340" MinWidth="280" MaxWidth="480" />
+                </Grid.ColumnDefinitions>
 
-            <!-- ZONE 2: Assets & Layers Panel (Left) -->
-            <Border Grid.Column="0"
-                    Background="{DynamicResource Surface.Panel}"
-                    BorderBrush="{DynamicResource Border.Subtle}"
-                    BorderThickness="0,0,1,0">
-                <Grid>
-                    <!-- Expanded Content -->
-                    <Grid Visibility="{Binding Layout.IsLeftExpanded, Converter={StaticResource BoolToVis}}">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                        </Grid.RowDefinitions>
+                <!-- ======================================================= -->
+                <!-- ZONE B (Left): Assets & Resource Browser (Nav Rail)     -->
+                <!-- ======================================================= -->
+                <Border x:Name="LeftPanelBorder"
+                        Grid.Column="0"
+                        Background="{DynamicResource Surface.Panel}"
+                        BorderBrush="{DynamicResource Border.Subtle}"
+                        BorderThickness="0,0,1,0">
+                    <Grid>
+                        <!-- Expanded Browser (AssetsLayersPanelView renders Nav Rail + Header) -->
+                        <views:AssetsLayersPanelView DataContext="{Binding}"
+                                                     Visibility="{Binding Layout.IsLeftExpanded, Converter={StaticResource BoolToVis}}" />
 
-                        <controls:PanelHeaderControl Grid.Row="0"
-                                                     Title="ASSETS AND LAYERS"
-                                                     CollapseCommand="{Binding Layout.ToggleLeftPanelCommand}"
-                                                     CollapseIconData="{DynamicResource Icon.ChevronLeft}" />
-
-                        <views:AssetsLayersPanelView Grid.Row="1" DataContext="{Binding}" />
+                        <!-- Collapsed 24px Restore Strip -->
+                        <Button Style="{DynamicResource Button.Ghost}"
+                                Width="24"
+                                Padding="0"
+                                VerticalContentAlignment="Center"
+                                HorizontalContentAlignment="Center"
+                                Command="{Binding Layout.ToggleLeftPanelCommand}"
+                                ToolTip="Expand Resource Browser"
+                                Visibility="{Binding Layout.IsLeftCollapsed, Converter={StaticResource BoolToVis}}">
+                            <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.ChevronRight}" />
+                        </Button>
                     </Grid>
+                </Border>
 
-                    <!-- Collapsed 24px Restore Strip -->
-                    <Button Style="{DynamicResource Button.Ghost}"
-                            Width="24"
-                            Padding="0"
-                            VerticalContentAlignment="Center"
-                            HorizontalContentAlignment="Center"
-                            Command="{Binding Layout.ToggleLeftPanelCommand}"
-                            ToolTip="Expand Assets and Layers Panel"
-                            Visibility="{Binding Layout.IsLeftCollapsed, Converter={StaticResource BoolToVis}}">
-                        <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.ChevronRight}" />
-                    </Button>
-                </Grid>
-            </Border>
+                <!-- Vertical GridSplitter Left -->
+                <GridSplitter x:Name="LeftSplitter"
+                              Grid.Column="1"
+                              Focusable="False"
+                              ResizeDirection="Columns"
+                              ResizeBehavior="PreviousAndNext"
+                              DragCompleted="OnLeftSplitterDragCompleted" />
 
-            <!-- Vertical GridSplitter Left -->
-            <GridSplitter x:Name="LeftSplitter"
-                          Grid.Column="1"
-                          Focusable="False"
-                          ResizeDirection="Columns"
-                          ResizeBehavior="PreviousAndNext"
-                          DragCompleted="OnLeftSplitterDragCompleted"
-                          Visibility="{Binding Layout.IsLeftExpanded, Converter={StaticResource BoolToVis}}" />
+                <!-- ======================================================= -->
+                <!-- ZONE C (Center): Composition Viewer (Primary Focus!)    -->
+                <!-- ======================================================= -->
+                <Grid Grid.Column="2" Tag="Preview" Background="{DynamicResource Surface.CanvasStage}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="38" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="44" />
+                    </Grid.RowDefinitions>
 
-            <!-- ZONE 3: Real-Time Preview Stage (Center) -->
-            <Grid Grid.Column="2" Tag="Preview" Background="{DynamicResource Surface.CanvasStage}">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="*" />
-                    <RowDefinition Height="36" />
-                </Grid.RowDefinitions>
-
-                <!-- Preview Canvas Frame + Overlay Canvas (Zero Airspace Clipping) -->
-                <ScrollViewer x:Name="PreviewScrollViewer"
-                              Grid.Row="0"
-                              Margin="16"
-                              HorizontalScrollBarVisibility="Auto"
-                              VerticalScrollBarVisibility="Auto">
-                    <Border x:Name="PreviewCanvasBorder"
+                    <!-- Top Viewer Toolbar (38px): Aspect Ratio Pills | Quality, Grid, Safe Area, Snapshot, Fullscreen -->
+                    <Border Grid.Row="0"
+                            Background="{DynamicResource Surface.Panel}"
                             BorderBrush="{DynamicResource Border.Subtle}"
-                            BorderThickness="1"
-                            Background="{DynamicResource Surface.CanvasStage}"
-                            HorizontalAlignment="Center"
-                            VerticalAlignment="Center"
-                            ClipToBounds="True">
+                            BorderThickness="0,0,0,1"
+                            Padding="12,0">
                         <Grid>
-                            <!-- WriteableBitmapPreviewSurface Image Host (BitmapScalingMode=Linear enforced in code) -->
-                            <ContentPresenter x:Name="PreviewSurfaceHost" />
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
 
-                            <!-- Subtle Empty-Project Guidance -->
-                            <TextBlock Text="Import audio or click + Element in Timeline to start"
-                                       Style="{DynamicResource Type.Body}"
-                                       Foreground="{DynamicResource Text.Muted}"
-                                       HorizontalAlignment="Center"
-                                       VerticalAlignment="Center"
-                                       IsHitTestVisible="False"
-                                       Visibility="{Binding HasNoClips, Converter={StaticResource BoolToVis}}" />
+                            <!-- Left: 3 Aspect Ratio Switcher Pills -->
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                <RadioButton Style="{DynamicResource Button.AspectPill}"
+                                             GroupName="AspectPreset"
+                                             IsChecked="{Binding IsAspect16x9, Mode=OneWay}"
+                                             Command="{Binding SetCanvasPresetCommand}"
+                                             CommandParameter="{x:Static models:CanvasPreset.Landscape16x9}"
+                                             ToolTip="16:9 Landscape (1920x1080)"
+                                             Margin="0,0,6,0">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Border Width="13"
+                                                Height="9"
+                                                BorderThickness="1.2"
+                                                CornerRadius="1.5"
+                                                BorderBrush="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
+                                                Margin="0,0,6,0" />
+                                        <TextBlock Text="16:9" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </RadioButton>
 
-                            <!-- Zero-Airspace Interactive WPF Overlay Canvas -->
-                            <controls:PreviewOverlayCanvas x:Name="PreviewOverlay"
-                                                           HasSelection="{Binding HasOverlaySelection}"
-                                                           SelectionLabel="{Binding OverlaySelectionLabel}"
-                                                           NormalizedX="{Binding OverlayX, Mode=TwoWay}"
-                                                           NormalizedY="{Binding OverlayY, Mode=TwoWay}"
-                                                           NormalizedScale="{Binding OverlayScale, Mode=TwoWay}"
-                                                           BaseNormalizedWidth="{Binding OverlayBaseWidth}"
-                                                           BaseNormalizedHeight="{Binding OverlayBaseHeight}"
-                                                           IsSelectionLocked="{Binding IsOverlayLocked}"
-                                                           HasMissingMedia="{Binding Assets.HasMissingMedia}"
-                                                           MissingMediaMessage="{Binding Assets.MissingMediaBannerText}"
-                                                           RelinkCommand="{Binding Assets.RelinkFirstMissingCommand}"
-                                                           EffectTargetBadgeText="{Binding Timeline.SelectedEffectTargetSummary}"
-                                                           ShowGuides="{Binding ShowPreviewGuides}"
-                                                           CanvasClickRequested="OnPreviewCanvasClickRequested"
-                                                           TransformPreviewChanged="OnPreviewOverlayTransformPreviewChanged"
-                                                           TransformCommitted="OnPreviewOverlayTransformCommitted" />
+                                <RadioButton Style="{DynamicResource Button.AspectPill}"
+                                             GroupName="AspectPreset"
+                                             IsChecked="{Binding IsAspect9x16, Mode=OneWay}"
+                                             Command="{Binding SetCanvasPresetCommand}"
+                                             CommandParameter="{x:Static models:CanvasPreset.Portrait9x16}"
+                                             ToolTip="9:16 Portrait (1080x1920)"
+                                             Margin="0,0,6,0">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Border Width="8"
+                                                Height="12"
+                                                BorderThickness="1.2"
+                                                CornerRadius="1.5"
+                                                BorderBrush="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
+                                                Margin="0,0,6,0" />
+                                        <TextBlock Text="9:16" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </RadioButton>
+
+                                <RadioButton Style="{DynamicResource Button.AspectPill}"
+                                             GroupName="AspectPreset"
+                                             IsChecked="{Binding IsAspect1x1, Mode=OneWay}"
+                                             Command="{Binding SetCanvasPresetCommand}"
+                                             CommandParameter="{x:Static models:CanvasPreset.Square1x1}"
+                                             ToolTip="1:1 Square (1080x1080)">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Border Width="10"
+                                                Height="10"
+                                                BorderThickness="1.2"
+                                                CornerRadius="1.5"
+                                                BorderBrush="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"
+                                                Margin="0,0,6,0" />
+                                        <TextBlock Text="1:1" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </RadioButton>
+                            </StackPanel>
+
+                            <!-- Right: Preview Quality + Grid + Safe Area + Screenshot + Fullscreen -->
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                <ComboBox Width="102"
+                                          Height="26"
+                                          MinHeight="26"
+                                          ItemsSource="{Binding PreviewQualityOptions}"
+                                          SelectedItem="{Binding PreviewQuality}"
+                                          ToolTip="Preview Resolution Quality"
+                                          Margin="0,0,8,0">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock VerticalAlignment="Center">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Text" Value="Full Quality" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding}" Value="{x:Static coreAbs:PreviewQualityPreset.Half}">
+                                                                <Setter Property="Text" Value="1/2 Quality" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding}" Value="{x:Static coreAbs:PreviewQualityPreset.Quarter}">
+                                                                <Setter Property="Text" Value="1/4 Quality" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+
+                                <ToggleButton Style="{DynamicResource Button.Toggle}"
+                                              Width="28"
+                                              Height="26"
+                                              Padding="0"
+                                              IsChecked="{Binding ShowPreviewGuides}"
+                                              ToolTip="Toggle Composition Grid Guides"
+                                              Margin="0,0,4,0">
+                                    <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.GridView}" />
+                                </ToggleButton>
+
+                                <ToggleButton Style="{DynamicResource Button.Toggle}"
+                                              Width="28"
+                                              Height="26"
+                                              Padding="0"
+                                              IsChecked="{Binding ShowSafeArea}"
+                                              ToolTip="Toggle Action &amp; Title Safe Area Guides"
+                                              Margin="0,0,4,0">
+                                    <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.SafeArea}" />
+                                </ToggleButton>
+
+                                <Button Style="{DynamicResource Button.Icon}"
+                                        Width="28"
+                                        Height="26"
+                                        MinWidth="28"
+                                        MinHeight="26"
+                                        Command="{Binding CaptureScreenshotCommand}"
+                                        ToolTip="Capture Preview Frame as PNG"
+                                        Margin="0,0,4,0">
+                                    <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.Camera}" />
+                                </Button>
+
+                                <ToggleButton Style="{DynamicResource Button.Toggle}"
+                                              Width="28"
+                                              Height="26"
+                                              Padding="0"
+                                              IsChecked="{Binding IsFullscreenPreview, Mode=OneWay}"
+                                              Command="{Binding ToggleFullscreenPreviewCommand}"
+                                              ToolTip="Toggle Fullscreen Preview (Esc to exit)">
+                                    <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.Fullscreen}" />
+                                </ToggleButton>
+                            </StackPanel>
                         </Grid>
                     </Border>
-                </ScrollViewer>
 
-                <!-- Bottom Transport Bar (36px) -->
-                <Border Grid.Row="1"
-                        Background="{DynamicResource Surface.PanelElevated}"
+                    <!-- Canvas Stage (WriteableBitmapPreviewSurface + Zero-Airspace PreviewOverlayCanvas) -->
+                    <ScrollViewer x:Name="PreviewScrollViewer"
+                                  Grid.Row="1"
+                                  Margin="14"
+                                  HorizontalScrollBarVisibility="Auto"
+                                  VerticalScrollBarVisibility="Auto">
+                        <Border x:Name="PreviewCanvasBorder"
+                                BorderBrush="{DynamicResource Border.Subtle}"
+                                BorderThickness="1"
+                                Background="{DynamicResource Surface.CanvasStage}"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                ClipToBounds="True">
+                            <Grid>
+                                <!-- WriteableBitmapPreviewSurface Image Host (BitmapScalingMode=Linear enforced in code) -->
+                                <ContentPresenter x:Name="PreviewSurfaceHost" />
+
+                                <!-- Subtle Empty-Project Guidance -->
+                                <TextBlock Text="Import audio or choose a preset on the left to start"
+                                           Style="{DynamicResource Type.Body}"
+                                           Foreground="{DynamicResource Text.Muted}"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center"
+                                           IsHitTestVisible="False"
+                                           Visibility="{Binding HasNoClips, Converter={StaticResource BoolToVis}}" />
+
+                                <!-- Zero-Airspace Interactive WPF Overlay Canvas (Drag, Resize, Rotation, Grid & Safe Area) -->
+                                <controls:PreviewOverlayCanvas x:Name="PreviewOverlay"
+                                                               HasSelection="{Binding HasOverlaySelection}"
+                                                               SelectionLabel="{Binding OverlaySelectionLabel}"
+                                                               NormalizedX="{Binding OverlayX, Mode=TwoWay}"
+                                                               NormalizedY="{Binding OverlayY, Mode=TwoWay}"
+                                                               NormalizedScale="{Binding OverlayScale, Mode=TwoWay}"
+                                                               NormalizedRotationDeg="{Binding OverlayRotationDeg, Mode=TwoWay}"
+                                                               BaseNormalizedWidth="{Binding OverlayBaseWidth}"
+                                                               BaseNormalizedHeight="{Binding OverlayBaseHeight}"
+                                                               IsSelectionLocked="{Binding IsOverlayLocked}"
+                                                               HasMissingMedia="{Binding Assets.HasMissingMedia}"
+                                                               MissingMediaMessage="{Binding Assets.MissingMediaBannerText}"
+                                                               RelinkCommand="{Binding Assets.RelinkFirstMissingCommand}"
+                                                               EffectTargetBadgeText="{Binding Timeline.SelectedEffectTargetSummary}"
+                                                               ShowGuides="{Binding ShowPreviewGuides}"
+                                                               ShowSafeArea="{Binding ShowSafeArea}"
+                                                               CanvasClickRequested="OnPreviewCanvasClickRequested"
+                                                               TransformPreviewChanged="OnPreviewOverlayTransformPreviewChanged"
+                                                               TransformCommitted="OnPreviewOverlayTransformCommitted" />
+                            </Grid>
+                        </Border>
+                    </ScrollViewer>
+
+                    <!-- Bottom Transport Bar (44px): Timecode | Transport + Signature Purple Play Circle | Volume + Zoom/Fit -->
+                    <Border Grid.Row="2"
+                            Background="{DynamicResource Surface.Panel}"
+                            BorderBrush="{DynamicResource Border.Subtle}"
+                            BorderThickness="0,1,0,0"
+                            Padding="14,0">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Left: Monospace Timecode -->
+                            <StackPanel Grid.Column="0"
+                                        Orientation="Horizontal"
+                                        VerticalAlignment="Center"
+                                        HorizontalAlignment="Left">
+                                <TextBlock Text="{Binding TimecodeDisplay}"
+                                           Style="{DynamicResource Type.MonoTimecode}"
+                                           Foreground="{DynamicResource Text.Primary}"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
+
+                            <!-- Center: Transport Controls + Signature 34x34 Purple Circle Play/Pause -->
+                            <StackPanel Grid.Column="1"
+                                        Orientation="Horizontal"
+                                        VerticalAlignment="Center"
+                                        HorizontalAlignment="Center">
+                                <Button Style="{DynamicResource Button.Icon}"
+                                        Width="28"
+                                        Height="28"
+                                        MinWidth="28"
+                                        MinHeight="28"
+                                        Command="{Binding GoToStartCommand}"
+                                        ToolTip="Go to Start (Home)">
+                                    <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.SkipBack}" />
+                                </Button>
+
+                                <Button Style="{DynamicResource Button.Icon}"
+                                        Width="28"
+                                        Height="28"
+                                        MinWidth="28"
+                                        MinHeight="28"
+                                        Margin="2,0,6,0"
+                                        Command="{Binding StepBackCommand}"
+                                        ToolTip="Step Back 1s">
+                                    <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.Rewind}" />
+                                </Button>
+
+                                <Button Style="{DynamicResource Button.PlayCircle}"
+                                        Command="{Binding TogglePlayPauseCommand}"
+                                        ToolTip="Play / Pause (Space)">
+                                    <Path>
+                                        <Path.Style>
+                                            <Style TargetType="Path" BasedOn="{StaticResource Icon.14}">
+                                                <Setter Property="Width" Value="13" />
+                                                <Setter Property="Height" Value="13" />
+                                                <Setter Property="Fill" Value="{DynamicResource Text.OnAccent}" />
+                                                <Setter Property="Data" Value="{DynamicResource Icon.Play}" />
+                                                <Setter Property="Margin" Value="2,0,0,0" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsPlaying}" Value="True">
+                                                        <Setter Property="Data" Value="{DynamicResource Icon.Pause}" />
+                                                        <Setter Property="Margin" Value="0" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Path.Style>
+                                    </Path>
+                                </Button>
+
+                                <Button Style="{DynamicResource Button.Icon}"
+                                        Width="28"
+                                        Height="28"
+                                        MinWidth="28"
+                                        MinHeight="28"
+                                        Margin="6,0,2,0"
+                                        Command="{Binding StepForwardCommand}"
+                                        ToolTip="Step Forward 1s">
+                                    <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.FastForward}" />
+                                </Button>
+
+                                <Button Style="{DynamicResource Button.Icon}"
+                                        Width="28"
+                                        Height="28"
+                                        MinWidth="28"
+                                        MinHeight="28"
+                                        Command="{Binding GoToEndCommand}"
+                                        ToolTip="Go to End">
+                                    <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.SkipForward}" />
+                                </Button>
+                            </StackPanel>
+
+                            <!-- Right: Mute + Violet Volume Slider + Zoom ComboBox + Fit -->
+                            <StackPanel Grid.Column="2"
+                                        Orientation="Horizontal"
+                                        VerticalAlignment="Center"
+                                        HorizontalAlignment="Right">
+                                <Button Style="{DynamicResource Button.Icon}"
+                                        Width="26"
+                                        Height="26"
+                                        MinWidth="26"
+                                        MinHeight="26"
+                                        Command="{Binding ToggleMasterMuteCommand}"
+                                        ToolTip="Mute / Unmute Master Audio"
+                                        Margin="0,0,6,0">
+                                    <Path>
+                                        <Path.Style>
+                                            <Style TargetType="Path" BasedOn="{StaticResource Icon.14}">
+                                                <Setter Property="Data" Value="{DynamicResource Icon.VolumeOn}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsMasterMuted}" Value="True">
+                                                        <Setter Property="Data" Value="{DynamicResource Icon.VolumeOff}" />
+                                                        <Setter Property="Fill" Value="{DynamicResource Text.Muted}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Path.Style>
+                                    </Path>
+                                </Button>
+
+                                <Slider Style="{DynamicResource Slider.Violet}"
+                                        Width="84"
+                                        Minimum="0"
+                                        Maximum="1"
+                                        SmallChange="0.05"
+                                        LargeChange="0.15"
+                                        Value="{Binding MasterVolume, Mode=TwoWay}"
+                                        ToolTip="Master Volume"
+                                        Margin="0,0,10,0" />
+
+                                <ComboBox Width="68"
+                                          Height="26"
+                                          MinHeight="26"
+                                          ItemsSource="{Binding PreviewZoomOptions}"
+                                          SelectedItem="{Binding PreviewZoom}"
+                                          ToolTip="Preview Zoom"
+                                          Margin="0,0,4,0" />
+
+                                <Button Style="{DynamicResource Button.Icon}"
+                                        Width="26"
+                                        Height="26"
+                                        MinWidth="26"
+                                        MinHeight="26"
+                                        Command="{Binding FitPreviewCommand}"
+                                        ToolTip="Fit Canvas to Viewport (F)">
+                                    <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.FitScreen}" />
+                                </Button>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </Grid>
+
+                <!-- Vertical GridSplitter Right -->
+                <GridSplitter x:Name="RightSplitter"
+                              Grid.Column="3"
+                              Focusable="False"
+                              ResizeDirection="Columns"
+                              ResizeBehavior="PreviousAndNext"
+                              DragCompleted="OnRightSplitterDragCompleted" />
+
+                <!-- ======================================================= -->
+                <!-- ZONE D (Right): Tabbed Inspector                        -->
+                <!-- ======================================================= -->
+                <Border x:Name="RightPanelBorder"
+                        Grid.Column="4"
+                        Background="{DynamicResource Surface.Panel}"
                         BorderBrush="{DynamicResource Border.Subtle}"
-                        BorderThickness="0,1,0,0"
-                        Padding="12,0">
+                        BorderThickness="1,0,0,0">
                     <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
+                        <!-- Expanded Inspector (InspectorPanelView renders Inspector | Effects | Audio Reactivity tabs) -->
+                        <views:InspectorPanelView DataContext="{Binding}"
+                                                  Visibility="{Binding Layout.IsRightExpanded, Converter={StaticResource BoolToVis}}" />
 
-                        <!-- Playback Controls -->
-                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                            <Button Style="{DynamicResource Button.Icon}"
-                                    Command="{Binding GoToStartCommand}"
-                                    ToolTip="Go to Start (Home)">
-                                <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.SkipBack}" />
-                            </Button>
-                            <Button Style="{DynamicResource Button.Icon}"
-                                    Command="{Binding TogglePlayPauseCommand}"
-                                    ToolTip="Play / Pause (Space)"
-                                    Margin="2,0">
-                                <Path>
-                                    <Path.Style>
-                                        <Style TargetType="Path" BasedOn="{StaticResource Icon.14}">
-                                            <Setter Property="Data" Value="{DynamicResource Icon.Play}" />
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding IsPlaying}" Value="True">
-                                                    <Setter Property="Data" Value="{DynamicResource Icon.Pause}" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Path.Style>
-                                </Path>
-                            </Button>
-                            <Button Style="{DynamicResource Button.Icon}"
-                                    Command="{Binding StopPlaybackCommand}"
-                                    ToolTip="Stop"
-                                    Margin="0,0,2,0">
-                                <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.Stop}" />
-                            </Button>
-                            <ToggleButton Style="{DynamicResource Button.Toggle}"
-                                          IsChecked="{Binding LoopWorkArea}"
-                                          ToolTip="Loop Work Area">
-                                <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.Loop}" />
-                            </ToggleButton>
-
-                            <TextBlock Text="{Binding TimecodeDisplay}"
-                                       Style="{DynamicResource Type.MonoTimecode}"
-                                       VerticalAlignment="Center"
-                                       Margin="12,0,12,0" />
-
-                            <controls:AudioMeterControl Width="108"
-                                                        Label="BASS"
-                                                        Level="{Binding BassLevel}"
-                                                        PeakLevel="{Binding BassPeakLevel}"
-                                                        IsBeatActive="{Binding IsBeatActive}"
-                                                        VerticalAlignment="Center" />
-                            <controls:AudioMeterControl Width="64"
-                                                        Label="MID"
-                                                        Level="{Binding MidLevel}"
-                                                        PeakLevel="{Binding MidLevel}"
-                                                        Margin="6,0,0,0"
-                                                        VerticalAlignment="Center" />
-                            <controls:AudioMeterControl Width="64"
-                                                        Label="HI"
-                                                        Level="{Binding TrebleLevel}"
-                                                        PeakLevel="{Binding TrebleLevel}"
-                                                        Margin="6,0,0,0"
-                                                        VerticalAlignment="Center" />
-                        </StackPanel>
-
-                        <!-- Status Text -->
-                        <TextBlock Grid.Column="1"
-                                   Text="{Binding StatusMessage}"
-                                   Style="{DynamicResource Type.Caption}"
-                                   HorizontalAlignment="Center"
-                                   VerticalAlignment="Center"
-                                   TextTrimming="CharacterEllipsis"
-                                   Margin="12,0" />
-
-                        <!-- Zoom, Guides & Fit Controls -->
-                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                            <ToggleButton Style="{DynamicResource Button.Toggle}"
-                                          IsChecked="{Binding ShowPreviewGuides}"
-                                          ToolTip="Toggle Rule-of-Thirds &amp; Safe-Margin Guides"
-                                          Margin="0,0,4,0">
-                                <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.GridView}" />
-                            </ToggleButton>
-                            <ComboBox Width="72"
-                                      Height="24"
-                                      MinHeight="24"
-                                      ItemsSource="{Binding PreviewZoomOptions}"
-                                      SelectedItem="{Binding PreviewZoom}"
-                                      Margin="0,0,4,0" />
-                            <Button Style="{DynamicResource Button.Icon}"
-                                    Command="{Binding FitPreviewCommand}"
-                                    ToolTip="Fit Canvas to Viewport (F)">
-                                <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.FitScreen}" />
-                            </Button>
-                        </StackPanel>
+                        <!-- Collapsed 24px Restore Strip -->
+                        <Button Style="{DynamicResource Button.Ghost}"
+                                Width="24"
+                                Padding="0"
+                                VerticalContentAlignment="Center"
+                                HorizontalContentAlignment="Center"
+                                Command="{Binding Layout.ToggleRightPanelCommand}"
+                                ToolTip="Expand Inspector Panel"
+                                Visibility="{Binding Layout.IsRightCollapsed, Converter={StaticResource BoolToVis}}">
+                            <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.ChevronLeft}" />
+                        </Button>
                     </Grid>
                 </Border>
             </Grid>
-
-            <!-- Vertical GridSplitter Right -->
-            <GridSplitter x:Name="RightSplitter"
-                          Grid.Column="3"
-                          Focusable="False"
-                          ResizeDirection="Columns"
-                          ResizeBehavior="PreviousAndNext"
-                          DragCompleted="OnRightSplitterDragCompleted"
-                          Visibility="{Binding Layout.IsRightExpanded, Converter={StaticResource BoolToVis}}" />
-
-            <!-- ZONE 4: Contextual Inspector Panel (Right) -->
-            <Border Grid.Column="4"
-                    Background="{DynamicResource Surface.Panel}"
-                    BorderBrush="{DynamicResource Border.Subtle}"
-                    BorderThickness="1,0,0,0">
-                <Grid>
-                    <!-- Expanded Content -->
-                    <Grid Visibility="{Binding Layout.IsRightExpanded, Converter={StaticResource BoolToVis}}">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                        </Grid.RowDefinitions>
-
-                        <controls:PanelHeaderControl Grid.Row="0"
-                                                     Title="{Binding Inspector.HeaderTitle}"
-                                                     CollapseCommand="{Binding Layout.ToggleRightPanelCommand}"
-                                                     CollapseIconData="{DynamicResource Icon.ChevronRight}" />
-
-                        <views:InspectorPanelView Grid.Row="1" DataContext="{Binding}" />
-                    </Grid>
-
-                    <!-- Collapsed 24px Restore Strip -->
-                    <Button Style="{DynamicResource Button.Ghost}"
-                            Width="24"
-                            Padding="0"
-                            VerticalContentAlignment="Center"
-                            HorizontalContentAlignment="Center"
-                            Command="{Binding Layout.ToggleRightPanelCommand}"
-                            ToolTip="Expand Inspector Panel"
-                            Visibility="{Binding Layout.IsRightCollapsed, Converter={StaticResource BoolToVis}}">
-                        <Path Style="{DynamicResource Icon.14}" Data="{DynamicResource Icon.ChevronLeft}" />
-                    </Button>
-                </Grid>
-            </Border>
-        </Grid>
 
             <!-- Horizontal GridSplitter for Expandable Keyframe Timeline Drawer -->
             <GridSplitter x:Name="KeyframeSplitter"
@@ -531,15 +963,14 @@
                           Focusable="False"
                           ResizeDirection="Rows"
                           ResizeBehavior="PreviousAndNext"
-                          DragCompleted="OnKeyframeSplitterDragCompleted"
-                          Visibility="{Binding Layout.IsKeyframeTimelineExpanded, Converter={StaticResource BoolToVis}}" />
+                          DragCompleted="OnKeyframeSplitterDragCompleted" />
 
-            <!-- Expandable Keyframe Timeline Drawer (directly above main Timeline) -->
-            <Border Grid.Row="2"
+            <!-- Expandable Keyframe Timeline Drawer (synced with Layout.IsKeyframeTimelineExpanded / Animation Mode) -->
+            <Border x:Name="KeyframePanelBorder"
+                    Grid.Row="2"
                     Background="{DynamicResource Surface.Panel}"
                     BorderBrush="{DynamicResource Border.Subtle}"
-                    BorderThickness="0,1,0,0"
-                    Visibility="{Binding Layout.IsKeyframeTimelineExpanded, Converter={StaticResource BoolToVis}}">
+                    BorderThickness="0,1,0,0">
                 <views:KeyframeTimelineView DataContext="{Binding}" />
             </Border>
         </Grid>
@@ -550,18 +981,17 @@
                       Focusable="False"
                       ResizeDirection="Rows"
                       ResizeBehavior="PreviousAndNext"
-                      DragCompleted="OnTimelineSplitterDragCompleted"
-                      Visibility="{Binding Layout.IsTimelineExpanded, Converter={StaticResource BoolToVis}}" />
+                      DragCompleted="OnTimelineSplitterDragCompleted" />
 
         <!-- =============================================================== -->
-        <!-- ZONE 5: Multi-Track Timeline Editor (Bottom)                    -->
+        <!-- ZONE E (Bottom): Multi-Layer Timeline Editor                    -->
         <!-- =============================================================== -->
-        <Border Grid.Row="3"
+        <Border x:Name="TimelinePanelBorder"
+                Grid.Row="3"
                 Tag="Timeline"
                 Background="{DynamicResource Surface.Panel}"
                 BorderBrush="{DynamicResource Border.Subtle}"
-                BorderThickness="0,1,0,0"
-                Visibility="{Binding Layout.IsTimelineExpanded, Converter={StaticResource BoolToVis}}">
+                BorderThickness="0,1,0,0">
             <views:TimelineView DataContext="{Binding}" />
         </Border>
     </Grid>

@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Windows;
+using System.Windows.Media;
 using WaveStudio.App.Services;
 using WaveStudio.Core.Abstractions;
 using WaveStudio.Engine.Interop;
@@ -37,9 +38,11 @@ public partial class MainWindow : Window
 
         DataContext = _viewModel;
         ToastHost.ItemsSource = _activeToasts;
+        StudioWorkspaceHost.AttachToastService(_toastService);
 
         Loaded += OnLoaded;
         SizeChanged += OnSizeChanged;
+        StateChanged += OnStateChanged;
         Closing += OnClosing;
         Closed += OnClosed;
 
@@ -48,8 +51,14 @@ public partial class MainWindow : Window
         DwmTitleBarHelper.ApplyTitleBarTheme(this, _themeService.CurrentTheme == AppTheme.Dark);
     }
 
+    internal StudioWorkspaceView WorkspaceHost => StudioWorkspaceHost;
+    internal FrameworkElement RootVisualElement => WindowFrameBorder;
+    internal FrameworkElement WorkspaceCaptureTarget => WindowRootGrid;
+    internal void ForceAllowClose() => _allowClose = true;
+
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
+        UpdateWindowChromeState();
         _viewModel.Layout.ApplyViewportSize(ActualWidth, ActualHeight);
         await _viewModel.InitializeAsync();
         StudioWorkspaceHost.AttachEngineBridge(_engineBridge);
@@ -58,6 +67,53 @@ public partial class MainWindow : Window
     private void OnSizeChanged(object sender, SizeChangedEventArgs e)
     {
         _viewModel.Layout.ApplyViewportSize(e.NewSize.Width, e.NewSize.Height);
+    }
+
+    private void OnStateChanged(object? sender, EventArgs e)
+    {
+        UpdateWindowChromeState();
+    }
+
+    private void UpdateWindowChromeState()
+    {
+        bool isMaximized = WindowState == WindowState.Maximized;
+        if (isMaximized)
+        {
+            // Compensate for the off-screen non-client resize overhang Windows applies to maximized WindowChrome windows.
+            Thickness resize = SystemParameters.WindowResizeBorderThickness;
+            double padX = Math.Max(6.0, Math.Ceiling(resize.Left + SystemParameters.FixedFrameVerticalBorderWidth));
+            double padY = Math.Max(6.0, Math.Ceiling(resize.Top + SystemParameters.FixedFrameHorizontalBorderHeight));
+            WindowRootGrid.Margin = new Thickness(padX, padY, padX, padY);
+            WindowFrameBorder.BorderThickness = new Thickness(0);
+        }
+        else
+        {
+            WindowRootGrid.Margin = new Thickness(0);
+            WindowFrameBorder.BorderThickness = new Thickness(1);
+        }
+
+        if (TryFindResource(isMaximized ? "Icon.Restore" : "Icon.Maximize") is Geometry glyph)
+        {
+            HubMaxRestoreIcon.Data = glyph;
+        }
+
+        HubMaxRestoreButton.ToolTip = isMaximized ? "Restore Down" : "Maximize";
+        StudioWorkspaceHost.UpdateWindowStateVisuals(WindowState);
+    }
+
+    private void OnMinimizeWindowClick(object sender, RoutedEventArgs e)
+    {
+        WindowState = WindowState.Minimized;
+    }
+
+    private void OnMaxRestoreWindowClick(object sender, RoutedEventArgs e)
+    {
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+    }
+
+    private void OnCloseWindowClick(object sender, RoutedEventArgs e)
+    {
+        Close();
     }
 
     private async void OnClosing(object? sender, CancelEventArgs e)
@@ -106,6 +162,7 @@ public partial class MainWindow : Window
 
     private void OnClosed(object? sender, EventArgs e)
     {
+        StateChanged -= OnStateChanged;
         _toastService.ToastPublished -= OnToastPublished;
         _shortcutService.Detach(this);
         StudioWorkspaceHost.StopAndDisposeRenderLoop();

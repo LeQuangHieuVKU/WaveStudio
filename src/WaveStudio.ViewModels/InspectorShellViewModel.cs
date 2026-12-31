@@ -58,10 +58,66 @@ public sealed partial class InspectorShellViewModel : ObservableObject
     private CommandHistory? _commandHistory;
     private Action? _onProjectMutated;
     private Action<long>? _seekPlayhead;
+    private Action<string?>? _selectClipCallback;
     private bool _syncingFromModel;
     private bool _syncingScale;
 
+    public InspectorShellViewModel()
+    {
+        Animation.PropertyChanged += OnAnimationPropertyChanged;
+    }
+
     public AnimationInspectorViewModel Animation { get; } = new();
+
+    public ObservableCollection<EffectStackItemViewModel> CompositionEffects { get; } = [];
+    public bool HasCompositionEffects => CompositionEffects.Count > 0;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsInspectorTab))]
+    [NotifyPropertyChangedFor(nameof(IsEffectsTab))]
+    [NotifyPropertyChangedFor(nameof(IsAudioReactivityTab))]
+    private InspectorTab _activeInspectorTab = InspectorTab.Inspector;
+
+    public bool IsInspectorTab => ActiveInspectorTab == InspectorTab.Inspector;
+    public bool IsEffectsTab => ActiveInspectorTab == InspectorTab.Effects;
+    public bool IsAudioReactivityTab => ActiveInspectorTab == InspectorTab.AudioReactivity;
+
+    [RelayCommand]
+    public void SelectInspectorTab(InspectorTab tab)
+    {
+        ActiveInspectorTab = tab;
+    }
+
+    public string SelectedAnimatedPropertyName => Animation.SelectedAnimatedPropertyName;
+    public IReadOnlyList<long> SelectedPropertyKeyframeTimesUs => Animation.SelectedPropertyKeyframeTimesUs;
+    public long SelectedPropertyDurationUs => Animation.SelectedPropertyDurationUs;
+    public long SelectedPropertyPlayheadLocalUs => Animation.SelectedPropertyPlayheadLocalUs;
+    public bool IsCurveLinear => Animation.IsCurveLinear;
+    public bool IsCurveEaseIn => Animation.IsCurveEaseIn;
+    public bool IsCurveEaseOut => Animation.IsCurveEaseOut;
+    public bool IsCurveEaseInOut => Animation.IsCurveEaseInOut;
+    public bool IsCurveHold => Animation.IsCurveHold;
+    public bool IsCurveCustomBezier => Animation.IsCurveCustomBezier;
+
+    [RelayCommand]
+    public void SelectCurvePreset(string? presetName) => Animation.SelectCurvePreset(presetName);
+
+    private void OnAnimationPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(AnimationInspectorViewModel.SelectedAnimatedPropertyName)
+            or nameof(AnimationInspectorViewModel.SelectedPropertyKeyframeTimesUs)
+            or nameof(AnimationInspectorViewModel.SelectedPropertyDurationUs)
+            or nameof(AnimationInspectorViewModel.SelectedPropertyPlayheadLocalUs)
+            or nameof(AnimationInspectorViewModel.IsCurveLinear)
+            or nameof(AnimationInspectorViewModel.IsCurveEaseIn)
+            or nameof(AnimationInspectorViewModel.IsCurveEaseOut)
+            or nameof(AnimationInspectorViewModel.IsCurveEaseInOut)
+            or nameof(AnimationInspectorViewModel.IsCurveHold)
+            or nameof(AnimationInspectorViewModel.IsCurveCustomBezier))
+        {
+            OnPropertyChanged(e.PropertyName);
+        }
+    }
 
     public IReadOnlyList<CanvasPreset> AvailableCanvasPresets { get; } =
     [
@@ -193,8 +249,129 @@ public sealed partial class InspectorShellViewModel : ObservableObject
     [ObservableProperty] private Clip? _selectedClip;
 
     // --- Clip Transform & Crop ---
-    [ObservableProperty] private double _posX = 0.5;
-    [ObservableProperty] private double _posY = 0.5;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PosXPx))]
+    private double _posX = 0.5;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PosYPx))]
+    private double _posY = 0.5;
+
+    [ObservableProperty] private bool _isPositionKeyed;
+    [ObservableProperty] private bool _isScaleKeyed;
+    [ObservableProperty] private bool _isRotationKeyed;
+    [ObservableProperty] private bool _isOpacityKeyed;
+    [ObservableProperty] private bool _isAnchorKeyed;
+    [ObservableProperty] private bool _isSkewKeyed;
+
+    [ObservableProperty] private bool _hasPositionKeyframes;
+    [ObservableProperty] private bool _hasScaleKeyframes;
+    [ObservableProperty] private bool _hasRotationKeyframes;
+    [ObservableProperty] private bool _hasOpacityKeyframes;
+    [ObservableProperty] private bool _hasAnchorKeyframes;
+    [ObservableProperty] private bool _hasSkewKeyframes;
+
+    private double CanvasWidthPx => Math.Max(1.0, _project?.Canvas.Width ?? 1920);
+    private double CanvasHeightPx => Math.Max(1.0, _project?.Canvas.Height ?? 1080);
+
+    public double PosXPx
+    {
+        get => Math.Round(PosX * CanvasWidthPx, 1);
+        set
+        {
+            double normalized = Math.Clamp(value / CanvasWidthPx, 0.0, 1.0);
+            if (Math.Abs(PosX - normalized) > 1e-5)
+            {
+                PosX = normalized;
+            }
+
+            OnPropertyChanged();
+        }
+    }
+
+    public double PosYPx
+    {
+        get => Math.Round(PosY * CanvasHeightPx, 1);
+        set
+        {
+            double normalized = Math.Clamp(value / CanvasHeightPx, 0.0, 1.0);
+            if (Math.Abs(PosY - normalized) > 1e-5)
+            {
+                PosY = normalized;
+            }
+
+            OnPropertyChanged();
+        }
+    }
+
+    public bool HasSelectedLayer => SelectedTrack is not null;
+
+    public string SelectedLayerDisplayName =>
+        SelectedClip?.Name
+        ?? SelectedTrack?.Name
+        ?? (string.IsNullOrWhiteSpace(ProjectName) ? "Project Settings" : ProjectName);
+
+    public TrackType? SelectedLayerType => SelectedClip?.Type ?? SelectedTrack?.Type;
+
+    public bool SelectedLayerVisibility
+    {
+        get => SelectedTrack?.IsVisible ?? true;
+        set
+        {
+            if (_syncingFromModel || SelectedTrack is null || _project is null || _commandHistory is null)
+            {
+                return;
+            }
+
+            if (SelectedTrack.IsVisible == value)
+            {
+                return;
+            }
+
+            _commandHistory.Execute(new UpdateTrackFlagsCommand(_project, SelectedTrack, isVisible: value));
+            OnPropertyChanged();
+            _onProjectMutated?.Invoke();
+        }
+    }
+
+    public bool SelectedLayerLocked
+    {
+        get => SelectedTrack?.IsLocked ?? false;
+        set
+        {
+            if (_syncingFromModel || SelectedTrack is null || _project is null || _commandHistory is null)
+            {
+                return;
+            }
+
+            if (SelectedTrack.IsLocked == value)
+            {
+                return;
+            }
+
+            _commandHistory.Execute(new UpdateTrackFlagsCommand(_project, SelectedTrack, isLocked: value));
+            OnPropertyChanged();
+            _onProjectMutated?.Invoke();
+        }
+    }
+
+    [RelayCommand]
+    public void ToggleSelectedLayerVisibility()
+    {
+        if (SelectedTrack is not null)
+        {
+            SelectedLayerVisibility = !SelectedLayerVisibility;
+        }
+    }
+
+    [RelayCommand]
+    public void ToggleSelectedLayerLocked()
+    {
+        if (SelectedTrack is not null)
+        {
+            SelectedLayerLocked = !SelectedLayerLocked;
+        }
+    }
     [ObservableProperty] private double _scalePercent = 100.0;
     [ObservableProperty] private double _scaleXPercent = 100.0;
     [ObservableProperty] private double _scaleYPercent = 100.0;
@@ -346,12 +523,18 @@ public sealed partial class InspectorShellViewModel : ObservableObject
     public string AspectPreservationHint =>
         "Switching canvas aspect ratio preserves all normalized clip positions, scale, crop, and fit modes.";
 
-    public void BindProject(Project project, CommandHistory commandHistory, Action onProjectMutated, Action<long>? seekPlayhead = null)
+    public void BindProject(
+        Project project,
+        CommandHistory commandHistory,
+        Action onProjectMutated,
+        Action<long>? seekPlayhead = null,
+        Action<string?>? selectClip = null)
     {
         _project = project;
         _commandHistory = commandHistory;
         _onProjectMutated = onProjectMutated;
         _seekPlayhead = seekPlayhead;
+        _selectClipCallback = selectClip;
         Animation.BindProject(project, commandHistory, () =>
         {
             RefreshFromProject();
@@ -399,6 +582,12 @@ public sealed partial class InspectorShellViewModel : ObservableObject
         {
             _syncingFromModel = false;
         }
+
+        OnPropertyChanged(nameof(PosXPx));
+        OnPropertyChanged(nameof(PosYPx));
+        NotifySelectedLayerHeaderProperties();
+        UpdatePropertyKeyframeIndicators();
+        RebuildCompositionEffects();
     }
 
     public void SelectClip(Track track, Clip clip)
@@ -419,6 +608,9 @@ public sealed partial class InspectorShellViewModel : ObservableObject
 
         ContextKind = InspectorContextKind.Clip;
         NotifyAllContextFlags();
+        NotifySelectedLayerHeaderProperties();
+        UpdatePropertyKeyframeIndicators();
+        RebuildCompositionEffects();
     }
 
     public void UpdateLiveMeters(float activeBassPulseScale, bool isBeatActive)
@@ -439,9 +631,345 @@ public sealed partial class InspectorShellViewModel : ObservableObject
         {
             SyncEvaluatedAnimatedFields(SelectedClip);
         }
+
+        UpdatePropertyKeyframeIndicators();
     }
 
     public void UpdatePlayheadUs(long playheadUs) => SetPlayheadUs(playheadUs);
+
+    [RelayCommand]
+    public void TogglePropertyKeyframe(string? propertyId)
+    {
+        if (string.IsNullOrWhiteSpace(propertyId) || SelectedClip is null)
+        {
+            return;
+        }
+
+        string normalized = NormalizePropertyId(propertyId);
+        Animation.ToggleKeyframeForProperty(normalized);
+        UpdatePropertyKeyframeIndicators();
+    }
+
+    private static string NormalizePropertyId(string propertyId) => propertyId.Trim().ToLowerInvariant() switch
+    {
+        "position" or "pos" or "x" or "y" => "transform.position",
+        "scale" => "transform.scale",
+        "rotation" or "rot" => "transform.rotation",
+        "opacity" => "transform.opacity",
+        "anchor" => "transform.anchor",
+        "skew" => "transform.skew",
+        _ => propertyId.Trim()
+    };
+
+    private void UpdatePropertyKeyframeIndicators()
+    {
+        Clip? clip = SelectedClip;
+        if (clip is null || ContextKind != InspectorContextKind.Clip)
+        {
+            IsPositionKeyed = false;
+            IsScaleKeyed = false;
+            IsRotationKeyed = false;
+            IsOpacityKeyed = false;
+            IsAnchorKeyed = false;
+            IsSkewKeyed = false;
+            HasPositionKeyframes = false;
+            HasScaleKeyframes = false;
+            HasRotationKeyframes = false;
+            HasOpacityKeyframes = false;
+            HasAnchorKeyframes = false;
+            HasSkewKeyframes = false;
+            return;
+        }
+
+        long localUs = Math.Max(0L, _currentPlayheadUs - clip.StartUs);
+        const long tol = AnimationInspectorViewModel.KeyframeMatchToleranceUs;
+
+        static bool HasLegacyAt(ModulatedFloat? ch, long tUs, long tolerance) =>
+            ch is { Keyframes.Count: > 0 } && ch.Keyframes.Any(k => Math.Abs(k.TimeUs - tUs) <= tolerance);
+
+        static (bool atPlayhead, bool any) Check(Clip c, string propId, long tUs, long tolerance, ModulatedFloat? legacy1 = null, ModulatedFloat? legacy2 = null)
+        {
+            AnimationTrack? track = c.Animation?.GetTrack(propId);
+            if (track is { Keyframes.Count: > 0 })
+            {
+                return (track.FindAtTime(tUs, tolerance) is not null, true);
+            }
+
+            bool hasLegacy = (legacy1?.Keyframes.Count ?? 0) > 0 || (legacy2?.Keyframes.Count ?? 0) > 0;
+            bool legacyAt = HasLegacyAt(legacy1, tUs, tolerance) || HasLegacyAt(legacy2, tUs, tolerance);
+            return (legacyAt, hasLegacy);
+        }
+
+        Transform2D? tr = clip.Transform;
+        (IsPositionKeyed, HasPositionKeyframes) = Check(clip, "transform.position", localUs, tol, tr?.X, tr?.Y);
+        (IsScaleKeyed, HasScaleKeyframes) = Check(clip, "transform.scale", localUs, tol, tr?.Scale, tr?.ScaleY);
+        (IsRotationKeyed, HasRotationKeyframes) = Check(clip, "transform.rotation", localUs, tol, tr?.Rotation);
+        (IsOpacityKeyed, HasOpacityKeyframes) = Check(clip, "transform.opacity", localUs, tol, tr?.Opacity);
+        (IsAnchorKeyed, HasAnchorKeyframes) = Check(clip, "transform.anchor", localUs, tol);
+        (IsSkewKeyed, HasSkewKeyframes) = Check(clip, "transform.skew", localUs, tol);
+    }
+
+    private void NotifySelectedLayerHeaderProperties()
+    {
+        OnPropertyChanged(nameof(HasSelectedLayer));
+        OnPropertyChanged(nameof(SelectedLayerDisplayName));
+        OnPropertyChanged(nameof(SelectedLayerType));
+        OnPropertyChanged(nameof(SelectedLayerVisibility));
+        OnPropertyChanged(nameof(SelectedLayerLocked));
+    }
+
+    private void RebuildCompositionEffects()
+    {
+        CompositionEffects.Clear();
+        if (_project is null)
+        {
+            OnPropertyChanged(nameof(HasCompositionEffects));
+            return;
+        }
+
+        string? selectedClipId = SelectedClip?.Id;
+        foreach (Track track in _project.Tracks.OrderByDescending(t => t.ZOrder))
+        {
+            if (track.Type != TrackType.Effect)
+            {
+                continue;
+            }
+
+            foreach (Clip clip in track.Clips)
+            {
+                if (clip.Effect is null)
+                {
+                    continue;
+                }
+
+                CompositionEffects.Add(new EffectStackItemViewModel(
+                    trackId: track.Id,
+                    clipId: clip.Id,
+                    name: clip.Name,
+                    kind: clip.Effect.Kind,
+                    isEnabled: clip.Enabled,
+                    isSelected: string.Equals(clip.Id, selectedClipId, StringComparison.Ordinal),
+                    onSelect: SelectEffectStackItem,
+                    onToggleEnabled: ToggleEffectStackItemEnabled,
+                    onMoveUp: MoveEffectStackItemUp,
+                    onMoveDown: MoveEffectStackItemDown,
+                    onDelete: DeleteEffectStackItem,
+                    onReset: ResetEffectStackItem));
+            }
+        }
+
+        OnPropertyChanged(nameof(HasCompositionEffects));
+    }
+
+    [RelayCommand]
+    public void AddEffectToComposition(string? effectKind)
+    {
+        if (_project is null || _commandHistory is null || string.IsNullOrWhiteSpace(effectKind))
+        {
+            return;
+        }
+
+        string normalized = effectKind.Trim()
+            .Replace(" ", string.Empty, StringComparison.Ordinal)
+            .Replace("-", string.Empty, StringComparison.Ordinal)
+            .Replace("_", string.Empty, StringComparison.Ordinal);
+
+        if (!Enum.TryParse<EffectKind>(normalized, ignoreCase: true, out EffectKind parsedKind))
+        {
+            return;
+        }
+
+        (string clipName, EffectPayload payload) = parsedKind switch
+        {
+            EffectKind.BassPulse => ("Bass Pulse", EffectPayload.CreateBassPulse()),
+            EffectKind.BeatFlash => ("Beat Flash", EffectPayload.CreateBeatFlash()),
+            EffectKind.Glow => ("Glow / Bloom", EffectPayload.CreateGlow()),
+            EffectKind.Vignette => ("Vignette", EffectPayload.CreateVignette()),
+            _ => ("Bass Pulse", EffectPayload.CreateBassPulse())
+        };
+
+        long durationUs = Math.Max(_project.ComputeEntireProjectDurationUs(), Math.Max(_project.WorkArea.EndUs, 30_000_000L));
+        int nextZ = _project.Tracks.Count == 0 ? 10 : _project.Tracks.Max(t => t.ZOrder) + 10;
+        Track track = new()
+        {
+            Id = $"track_{Guid.NewGuid():N}"[..18],
+            Name = clipName,
+            Type = TrackType.Effect,
+            ZOrder = nextZ
+        };
+
+        Clip clip = new()
+        {
+            Id = $"clip_{Guid.NewGuid():N}"[..18],
+            Name = clipName,
+            Type = TrackType.Effect,
+            Enabled = true,
+            StartUs = 0,
+            DurationUs = durationUs,
+            SourceInUs = 0,
+            SourceOutUs = durationUs,
+            TimingBehavior = TimingBehavior.FullTrack,
+            EndBehavior = EndBehavior.HoldLastFrame,
+            Effect = payload
+        };
+
+        _commandHistory.Execute(new CompositeUndoableCommand(
+            $"Add {clipName} Effect",
+            [new AddTrackCommand(_project, track), new AddClipCommand(_project, track, clip)]));
+
+        _onProjectMutated?.Invoke();
+        if (_selectClipCallback is not null)
+        {
+            _selectClipCallback(clip.Id);
+        }
+        else
+        {
+            SelectClip(track, clip);
+        }
+    }
+
+    private (Track? Track, Clip? Clip) FindEffectItem(EffectStackItemViewModel item)
+    {
+        if (_project is null)
+        {
+            return (null, null);
+        }
+
+        Track? track = _project.Tracks.FirstOrDefault(t => string.Equals(t.Id, item.TrackId, StringComparison.Ordinal));
+        Clip? clip = track?.Clips.FirstOrDefault(c => string.Equals(c.Id, item.ClipId, StringComparison.Ordinal));
+        return (track, clip);
+    }
+
+    private void SelectEffectStackItem(EffectStackItemViewModel item)
+    {
+        if (_selectClipCallback is not null)
+        {
+            _selectClipCallback(item.ClipId);
+            return;
+        }
+
+        (Track? track, Clip? clip) = FindEffectItem(item);
+        if (track is not null && clip is not null)
+        {
+            SelectClip(track, clip);
+        }
+    }
+
+    private void ToggleEffectStackItemEnabled(EffectStackItemViewModel item, bool enabled)
+    {
+        if (_project is null || _commandHistory is null)
+        {
+            return;
+        }
+
+        (_, Clip? clip) = FindEffectItem(item);
+        if (clip is null || clip.Enabled == enabled)
+        {
+            return;
+        }
+
+        _commandHistory.Execute(new ToggleClipEnabledCommand(_project, clip, enabled));
+        RefreshFromProject();
+        _onProjectMutated?.Invoke();
+    }
+
+    private void MoveEffectStackItemUp(EffectStackItemViewModel item) => ReorderEffectTrack(item, -1);
+    private void MoveEffectStackItemDown(EffectStackItemViewModel item) => ReorderEffectTrack(item, +1);
+
+    private void ReorderEffectTrack(EffectStackItemViewModel item, int delta)
+    {
+        if (_project is null || _commandHistory is null)
+        {
+            return;
+        }
+
+        List<string> ids = _project.Tracks.OrderByDescending(t => t.ZOrder).Select(t => t.Id).ToList();
+        int idx = ids.IndexOf(item.TrackId);
+        int targetIdx = idx + delta;
+        if (idx < 0 || targetIdx < 0 || targetIdx >= ids.Count)
+        {
+            return;
+        }
+
+        (ids[targetIdx], ids[idx]) = (ids[idx], ids[targetIdx]);
+        _commandHistory.Execute(new ReorderTracksCommand(_project, ids));
+        RefreshFromProject();
+        _onProjectMutated?.Invoke();
+    }
+
+    private void DeleteEffectStackItem(EffectStackItemViewModel item)
+    {
+        if (_project is null || _commandHistory is null)
+        {
+            return;
+        }
+
+        (Track? track, Clip? clip) = FindEffectItem(item);
+        if (track is null || clip is null || track.IsLocked)
+        {
+            return;
+        }
+
+        bool wasSelected = string.Equals(SelectedClip?.Id, clip.Id, StringComparison.Ordinal);
+        if (track.Clips.Count <= 1)
+        {
+            _commandHistory.Execute(new RemoveTrackCommand(_project, track));
+        }
+        else
+        {
+            _commandHistory.Execute(new DeleteClipCommand(_project, track, clip));
+        }
+
+        if (wasSelected)
+        {
+            if (_selectClipCallback is not null)
+            {
+                _selectClipCallback(null);
+            }
+            else
+            {
+                ShowProjectSettings();
+            }
+        }
+
+        RefreshFromProject();
+        _onProjectMutated?.Invoke();
+    }
+
+    private void ResetEffectStackItem(EffectStackItemViewModel item)
+    {
+        if (_project is null || _commandHistory is null)
+        {
+            return;
+        }
+
+        (_, Clip? clip) = FindEffectItem(item);
+        if (clip?.Effect is null)
+        {
+            return;
+        }
+
+        _commandHistory.Execute(new UpdateClipPropertiesCommand(_project, clip, $"Reset Effect '{clip.Name}'", c =>
+        {
+            if (c.Effect is null) return;
+            EffectTargeting keepTargeting = new()
+            {
+                Mode = c.Effect.Targeting.Mode,
+                TargetTrackIds = [.. c.Effect.Targeting.TargetTrackIds]
+            };
+            c.Effect = c.Effect.Kind switch
+            {
+                EffectKind.BassPulse => EffectPayload.CreateBassPulse(keepTargeting),
+                EffectKind.BeatFlash => EffectPayload.CreateBeatFlash(keepTargeting),
+                EffectKind.Glow => EffectPayload.CreateGlow(keepTargeting),
+                EffectKind.Vignette => EffectPayload.CreateVignette(keepTargeting),
+                _ => EffectPayload.CreateBassPulse(keepTargeting)
+            };
+        }));
+
+        RefreshFromProject();
+        _onProjectMutated?.Invoke();
+    }
 
     [RelayCommand]
     public void ToggleTransformKeyframe(string property)
@@ -1045,7 +1573,7 @@ public sealed partial class InspectorShellViewModel : ObservableObject
     }
 
     // --- Explicit Commit Methods (1 Atomic Undo per Drag/Commit) ---
-    public void CommitPreviewOverlayTransform(double normalizedX, double normalizedY, double normalizedScale)
+    public void CommitPreviewOverlayTransform(double normalizedX, double normalizedY, double normalizedScale, double? rotationDeg = null)
     {
         if (_project is null || _commandHistory is null || SelectedClip is null) return;
 
@@ -1054,17 +1582,27 @@ public sealed partial class InspectorShellViewModel : ObservableObject
         double sx = Math.Clamp(normalizedScale, 0.05, 5.0);
         double sy = LinkScaleXY ? sx : Math.Clamp(ScaleYPercent / 100.0, 0.05, 5.0);
 
-        bool useAnimationCommands = Animation.IsAutoKeyframeEnabled
+        bool useAnimationCommands = rotationDeg.HasValue
+            || Animation.IsAutoKeyframeEnabled
             || SelectedClip.Animation?.GetTrack("transform.position") is not null
-            || SelectedClip.Animation?.GetTrack("transform.scale") is not null;
+            || SelectedClip.Animation?.GetTrack("transform.scale") is not null
+            || SelectedClip.Animation?.GetTrack("transform.rotation") is not null;
 
         if (useAnimationCommands)
         {
             AnimationEvaluationContext ctx = CreateEvalContext(SelectedClip);
-            ExecuteChainedAtomicCommands($"Move/Scale '{SelectedClip.Name}'", cmds =>
+            string desc = rotationDeg.HasValue
+                ? $"Transform '{SelectedClip.Name}'"
+                : $"Move/Scale '{SelectedClip.Name}'";
+            ExecuteChainedAtomicCommands(desc, cmds =>
             {
                 AppendAnimatedCommitIfChanged(cmds, SelectedClip, "transform.position", AnimationValue.FromVector2(x, y), ctx);
                 AppendAnimatedCommitIfChanged(cmds, SelectedClip, "transform.scale", AnimationValue.FromVector2(sx, sy), ctx);
+                if (rotationDeg.HasValue)
+                {
+                    double clampedRot = Math.Clamp(rotationDeg.Value, -3600.0, 3600.0);
+                    AppendAnimatedCommitIfChanged(cmds, SelectedClip, "transform.rotation", AnimationValue.FromFloat(clampedRot), ctx);
+                }
             });
             return;
         }
@@ -1603,6 +2141,8 @@ public sealed partial class InspectorShellViewModel : ObservableObject
         ContextKind = InspectorContextKind.ProjectSettings;
         RefreshFromProject();
         NotifyAllContextFlags();
+        NotifySelectedLayerHeaderProperties();
+        UpdatePropertyKeyframeIndicators();
     }
 
     [RelayCommand]
@@ -1613,6 +2153,9 @@ public sealed partial class InspectorShellViewModel : ObservableObject
         Animation.SelectClip(null);
         ContextKind = InspectorContextKind.None;
         NotifyAllContextFlags();
+        NotifySelectedLayerHeaderProperties();
+        UpdatePropertyKeyframeIndicators();
+        RebuildCompositionEffects();
     }
 
     [RelayCommand]
@@ -1629,6 +2172,7 @@ public sealed partial class InspectorShellViewModel : ObservableObject
 
         _commandHistory.Execute(new RenameTrackCommand(_project, SelectedTrack, trimmed));
         OnPropertyChanged(nameof(HeaderTitle));
+        OnPropertyChanged(nameof(SelectedLayerDisplayName));
         _onProjectMutated?.Invoke();
     }
 
@@ -1649,6 +2193,9 @@ public sealed partial class InspectorShellViewModel : ObservableObject
 
         ContextKind = InspectorContextKind.Track;
         NotifyAllContextFlags();
+        NotifySelectedLayerHeaderProperties();
+        UpdatePropertyKeyframeIndicators();
+        RebuildCompositionEffects();
     }
 
     private void NotifyAllContextFlags()

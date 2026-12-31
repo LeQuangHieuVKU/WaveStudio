@@ -6,8 +6,9 @@ namespace WaveStudio.App.Controls;
 
 /// <summary>
 /// Viewport-culled DrawingContext audio waveform envelope renderer for 64px Audio lanes.
-/// Supports multi-hour cached peak pyramids, vertical beat alignment guides, and an optional
-/// compact Bass/Mid/Treble energy strip toggle.
+/// Renders crisp, high-contrast emerald mint symmetric waveform bars/peaks, multi-hour cached
+/// peak pyramids, vertical beat alignment guides, optional Bass/Mid/Treble energy strip, and
+/// continuous luminous purple playhead hairline alignment.
 /// </summary>
 public sealed class WaveformTrackRenderer : FrameworkElement
 {
@@ -30,6 +31,10 @@ public sealed class WaveformTrackRenderer : FrameworkElement
     public static readonly DependencyProperty AudioDurationUsProperty = DependencyProperty.Register(
         nameof(AudioDurationUs), typeof(long), typeof(WaveformTrackRenderer),
         new FrameworkPropertyMetadata(0L, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public static readonly DependencyProperty PlayheadUsProperty = DependencyProperty.Register(
+        nameof(PlayheadUs), typeof(long), typeof(WaveformTrackRenderer),
+        new FrameworkPropertyMetadata(-1L, FrameworkPropertyMetadataOptions.AffectsRender));
 
     public static readonly DependencyProperty PeakMinProperty = DependencyProperty.Register(
         nameof(PeakMin), typeof(IReadOnlyList<float>), typeof(WaveformTrackRenderer),
@@ -96,6 +101,12 @@ public sealed class WaveformTrackRenderer : FrameworkElement
         set => SetValue(AudioDurationUsProperty, value);
     }
 
+    public long PlayheadUs
+    {
+        get => (long)GetValue(PlayheadUsProperty);
+        set => SetValue(PlayheadUsProperty, value);
+    }
+
     public IReadOnlyList<float>? PeakMin
     {
         get => (IReadOnlyList<float>?)GetValue(PeakMinProperty);
@@ -158,13 +169,13 @@ public sealed class WaveformTrackRenderer : FrameworkElement
         double pps = Math.Max(1.0, PixelsPerSecond);
         double stripHeight = ShowFrequencyEnergyStrip ? 12.0 : 0.0;
         double waveHeight = Math.Max(16.0, height - stripHeight);
-        double centerY = waveHeight * 0.5;
-        double halfAmp = (waveHeight * 0.5) - 4.0;
+        double centerY = Math.Floor(waveHeight * 0.5) + 0.5;
+        double halfAmp = Math.Max(6.0, (waveHeight * 0.5) - 5.0);
 
         Brush centerBrush = ResolveBrush("Border.Subtle");
         Pen centerPen = new(centerBrush, 1.0);
         centerPen.Freeze();
-        dc.DrawLine(centerPen, new Point(0, Math.Floor(centerY) + 0.5), new Point(width, Math.Floor(centerY) + 0.5));
+        dc.DrawLine(centerPen, new Point(0, centerY), new Point(width, centerY));
 
         if (AudioDurationUs > 0 && PeakMin is { Count: > 0 } mins && PeakMax is { Count: > 0 } maxs)
         {
@@ -178,14 +189,43 @@ public sealed class WaveformTrackRenderer : FrameworkElement
                 int startPx = Math.Max(0, (int)Math.Floor(clipLeftX));
                 int endPx = Math.Min((int)Math.Ceiling(width), (int)Math.Ceiling(clipRightX));
 
-                Brush waveBrush = ResolveBrush("Timeline.WaveformFill");
-                Pen wavePen = new(waveBrush, 1.0);
-                wavePen.Freeze();
+                Brush waveFillBrush = ResolveBrush("Timeline.WaveformFill");
+                Brush trackAudioBrush = ResolveBrush("Track.Audio");
 
-                for (int px = startPx; px < endPx; px++)
+                // Subtle emerald center spine along active audio span
+                Pen spinePen = new(trackAudioBrush, 1.0);
+                spinePen.Freeze();
+                dc.PushOpacity(0.32);
+                dc.DrawLine(spinePen, new Point(startPx, centerY), new Point(endPx, centerY));
+                dc.Pop();
+
+                // Crisp high-contrast emerald mint symmetric peak bars (2px pitch, 1.5px bar width)
+                const int barPitchPx = 2;
+                const double barStrokePx = 1.5;
+                Pen outerPeakPen = new(waveFillBrush, barStrokePx)
+                {
+                    StartLineCap = PenLineCap.Round,
+                    EndLineCap = PenLineCap.Round
+                };
+                outerPeakPen.Freeze();
+
+                Pen innerCorePen = new(trackAudioBrush, barStrokePx)
+                {
+                    StartLineCap = PenLineCap.Round,
+                    EndLineCap = PenLineCap.Round
+                };
+                innerCorePen.Freeze();
+
+                int alignedStartPx = startPx - (startPx % barPitchPx);
+                if (alignedStartPx < startPx)
+                {
+                    alignedStartPx += barPitchPx;
+                }
+
+                for (int px = alignedStartPx; px < endPx; px += barPitchPx)
                 {
                     double t0 = Math.Clamp((px - clipLeftX) / clipWidthPx, 0.0, 1.0);
-                    double t1 = Math.Clamp(((px + 1) - clipLeftX) / clipWidthPx, 0.0, 1.0);
+                    double t1 = Math.Clamp(((px + barPitchPx) - clipLeftX) / clipWidthPx, 0.0, 1.0);
                     int b0 = Math.Clamp((int)(t0 * bucketCount), 0, bucketCount - 1);
                     int b1 = Math.Clamp((int)(t1 * bucketCount), b0, bucketCount - 1);
 
@@ -197,16 +237,19 @@ public sealed class WaveformTrackRenderer : FrameworkElement
                         if (maxs[b] > maxSample) maxSample = maxs[b];
                     }
 
-                    double yTop = centerY - (Math.Clamp(maxSample, -1f, 1f) * halfAmp);
-                    double yBottom = centerY - (Math.Clamp(minSample, -1f, 1f) * halfAmp);
-                    if (yBottom - yTop < 1.0)
-                    {
-                        yTop = centerY - 0.5;
-                        yBottom = centerY + 0.5;
-                    }
-
+                    double peak = Math.Max(Math.Abs(Math.Clamp(maxSample, -1f, 1f)), Math.Abs(Math.Clamp(minSample, -1f, 1f)));
+                    double ampPx = Math.Max(1.0, peak * halfAmp);
+                    double yTop = centerY - ampPx;
+                    double yBottom = centerY + ampPx;
                     double x = px + 0.5;
-                    dc.DrawLine(wavePen, new Point(x, yTop), new Point(x, yBottom));
+
+                    dc.DrawLine(outerPeakPen, new Point(x, yTop), new Point(x, yBottom));
+
+                    if (ampPx >= 3.0)
+                    {
+                        double coreAmpPx = ampPx * 0.58;
+                        dc.DrawLine(innerCorePen, new Point(x, centerY - coreAmpPx), new Point(x, centerY + coreAmpPx));
+                    }
                 }
 
                 if (ShowFrequencyEnergyStrip)
@@ -221,6 +264,7 @@ public sealed class WaveformTrackRenderer : FrameworkElement
         {
             Pen beatPen = new(ResolveBrush("Timeline.BeatMarker"), 1.0);
             beatPen.Freeze();
+            dc.PushOpacity(0.35);
 
             long minVisibleUs = Math.Max(0L, TimeUs.FromSeconds(HorizontalScrollOffset / pps).Value);
             long maxVisibleUs = Math.Max(0L, TimeUs.FromSeconds((HorizontalScrollOffset + width) / pps).Value);
@@ -235,6 +279,35 @@ public sealed class WaveformTrackRenderer : FrameworkElement
 
                 double bx = Math.Floor(((beatUs / (double)TimeUs.MicrosecondsPerSecond) * pps) - HorizontalScrollOffset) + 0.5;
                 dc.DrawLine(beatPen, new Point(bx, 0), new Point(bx, height));
+            }
+            dc.Pop();
+        }
+
+        // Continuous luminous purple Playhead vertical line cleanly over the emerald waveform
+        if (PlayheadUs >= 0)
+        {
+            double playheadX = Math.Floor(((PlayheadUs / (double)TimeUs.MicrosecondsPerSecond) * pps) - HorizontalScrollOffset) + 0.5;
+            if (playheadX >= -4 && playheadX <= width + 4)
+            {
+                Brush playheadBrush = ResolveBrush("Timeline.Playhead");
+                Brush accentGlowBrush = ResolveBrush("Accent.Glow");
+
+                Pen outerGlowPen = new(accentGlowBrush, 5.0);
+                outerGlowPen.Freeze();
+                Pen innerGlowPen = new(playheadBrush, 3.0);
+                innerGlowPen.Freeze();
+                Pen playheadPen = new(playheadBrush, 1.5);
+                playheadPen.Freeze();
+
+                dc.PushOpacity(0.18);
+                dc.DrawLine(outerGlowPen, new Point(playheadX, 0), new Point(playheadX, height));
+                dc.Pop();
+
+                dc.PushOpacity(0.32);
+                dc.DrawLine(innerGlowPen, new Point(playheadX, 0), new Point(playheadX, height));
+                dc.Pop();
+
+                dc.DrawLine(playheadPen, new Point(playheadX, 0), new Point(playheadX, height));
             }
         }
     }

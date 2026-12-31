@@ -6,16 +6,20 @@ using WaveStudio.Core.Animation;
 namespace WaveStudio.App.Controls;
 
 /// <summary>
-/// Native WPF Cubic Bezier easing curve editor with draggable P1/P2 control handles.
+/// Native WPF Cubic Bezier easing curve editor with luminous violet curve glow
+/// and draggable white-core, purple-ring P1/P2 control handles.
 /// Zero third-party dependencies; supports runtime Dark/Light theme switching via DynamicResource tokens.
 /// </summary>
 public sealed class BezierCurveEditorControl : FrameworkElement
 {
-    private const double PadX = 12.0;
+    private const double PadX = 14.0;
     private const double PadY = 16.0;
-    private const double HandleRadius = 4.5;
-    private const double HandleHitRadius = 11.0;
-    private const int CurveSamples = 48;
+    private const double HandleRadius = 4.6;
+    private const double HandleHitRadius = 12.0;
+    private const int CurveSamples = 56;
+
+    private static readonly Color FallbackCurveColor = Color.FromRgb(0xA8, 0x55, 0xF7);
+    private static readonly Color FallbackGlowColor = Color.FromRgb(0xC0, 0x84, 0xFC);
 
     private int _draggingHandle; // 0 = none, 1 = P1, 2 = P2
     private int _hoveredHandle;  // 0 = none, 1 = P1, 2 = P2
@@ -89,6 +93,10 @@ public sealed class BezierCurveEditorControl : FrameworkElement
         "HandleBrush", typeof(Brush), typeof(BezierCurveEditorControl),
         new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
 
+    private static readonly DependencyProperty AccentGlowBrushProperty = DependencyProperty.Register(
+        "AccentGlowBrush", typeof(Brush), typeof(BezierCurveEditorControl),
+        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+
     public static readonly RoutedEvent CurveCommittedEvent = EventManager.RegisterRoutedEvent(
         nameof(CurveCommitted),
         RoutingStrategy.Bubble,
@@ -99,12 +107,13 @@ public sealed class BezierCurveEditorControl : FrameworkElement
     {
         SnapsToDevicePixels = true;
         ClipToBounds = true;
-        MinHeight = 76;
+        MinHeight = 96;
 
         SetResourceReference(SurfaceBrushProperty, "Surface.Input");
         SetResourceReference(BorderBrushProperty, "Border.Subtle");
         SetResourceReference(CurveBrushProperty, "Keyframe.CurveStroke");
         SetResourceReference(HandleBrushProperty, "Keyframe.CurveHandle");
+        SetResourceReference(AccentGlowBrushProperty, "Accent.Glow");
     }
 
     public double X1
@@ -162,16 +171,17 @@ public sealed class BezierCurveEditorControl : FrameworkElement
 
         Brush bgBrush = ResolveBrush("Surface.Input", Brushes.Black);
         Brush borderBrush = ResolveBrush("Border.Subtle", Brushes.DimGray);
-        Brush gridBrush = ResolveBrush("Border.Default", Brushes.Gray);
+        Brush gridHighlightBrush = ResolveBrush("Border.Default", Brushes.Gray);
         Brush textMutedBrush = ResolveBrush("Text.Muted", Brushes.Gray);
-        Brush curveBrush = ResolveBrush("Keyframe.CurveStroke", Brushes.DeepSkyBlue);
-        Brush handleBrush = ResolveBrush("Keyframe.CurveHandle", Brushes.Orange);
-        Brush holdBrush = ResolveBrush("Keyframe.Hold", Brushes.MediumPurple);
-        Brush onAccentBrush = ResolveBrush("Text.OnAccent", Brushes.White);
+        Brush curveBrush = ResolveBrush("Keyframe.CurveStroke", CreateFrozenBrush(FallbackCurveColor));
+        Brush glowBaseBrush = ResolveBrush("Accent.Glow", CreateFrozenBrush(FallbackGlowColor));
+        Brush holdBrush = ResolveBrush("Keyframe.Hold", Brushes.Orange);
+        Brush coreWhiteBrush = ResolveBrush("Text.OnAccent", Brushes.White);
 
-        // Background card
-        var cardPen = new Pen(borderBrush, 1.0);
-        dc.DrawRoundedRectangle(bgBrush, cardPen, new Rect(0.5, 0.5, w - 1.0, h - 1.0), 4.0, 4.0);
+        // Background inset card
+        Pen cardPen = new(borderBrush, 1.0);
+        cardPen.Freeze();
+        dc.DrawRoundedRectangle(bgBrush, cardPen, new Rect(0.5, 0.5, w - 1.0, h - 1.0), 6.0, 6.0);
 
         Rect plot = GetPlotRect(w, h);
         if (plot.Width <= 2 || plot.Height <= 2)
@@ -179,8 +189,9 @@ public sealed class BezierCurveEditorControl : FrameworkElement
             return;
         }
 
-        // Subtle 4x4 grid inside [0,1]x[0,1]
-        var gridPen = new Pen(borderBrush, 1.0);
+        // Crisp 4x4 fine studio grid inside [0,1]x[0,1]
+        Pen gridPen = new(WithAlpha(borderBrush, 0.85), 1.0);
+        gridPen.Freeze();
         for (int i = 0; i <= 4; i++)
         {
             double frac = i / 4.0;
@@ -190,78 +201,109 @@ public sealed class BezierCurveEditorControl : FrameworkElement
             dc.DrawLine(gridPen, new Point(plot.Left, gy), new Point(plot.Right, gy));
         }
 
-        // Diagonal linear reference line (0,0) -> (1,1)
+        // Subtle dashed linear diagonal reference (0,0) -> (1,1)
         Point p0 = ToPixel(plot, 0.0, 0.0);
         Point p3 = ToPixel(plot, 1.0, 1.0);
-        var diagPen = new Pen(gridBrush, 1.0) { DashStyle = DashStyles.Dash };
+        Pen diagPen = new(WithAlpha(gridHighlightBrush, 0.55), 1.0)
+        {
+            DashStyle = new DashStyle([3, 3], 0)
+        };
+        diagPen.Freeze();
         dc.DrawLine(diagPen, p0, p3);
 
-        // Curve rendering
-        Brush activeCurveBrush = InterpolationMode == InterpolationMode.Hold ? holdBrush : curveBrush;
-        if (IsReadOnly && InterpolationMode == InterpolationMode.CubicBezier)
+        // Determine active curve stroke & soft glow brushes
+        bool isHold = InterpolationMode == InterpolationMode.Hold;
+        Brush activeStrokeBase = isHold ? holdBrush : curveBrush;
+        double strokeOpacity = (IsReadOnly && InterpolationMode == InterpolationMode.CubicBezier) ? 0.72 : 1.0;
+
+        Brush activeCurveBrush = strokeOpacity < 0.99 ? WithAlpha(activeStrokeBase, strokeOpacity) : activeStrokeBase;
+        Brush outerGlowBrush = WithAlpha(isHold ? holdBrush : glowBaseBrush, 0.16 * strokeOpacity);
+        Brush innerGlowBrush = WithAlpha(activeStrokeBase, 0.34 * strokeOpacity);
+
+        Pen outerGlowPen = CreateCurvePen(outerGlowBrush, 7.5);
+        Pen innerGlowPen = CreateCurvePen(innerGlowBrush, 4.0);
+        Pen curvePen = CreateCurvePen(activeCurveBrush, 2.2);
+
+        // Build curve geometry & render with layered soft violet glow
+        Geometry curveGeometry = BuildCurveGeometry(plot, p0, p3);
+        dc.DrawGeometry(null, outerGlowPen, curveGeometry);
+        dc.DrawGeometry(null, innerGlowPen, curveGeometry);
+        dc.DrawGeometry(null, curvePen, curveGeometry);
+
+        // Fixed endpoints P0 & P3
+        Pen endpointRing = new(activeCurveBrush, 1.2);
+        endpointRing.Freeze();
+        dc.DrawEllipse(bgBrush, endpointRing, p0, 2.8, 2.8);
+        dc.DrawEllipse(bgBrush, endpointRing, p3, 2.8, 2.8);
+
+        // Tangent lines & P1 / P2 handles (rendered for CubicBezier; interactive when not read-only)
+        if (InterpolationMode == InterpolationMode.CubicBezier)
         {
-            activeCurveBrush = textMutedBrush;
+            Point p1 = ToPixel(plot, X1, Y1);
+            Point p2 = ToPixel(plot, X2, Y2);
+
+            double handleAlpha = IsReadOnly ? 0.50 : 0.85;
+            Pen tangentPen = new(WithAlpha(glowBaseBrush, 0.55 * handleAlpha), 1.1)
+            {
+                DashStyle = new DashStyle([3, 2.5], 0)
+            };
+            tangentPen.Freeze();
+            dc.DrawLine(tangentPen, p0, p1);
+            dc.DrawLine(tangentPen, p3, p2);
+
+            if (!IsReadOnly)
+            {
+                DrawHandle(dc, p1, coreWhiteBrush, curveBrush, glowBaseBrush, _draggingHandle == 1 || _hoveredHandle == 1);
+                DrawHandle(dc, p2, coreWhiteBrush, curveBrush, glowBaseBrush, _draggingHandle == 2 || _hoveredHandle == 2);
+            }
+            else
+            {
+                // Non-interactive preview dots when no keyframe is selected yet
+                Brush mutedRing = WithAlpha(curveBrush, 0.65);
+                Pen previewPen = new(mutedRing, 1.4);
+                previewPen.Freeze();
+                dc.DrawEllipse(WithAlpha(coreWhiteBrush, 0.80), previewPen, p1, 3.6, 3.6);
+                dc.DrawEllipse(WithAlpha(coreWhiteBrush, 0.80), previewPen, p2, 3.6, 3.6);
+            }
         }
-
-        var curvePen = new Pen(activeCurveBrush, 2.0)
+        else if (IsReadOnly)
         {
-            StartLineCap = PenLineCap.Round,
-            EndLineCap = PenLineCap.Round,
-            LineJoin = PenLineJoin.Round
-        };
+            dc.DrawEllipse(textMutedBrush, null, p0, 2.4, 2.4);
+            dc.DrawEllipse(textMutedBrush, null, p3, 2.4, 2.4);
+        }
+    }
 
-        if (InterpolationMode == InterpolationMode.Hold)
+    private Geometry BuildCurveGeometry(Rect plot, Point p0, Point p3)
+    {
+        StreamGeometry geom = new();
+        using (StreamGeometryContext ctx = geom.Open())
         {
-            var holdGeom = new StreamGeometry();
-            using (StreamGeometryContext ctx = holdGeom.Open())
+            if (InterpolationMode == InterpolationMode.Hold)
             {
                 Point corner = ToPixel(plot, 1.0, 0.0);
                 ctx.BeginFigure(p0, isFilled: false, isClosed: false);
                 ctx.LineTo(corner, isStroked: true, isSmoothJoin: false);
                 ctx.LineTo(p3, isStroked: true, isSmoothJoin: false);
             }
-            holdGeom.Freeze();
-            dc.DrawGeometry(null, curvePen, holdGeom);
-        }
-        else if (InterpolationMode == InterpolationMode.Linear)
-        {
-            dc.DrawLine(curvePen, p0, p3);
-        }
-        else
-        {
-            EasingDefinition def = EasingDefinition.Custom(X1, Y1, X2, Y2);
-            (double T, double Value)[] samples = AnimationEvaluator.SampleBezierCurve(def, CurveSamples);
-
-            var curveGeom = new StreamGeometry();
-            using (StreamGeometryContext ctx = curveGeom.Open())
+            else if (InterpolationMode == InterpolationMode.Linear)
             {
+                ctx.BeginFigure(p0, isFilled: false, isClosed: false);
+                ctx.LineTo(p3, isStroked: true, isSmoothJoin: false);
+            }
+            else
+            {
+                EasingDefinition def = EasingDefinition.Custom(X1, Y1, X2, Y2);
+                (double T, double Value)[] samples = AnimationEvaluator.SampleBezierCurve(def, CurveSamples);
                 ctx.BeginFigure(ToPixel(plot, samples[0].T, samples[0].Value), isFilled: false, isClosed: false);
                 for (int i = 1; i < samples.Length; i++)
                 {
                     ctx.LineTo(ToPixel(plot, samples[i].T, samples[i].Value), isStroked: true, isSmoothJoin: true);
                 }
             }
-            curveGeom.Freeze();
-            dc.DrawGeometry(null, curvePen, curveGeom);
         }
 
-        // Fixed endpoints P0 & P3
-        dc.DrawEllipse(textMutedBrush, null, p0, 2.5, 2.5);
-        dc.DrawEllipse(textMutedBrush, null, p3, 2.5, 2.5);
-
-        // Draggable tangent handles P1 & P2 (only when editable CubicBezier)
-        if (!IsReadOnly && InterpolationMode == InterpolationMode.CubicBezier)
-        {
-            Point p1 = ToPixel(plot, X1, Y1);
-            Point p2 = ToPixel(plot, X2, Y2);
-
-            var tangentPen = new Pen(handleBrush, 1.0) { DashStyle = new DashStyle([3, 2], 0) };
-            dc.DrawLine(tangentPen, p0, p1);
-            dc.DrawLine(tangentPen, p3, p2);
-
-            DrawHandle(dc, p1, handleBrush, onAccentBrush, _draggingHandle == 1 || _hoveredHandle == 1);
-            DrawHandle(dc, p2, handleBrush, onAccentBrush, _draggingHandle == 2 || _hoveredHandle == 2);
-        }
+        geom.Freeze();
+        return geom;
     }
 
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
@@ -423,11 +465,64 @@ public sealed class BezierCurveEditorControl : FrameworkElement
         plot.Left + normX * plot.Width,
         plot.Top + (1.0 - normY) * plot.Height);
 
-    private static void DrawHandle(DrawingContext dc, Point center, Brush fill, Brush stroke, bool highlighted)
+    private static void DrawHandle(
+        DrawingContext dc,
+        Point center,
+        Brush coreWhiteBrush,
+        Brush ringBrush,
+        Brush glowBrush,
+        bool highlighted)
     {
-        double r = highlighted ? HandleRadius + 1.2 : HandleRadius;
-        var pen = new Pen(stroke, highlighted ? 1.5 : 1.0);
-        dc.DrawEllipse(fill, pen, center, r, r);
+        double r = highlighted ? HandleRadius + 1.1 : HandleRadius;
+
+        // Soft outer luminous halo
+        Brush halo = WithAlpha(glowBrush, highlighted ? 0.45 : 0.30);
+        dc.DrawEllipse(halo, null, center, r + (highlighted ? 4.4 : 3.2), r + (highlighted ? 4.4 : 3.2));
+
+        // Crisp white-core, purple-ring handle
+        Pen ringPen = new(ringBrush, highlighted ? 2.2 : 1.8);
+        ringPen.Freeze();
+        dc.DrawEllipse(coreWhiteBrush, ringPen, center, r, r);
+    }
+
+    private static Pen CreateCurvePen(Brush brush, double thickness)
+    {
+        Pen pen = new(brush, thickness)
+        {
+            StartLineCap = PenLineCap.Round,
+            EndLineCap = PenLineCap.Round,
+            LineJoin = PenLineJoin.Round
+        };
+        pen.Freeze();
+        return pen;
+    }
+
+    private static Brush WithAlpha(Brush source, double opacity)
+    {
+        if (source is SolidColorBrush scb)
+        {
+            Color c = scb.Color;
+            byte a = (byte)Math.Clamp(Math.Round(c.A * opacity), 0, 255);
+            SolidColorBrush b = new(Color.FromArgb(a, c.R, c.G, c.B));
+            b.Freeze();
+            return b;
+        }
+
+        Brush clone = source.Clone();
+        clone.Opacity = Math.Clamp(opacity, 0.0, 1.0);
+        if (clone.CanFreeze)
+        {
+            clone.Freeze();
+        }
+
+        return clone;
+    }
+
+    private static SolidColorBrush CreateFrozenBrush(Color color)
+    {
+        SolidColorBrush brush = new(color);
+        brush.Freeze();
+        return brush;
     }
 
     private Brush ResolveBrush(string key, Brush fallback) =>

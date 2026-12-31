@@ -52,11 +52,13 @@
     <Thickness x:Key="Border.Weight">1</Thickness>
     <Thickness x:Key="Border.WeightSelectedClip">2</Thickness>
 
-    <!-- Sharp Creative-Studio Corner Radii (0 / 2 / 4 / 6 px) -->
+    <!-- Sharp Creative-Studio Corner Radii (0 / 2 / 4 / 6 / 8 / Pill) -->
     <CornerRadius x:Key="Radius.None">0</CornerRadius>
     <CornerRadius x:Key="Radius.XS">2</CornerRadius>
     <CornerRadius x:Key="Radius.SM">4</CornerRadius>
     <CornerRadius x:Key="Radius.MD">6</CornerRadius>
+    <CornerRadius x:Key="Radius.LG">8</CornerRadius>
+    <CornerRadius x:Key="Radius.Pill">999</CornerRadius>
 
     <!-- Studio Zone Dimensions -->
     <sys:Double x:Key="Layout.TopBarHeight">40</sys:Double>

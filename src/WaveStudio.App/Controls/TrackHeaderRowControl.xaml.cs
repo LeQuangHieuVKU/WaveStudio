@@ -9,12 +9,21 @@ namespace WaveStudio.App.Controls;
 
 public partial class TrackHeaderRowControl : UserControl
 {
+    public static readonly DependencyProperty TrackNumberProperty = DependencyProperty.Register(
+        nameof(TrackNumber), typeof(int), typeof(TrackHeaderRowControl), new PropertyMetadata(0));
+
     public static readonly DependencyProperty TrackNameProperty = DependencyProperty.Register(
         nameof(TrackName), typeof(string), typeof(TrackHeaderRowControl), new PropertyMetadata(string.Empty));
 
     public static readonly DependencyProperty TrackTypeProperty = DependencyProperty.Register(
         nameof(TrackType), typeof(TrackType), typeof(TrackHeaderRowControl),
         new PropertyMetadata(TrackType.Image, OnTrackTypeChanged));
+
+    public static readonly DependencyProperty IsTrackSelectedProperty = DependencyProperty.Register(
+        nameof(IsTrackSelected), typeof(bool), typeof(TrackHeaderRowControl), new PropertyMetadata(false));
+
+    public static readonly DependencyProperty HasFxBadgeProperty = DependencyProperty.Register(
+        nameof(HasFxBadge), typeof(bool), typeof(TrackHeaderRowControl), new PropertyMetadata(false));
 
     public static readonly DependencyProperty IsTrackVisibleProperty = DependencyProperty.Register(
         nameof(IsTrackVisible), typeof(bool), typeof(TrackHeaderRowControl),
@@ -58,6 +67,12 @@ public partial class TrackHeaderRowControl : UserControl
         ApplyTrackTypeResources(TrackType);
     }
 
+    public int TrackNumber
+    {
+        get => (int)GetValue(TrackNumberProperty);
+        set => SetValue(TrackNumberProperty, value);
+    }
+
     public string TrackName
     {
         get => (string)GetValue(TrackNameProperty);
@@ -68,6 +83,18 @@ public partial class TrackHeaderRowControl : UserControl
     {
         get => (TrackType)GetValue(TrackTypeProperty);
         set => SetValue(TrackTypeProperty, value);
+    }
+
+    public bool IsTrackSelected
+    {
+        get => (bool)GetValue(IsTrackSelectedProperty);
+        set => SetValue(IsTrackSelectedProperty, value);
+    }
+
+    public bool HasFxBadge
+    {
+        get => (bool)GetValue(HasFxBadgeProperty);
+        set => SetValue(HasFxBadgeProperty, value);
     }
 
     public bool IsTrackVisible
@@ -100,6 +127,12 @@ public partial class TrackHeaderRowControl : UserControl
         set => SetValue(MoveUpCommandProperty, value);
     }
 
+    public ICommand? MoveDownCommand
+    {
+        get => (ICommand?)GetValue(MoveDownCommandProperty);
+        set => SetValue(MoveDownCommandProperty, value);
+    }
+
     public ICommand? SelectCommand
     {
         get => (ICommand?)GetValue(SelectCommandProperty);
@@ -110,30 +143,6 @@ public partial class TrackHeaderRowControl : UserControl
     {
         get => (ICommand?)GetValue(DeleteCommandProperty);
         set => SetValue(DeleteCommandProperty, value);
-    }
-
-    private void OnHeaderMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
-    {
-        DependencyObject? src = e.OriginalSource as DependencyObject;
-        while (src is not null)
-        {
-            if (src is ButtonBase)
-            {
-                return;
-            }
-            src = VisualTreeHelper.GetParent(src);
-        }
-
-        if (SelectCommand?.CanExecute(null) == true)
-        {
-            SelectCommand.Execute(null);
-        }
-    }
-
-    public ICommand? MoveDownCommand
-    {
-        get => (ICommand?)GetValue(MoveDownCommandProperty);
-        set => SetValue(MoveDownCommandProperty, value);
     }
 
     public Brush? TrackColorBrush
@@ -152,6 +161,24 @@ public partial class TrackHeaderRowControl : UserControl
     {
         get => (bool)GetValue(SupportsMuteProperty);
         private set => SetValue(SupportsMuteProperty, value);
+    }
+
+    private void OnHeaderMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        DependencyObject? src = e.OriginalSource as DependencyObject;
+        while (src is not null)
+        {
+            if (src is ButtonBase)
+            {
+                return;
+            }
+            src = VisualTreeHelper.GetParent(src);
+        }
+
+        if (SelectCommand?.CanExecute(null) == true)
+        {
+            SelectCommand.Execute(null);
+        }
     }
 
     private static void OnTrackTypeChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)

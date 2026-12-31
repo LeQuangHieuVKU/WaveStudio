@@ -32,10 +32,19 @@ public sealed partial class LayersPanelViewModel : ObservableObject
     [ObservableProperty]
     private TrackRowViewModel? _selectedLayer;
 
+    partial void OnSelectedLayerChanged(TrackRowViewModel? value)
+    {
+        foreach (TrackRowViewModel row in Layers)
+        {
+            row.IsSelected = ReferenceEquals(row, value);
+        }
+    }
+
     public void Refresh()
     {
         string? prevSelectedId = SelectedLayer?.Id;
         Layers.Clear();
+        int trackNumber = 1;
         foreach (Track track in _project.Tracks.OrderByDescending(t => t.ZOrder))
         {
             TrackRowViewModel row = new(
@@ -44,7 +53,11 @@ public sealed partial class LayersPanelViewModel : ObservableObject
                 onMoveUp: MoveTrackUp,
                 onMoveDown: MoveTrackDown,
                 onSelect: SelectLayer,
-                onDelete: DeleteLayer);
+                onDelete: DeleteLayer)
+            {
+                TrackNumber = trackNumber++,
+                IsSelected = prevSelectedId is not null && string.Equals(track.Id, prevSelectedId, StringComparison.Ordinal)
+            };
             Layers.Add(row);
         }
 
@@ -52,6 +65,13 @@ public sealed partial class LayersPanelViewModel : ObservableObject
         {
             SelectedLayer = Layers.FirstOrDefault(l => string.Equals(l.Id, prevSelectedId, StringComparison.Ordinal));
         }
+    }
+
+    public void SyncSelectedTrackId(string? trackId)
+    {
+        SelectedLayer = string.IsNullOrWhiteSpace(trackId)
+            ? null
+            : Layers.FirstOrDefault(l => string.Equals(l.Id, trackId, StringComparison.Ordinal));
     }
 
     public void UpdateEffectTargetHighlights(Track? selectedEffectTrack, EffectPayload? effectPayload)

@@ -3,44 +3,48 @@
                     xmlns:po="http://schemas.microsoft.com/winfx/2006/xaml/presentation/options">
 
     <!-- =================================================================== -->
-    <!-- WaveStudio Design System — Light Theme Semantic Tokens              -->
-    <!-- Spec Section 3.1 exact hex values; 100% key-for-key parity w/ Dark  -->
+    <!-- WaveStudio Pro Design System — Light Theme Semantic Tokens          -->
+    <!-- High-contrast violet studio palette; 100% key-for-key parity w/Dark -->
     <!-- =================================================================== -->
 
     <!-- Surfaces (Color) -->
-    <Color x:Key="Color.Surface.Window">#F3F4F6</Color>
+    <Color x:Key="Color.Surface.Window">#F4F3F8</Color>
     <Color x:Key="Color.Surface.Panel">#FFFFFF</Color>
-    <Color x:Key="Color.Surface.PanelElevated">#F9FAFB</Color>
-    <Color x:Key="Color.Surface.CanvasStage">#E5E7EB</Color>
-    <Color x:Key="Color.Surface.TimelineLane">#FAFAFB</Color>
-    <Color x:Key="Color.Surface.TimelineLaneAlt">#F3F4F6</Color>
+    <Color x:Key="Color.Surface.PanelElevated">#ECEAF3</Color>
+    <Color x:Key="Color.Surface.CanvasStage">#E4E1EE</Color>
+    <Color x:Key="Color.Surface.TimelineLane">#FAF9FC</Color>
+    <Color x:Key="Color.Surface.TimelineLaneAlt">#F1EFF7</Color>
     <Color x:Key="Color.Surface.Input">#FFFFFF</Color>
-    <Color x:Key="Color.Surface.OverlayScrim">#66111827</Color>
-    <Color x:Key="Color.Surface.Hover">#ECEEF2</Color>
-    <Color x:Key="Color.Surface.Pressed">#E2E5EB</Color>
+    <Color x:Key="Color.Surface.OverlayScrim">#66181624</Color>
+    <Color x:Key="Color.Surface.Hover">#E6E3F0</Color>
+    <Color x:Key="Color.Surface.Pressed">#DAD5E8</Color>
     <Color x:Key="Color.Surface.Transparent">#00000000</Color>
+    <Color x:Key="Color.Surface.NavRail">#EAE8F2</Color>
+    <Color x:Key="Color.Surface.Card">#FFFFFF</Color>
+    <Color x:Key="Color.Surface.TrackSelected">#EDE9FE</Color>
 
     <!-- Borders (Color) -->
-    <Color x:Key="Color.Border.Subtle">#E5E7EB</Color>
-    <Color x:Key="Color.Border.Default">#D1D5DB</Color>
-    <Color x:Key="Color.Border.Focus">#2563EB</Color>
-    <Color x:Key="Color.Border.Splitter">#D1D5DB</Color>
+    <Color x:Key="Color.Border.Subtle">#E2DFEC</Color>
+    <Color x:Key="Color.Border.Default">#CEC9DE</Color>
+    <Color x:Key="Color.Border.Focus">#7C3AED</Color>
+    <Color x:Key="Color.Border.Splitter">#D8D4E6</Color>
 
     <!-- Text (Color) -->
-    <Color x:Key="Color.Text.Primary">#111827</Color>
-    <Color x:Key="Color.Text.Secondary">#4B5563</Color>
-    <Color x:Key="Color.Text.Muted">#6B7280</Color>
+    <Color x:Key="Color.Text.Primary">#181624</Color>
+    <Color x:Key="Color.Text.Secondary">#524C66</Color>
+    <Color x:Key="Color.Text.Muted">#7C7691</Color>
     <Color x:Key="Color.Text.OnAccent">#FFFFFF</Color>
 
     <!-- Accent (Color) -->
-    <Color x:Key="Color.Accent.Primary">#2563EB</Color>
-    <Color x:Key="Color.Accent.Hover">#1D4ED8</Color>
-    <Color x:Key="Color.Accent.Pressed">#1E40AF</Color>
-    <Color x:Key="Color.Accent.SubtleFill">#1A2563EB</Color>
+    <Color x:Key="Color.Accent.Primary">#7C3AED</Color>
+    <Color x:Key="Color.Accent.Hover">#6D28D9</Color>
+    <Color x:Key="Color.Accent.Pressed">#5B21B6</Color>
+    <Color x:Key="Color.Accent.SubtleFill">#EDE9FE</Color>
+    <Color x:Key="Color.Accent.Glow">#9333EA</Color>
 
     <!-- Status (Color) -->
-    <Color x:Key="Color.Status.Success">#16A34A</Color>
-    <Color x:Key="Color.Status.SuccessSubtle">#1A16A34A</Color>
+    <Color x:Key="Color.Status.Success">#059669</Color>
+    <Color x:Key="Color.Status.SuccessSubtle">#1A059669</Color>
     <Color x:Key="Color.Status.Warning">#D97706</Color>
     <Color x:Key="Color.Status.WarningSubtle">#1AD97706</Color>
     <Color x:Key="Color.Status.Error">#DC2626</Color>
@@ -51,35 +55,35 @@
     <Color x:Key="Color.Status.InfoSubtle">#1A0284C7</Color>
 
     <!-- Track Semantic Colors (Color) -->
-    <Color x:Key="Color.Track.Audio">#0F766E</Color>
+    <Color x:Key="Color.Track.Audio">#059669</Color>
     <Color x:Key="Color.Track.Image">#475569</Color>
-    <Color x:Key="Color.Track.Gif">#7C3AED</Color>
+    <Color x:Key="Color.Track.Gif">#6D28D9</Color>
     <Color x:Key="Color.Track.Video">#2563EB</Color>
-    <Color x:Key="Color.Track.Visualizer">#DB2777</Color>
+    <Color x:Key="Color.Track.Visualizer">#7C3AED</Color>
     <Color x:Key="Color.Track.Effect">#D97706</Color>
-    <Color x:Key="Color.Track.Text">#059669</Color>
+    <Color x:Key="Color.Track.Text">#7E57A0</Color>
 
     <!-- Timeline Semantic Colors (Color) -->
-    <Color x:Key="Color.Timeline.WaveformFill">#660D9488</Color>
+    <Color x:Key="Color.Timeline.WaveformFill">#B3059669</Color>
     <Color x:Key="Color.Timeline.BeatMarker">#B3B45309</Color>
-    <Color x:Key="Color.Timeline.Playhead">#DC2626</Color>
-    <Color x:Key="Color.Timeline.WorkArea">#262563EB</Color>
-    <Color x:Key="Color.Timeline.ClipSelectedBorder">#111827</Color>
-    <Color x:Key="Color.Timeline.EffectTargetHighlight">#D97706</Color>
+    <Color x:Key="Color.Timeline.Playhead">#7C3AED</Color>
+    <Color x:Key="Color.Timeline.WorkArea">#267C3AED</Color>
+    <Color x:Key="Color.Timeline.ClipSelectedBorder">#5B21B6</Color>
+    <Color x:Key="Color.Timeline.EffectTargetHighlight">#9333EA</Color>
 
     <!-- Keyframe & Animation Semantic Colors (Color) -->
-    <Color x:Key="Color.Keyframe.Diamond">#D97706</Color>
-    <Color x:Key="Color.Keyframe.Selected">#2563EB</Color>
-    <Color x:Key="Color.Keyframe.Hold">#9333EA</Color>
+    <Color x:Key="Color.Keyframe.Diamond">#9333EA</Color>
+    <Color x:Key="Color.Keyframe.Selected">#5B21B6</Color>
+    <Color x:Key="Color.Keyframe.Hold">#D97706</Color>
     <Color x:Key="Color.Keyframe.AutoKeyActive">#DC2626</Color>
-    <Color x:Key="Color.Keyframe.CurveStroke">#0284C7</Color>
-    <Color x:Key="Color.Keyframe.CurveHandle">#D97706</Color>
-    <Color x:Key="Color.Keyframe.RowActive">#1A2563EB</Color>
+    <Color x:Key="Color.Keyframe.CurveStroke">#7C3AED</Color>
+    <Color x:Key="Color.Keyframe.CurveHandle">#6D28D9</Color>
+    <Color x:Key="Color.Keyframe.RowActive">#1F7C3AED</Color>
 
     <!-- ScrollBar (Color) -->
-    <Color x:Key="Color.ScrollBar.Thumb">#C4C9D4</Color>
-    <Color x:Key="Color.ScrollBar.ThumbHover">#9CA3AF</Color>
-    <Color x:Key="Color.ScrollBar.ThumbPressed">#6B7280</Color>
+    <Color x:Key="Color.ScrollBar.Thumb">#C5C0D6</Color>
+    <Color x:Key="Color.ScrollBar.ThumbHover">#A69FBF</Color>
+    <Color x:Key="Color.ScrollBar.ThumbPressed">#857CA6</Color>
 
     <!-- =================================================================== -->
     <!-- SolidColorBrush Entries (Frozen for performance; DynamicResource)   -->
@@ -97,6 +101,9 @@
     <SolidColorBrush x:Key="Surface.Hover" Color="{StaticResource Color.Surface.Hover}" po:Freeze="True" />
     <SolidColorBrush x:Key="Surface.Pressed" Color="{StaticResource Color.Surface.Pressed}" po:Freeze="True" />
     <SolidColorBrush x:Key="Surface.Transparent" Color="{StaticResource Color.Surface.Transparent}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Surface.NavRail" Color="{StaticResource Color.Surface.NavRail}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Surface.Card" Color="{StaticResource Color.Surface.Card}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Surface.TrackSelected" Color="{StaticResource Color.Surface.TrackSelected}" po:Freeze="True" />
 
     <!-- Borders (Brush) -->
     <SolidColorBrush x:Key="Border.Subtle" Color="{StaticResource Color.Border.Subtle}" po:Freeze="True" />
@@ -115,6 +122,7 @@
     <SolidColorBrush x:Key="Accent.Hover" Color="{StaticResource Color.Accent.Hover}" po:Freeze="True" />
     <SolidColorBrush x:Key="Accent.Pressed" Color="{StaticResource Color.Accent.Pressed}" po:Freeze="True" />
     <SolidColorBrush x:Key="Accent.SubtleFill" Color="{StaticResource Color.Accent.SubtleFill}" po:Freeze="True" />
+    <SolidColorBrush x:Key="Accent.Glow" Color="{StaticResource Color.Accent.Glow}" po:Freeze="True" />
 
     <!-- Status (Brush) -->
     <SolidColorBrush x:Key="Status.Success" Color="{StaticResource Color.Status.Success}" po:Freeze="True" />

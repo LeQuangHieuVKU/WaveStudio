@@ -4,20 +4,34 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using Microsoft.Win32;
 using WaveStudio.App.Services;
 using WaveStudio.Engine.Interop;
 using WaveStudio.ViewModels;
+using WaveStudio.ViewModels.Services;
 
 namespace WaveStudio.App.Views;
 
 public partial class StudioWorkspaceView : UserControl
 {
+    private const double RedesignDefaultLeftWidth = 318.0;
+    private const double RedesignMinLeftWidth = 276.0;
+    private const double RedesignMaxLeftWidth = 480.0;
+    private const double RedesignDefaultRightWidth = 340.0;
+    private const double RedesignMinRightWidth = 280.0;
+    private const double RedesignMaxRightWidth = 480.0;
+    private const double RedesignDefaultTimelineHeight = 270.0;
+
     private readonly WriteableBitmapPreviewSurface _previewSurface = new();
     private readonly DispatcherTimer _playbackPollTimer;
     private StudioWorkspaceViewModel? _boundWorkspace;
     private IEngineBridge? _engineBridge;
+    private IToastService? _toastService;
     private PreviewRenderLoop? _renderLoop;
+    private Window? _hostWindow;
 
     public StudioWorkspaceView()
     {
@@ -43,6 +57,11 @@ public partial class StudioWorkspaceView : UserControl
         _playbackPollTimer.Start();
     }
 
+    public void AttachToastService(IToastService? toastService)
+    {
+        _toastService = toastService;
+    }
+
     public void AttachEngineBridge(IEngineBridge? engineBridge)
     {
         _engineBridge = engineBridge;
@@ -54,6 +73,27 @@ public partial class StudioWorkspaceView : UserControl
             _renderLoop.Start();
             TriggerPreviewRender();
         }
+    }
+
+    internal FrameworkElement TimelinePanelElement => TimelinePanelBorder;
+    internal WriteableBitmapPreviewSurface PreviewSurface => _previewSurface;
+
+    internal void ForceSyncLayoutAndPreview()
+    {
+        SyncLayoutGrid();
+        ApplyPreviewZoom();
+        TriggerPreviewRender();
+    }
+
+    public void UpdateWindowStateVisuals(WindowState state)
+    {
+        bool isMaximized = state == WindowState.Maximized;
+        if (TryFindResource(isMaximized ? "Icon.Restore" : "Icon.Maximize") is Geometry glyph)
+        {
+            WindowMaxRestoreIcon.Data = glyph;
+        }
+
+        WindowMaxRestoreButton.ToolTip = isMaximized ? "Restore Down" : "Maximize";
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -68,8 +108,43 @@ public partial class StudioWorkspaceView : UserControl
             AttachEngineBridge(_engineBridge);
         }
 
+        AttachHostWindow();
+        SyncLayoutGrid();
         ApplyPreviewZoom();
         TriggerPreviewRender();
+    }
+
+    private void AttachHostWindow()
+    {
+        Window? win = Window.GetWindow(this);
+        if (ReferenceEquals(_hostWindow, win))
+        {
+            if (_hostWindow is not null)
+            {
+                UpdateWindowStateVisuals(_hostWindow.WindowState);
+            }
+            return;
+        }
+
+        if (_hostWindow is not null)
+        {
+            _hostWindow.StateChanged -= OnHostWindowStateChanged;
+        }
+
+        _hostWindow = win;
+        if (_hostWindow is not null)
+        {
+            _hostWindow.StateChanged += OnHostWindowStateChanged;
+            UpdateWindowStateVisuals(_hostWindow.WindowState);
+        }
+    }
+
+    private void OnHostWindowStateChanged(object? sender, EventArgs e)
+    {
+        if (_hostWindow is not null)
+        {
+            UpdateWindowStateVisuals(_hostWindow.WindowState);
+        }
     }
 
     private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
@@ -81,6 +156,10 @@ public partial class StudioWorkspaceView : UserControl
             _boundWorkspace.PreviewInvalidated -= OnPreviewInvalidated;
             _boundWorkspace.ProjectSaved -= OnProjectSaved;
             _boundWorkspace.FitCanvasRequested -= OnFitCanvasRequested;
+            if (_boundWorkspace.ScreenshotRequested == OnScreenshotRequested)
+            {
+                _boundWorkspace.ScreenshotRequested = null;
+            }
         }
 
         _boundWorkspace = DataContext as StudioWorkspaceViewModel;
@@ -92,6 +171,7 @@ public partial class StudioWorkspaceView : UserControl
             _boundWorkspace.PreviewInvalidated += OnPreviewInvalidated;
             _boundWorkspace.ProjectSaved += OnProjectSaved;
             _boundWorkspace.FitCanvasRequested += OnFitCanvasRequested;
+            _boundWorkspace.ScreenshotRequested = OnScreenshotRequested;
             SyncLayoutGrid();
             ApplyPreviewZoom();
             SyncHardwareEncoderBadges();
@@ -127,40 +207,107 @@ public partial class StudioWorkspaceView : UserControl
             return;
         }
 
+        if (_boundWorkspace.IsFullscreenPreview)
+        {
+            LeftPanelBorder.Visibility = Visibility.Collapsed;
+            LeftSplitter.Visibility = Visibility.Collapsed;
+            RightPanelBorder.Visibility = Visibility.Collapsed;
+            RightSplitter.Visibility = Visibility.Collapsed;
+            KeyframePanelBorder.Visibility = Visibility.Collapsed;
+            KeyframeSplitter.Visibility = Visibility.Collapsed;
+            TimelinePanelBorder.Visibility = Visibility.Collapsed;
+            TimelineSplitter.Visibility = Visibility.Collapsed;
+
+            LeftPanelCol.MinWidth = 0;
+            LeftPanelCol.MaxWidth = 0;
+            LeftPanelCol.Width = new GridLength(0);
+            LeftSplitterCol.Width = new GridLength(0);
+
+            RightPanelCol.MinWidth = 0;
+            RightPanelCol.MaxWidth = 0;
+            RightPanelCol.Width = new GridLength(0);
+            RightSplitterCol.Width = new GridLength(0);
+
+            KeyframeTimelineRow.MinHeight = 0;
+            KeyframeTimelineRow.MaxHeight = 0;
+            KeyframeTimelineRow.Height = new GridLength(0);
+            KeyframeSplitterRow.Height = new GridLength(0);
+
+            TimelineRow.MinHeight = 0;
+            TimelineRow.MaxHeight = 0;
+            TimelineRow.Height = new GridLength(0);
+            TimelineSplitterRow.Height = new GridLength(0);
+            return;
+        }
+
         WorkspaceLayoutViewModel layout = _boundWorkspace.Layout;
 
+        LeftPanelBorder.Visibility = Visibility.Visible;
         if (layout.IsLeftCollapsed)
         {
             LeftPanelCol.MinWidth = WorkspaceLayoutViewModel.CollapsedStripSize;
             LeftPanelCol.MaxWidth = WorkspaceLayoutViewModel.CollapsedStripSize;
             LeftPanelCol.Width = new GridLength(WorkspaceLayoutViewModel.CollapsedStripSize);
             LeftSplitterCol.Width = new GridLength(0);
+            LeftSplitter.Visibility = Visibility.Collapsed;
         }
         else
         {
-            LeftPanelCol.MinWidth = WorkspaceLayoutViewModel.MinLeftWidth;
-            LeftPanelCol.MaxWidth = WorkspaceLayoutViewModel.MaxLeftWidth;
-            LeftPanelCol.Width = new GridLength(layout.EffectiveLeftWidth);
+            double desiredLeft = Math.Abs(layout.LeftPanelWidth - WorkspaceLayoutViewModel.DefaultLeftWidth) < 0.5
+                ? RedesignDefaultLeftWidth
+                : layout.EffectiveLeftWidth;
+            double leftWidth = Math.Clamp(desiredLeft, RedesignMinLeftWidth, RedesignMaxLeftWidth);
+            if (layout.ViewportWidth > 0)
+            {
+                double rightFootprint = layout.IsRightCollapsed
+                    ? WorkspaceLayoutViewModel.CollapsedStripSize
+                    : RedesignMinRightWidth + WorkspaceLayoutViewModel.SplitterSize;
+                double maxAllowedLeft = Math.Max(RedesignMinLeftWidth, layout.ViewportWidth - WorkspaceLayoutViewModel.MinPreviewWidth - rightFootprint - WorkspaceLayoutViewModel.SplitterSize);
+                leftWidth = Math.Min(leftWidth, maxAllowedLeft);
+            }
+
+            LeftPanelCol.MinWidth = RedesignMinLeftWidth;
+            LeftPanelCol.MaxWidth = RedesignMaxLeftWidth;
+            LeftPanelCol.Width = new GridLength(leftWidth);
             LeftSplitterCol.Width = new GridLength(WorkspaceLayoutViewModel.SplitterSize);
+            LeftSplitter.Visibility = Visibility.Visible;
         }
 
+        RightPanelBorder.Visibility = Visibility.Visible;
         if (layout.IsRightCollapsed)
         {
             RightPanelCol.MinWidth = WorkspaceLayoutViewModel.CollapsedStripSize;
             RightPanelCol.MaxWidth = WorkspaceLayoutViewModel.CollapsedStripSize;
             RightPanelCol.Width = new GridLength(WorkspaceLayoutViewModel.CollapsedStripSize);
             RightSplitterCol.Width = new GridLength(0);
+            RightSplitter.Visibility = Visibility.Collapsed;
         }
         else
         {
-            RightPanelCol.MinWidth = WorkspaceLayoutViewModel.MinRightWidth;
-            RightPanelCol.MaxWidth = WorkspaceLayoutViewModel.MaxRightWidth;
-            RightPanelCol.Width = new GridLength(layout.EffectiveRightWidth);
+            double desiredRight = Math.Abs(layout.RightPanelWidth - WorkspaceLayoutViewModel.DefaultRightWidth) < 0.5
+                ? RedesignDefaultRightWidth
+                : layout.EffectiveRightWidth;
+            double rightWidth = Math.Clamp(desiredRight, RedesignMinRightWidth, RedesignMaxRightWidth);
+            if (layout.ViewportWidth > 0)
+            {
+                double leftFootprint = layout.IsLeftCollapsed
+                    ? WorkspaceLayoutViewModel.CollapsedStripSize
+                    : LeftPanelCol.Width.Value + WorkspaceLayoutViewModel.SplitterSize;
+                double maxAllowedRight = Math.Max(RedesignMinRightWidth, layout.ViewportWidth - WorkspaceLayoutViewModel.MinPreviewWidth - leftFootprint - WorkspaceLayoutViewModel.SplitterSize);
+                rightWidth = Math.Min(rightWidth, maxAllowedRight);
+            }
+
+            RightPanelCol.MinWidth = RedesignMinRightWidth;
+            RightPanelCol.MaxWidth = RedesignMaxRightWidth;
+            RightPanelCol.Width = new GridLength(rightWidth);
             RightSplitterCol.Width = new GridLength(WorkspaceLayoutViewModel.SplitterSize);
+            RightSplitter.Visibility = Visibility.Visible;
         }
 
         if (layout.IsTimelineCollapsed)
         {
+            TimelinePanelBorder.Visibility = Visibility.Collapsed;
+            TimelineSplitter.Visibility = Visibility.Collapsed;
             TimelineRow.MinHeight = 0;
             TimelineRow.MaxHeight = 0;
             TimelineRow.Height = new GridLength(0);
@@ -168,8 +315,13 @@ public partial class StudioWorkspaceView : UserControl
         }
         else
         {
+            TimelinePanelBorder.Visibility = Visibility.Visible;
+            TimelineSplitter.Visibility = Visibility.Visible;
             double maxTlHeight = Math.Max(WorkspaceLayoutViewModel.MinTimelineHeight, layout.MaxTimelineHeight);
-            double effectiveTlHeight = Math.Clamp(layout.TimelineHeight, WorkspaceLayoutViewModel.MinTimelineHeight, maxTlHeight);
+            double desiredTlHeight = Math.Abs(layout.TimelineHeight - WorkspaceLayoutViewModel.DefaultTimelineHeight) < 0.5
+                ? RedesignDefaultTimelineHeight
+                : layout.TimelineHeight;
+            double effectiveTlHeight = Math.Clamp(desiredTlHeight, WorkspaceLayoutViewModel.MinTimelineHeight, maxTlHeight);
             if (layout.IsKeyframeTimelineExpanded && layout.ViewportHeight > 0)
             {
                 // Ensure responsive fit at 1280x720 when both drawers are expanded simultaneously.
@@ -192,6 +344,8 @@ public partial class StudioWorkspaceView : UserControl
 
         if (!layout.IsKeyframeTimelineExpanded)
         {
+            KeyframePanelBorder.Visibility = Visibility.Collapsed;
+            KeyframeSplitter.Visibility = Visibility.Collapsed;
             KeyframeTimelineRow.MinHeight = 0;
             KeyframeTimelineRow.MaxHeight = 0;
             KeyframeTimelineRow.Height = new GridLength(0);
@@ -199,6 +353,8 @@ public partial class StudioWorkspaceView : UserControl
         }
         else
         {
+            KeyframePanelBorder.Visibility = Visibility.Visible;
+            KeyframeSplitter.Visibility = Visibility.Visible;
             double maxKfHeight = WorkspaceLayoutViewModel.MaxKeyframeTimelineHeight;
             if (layout.ViewportHeight > 0)
             {
@@ -217,7 +373,7 @@ public partial class StudioWorkspaceView : UserControl
 
     private void OnKeyframeSplitterDragCompleted(object sender, DragCompletedEventArgs e)
     {
-        if (_boundWorkspace is not null && _boundWorkspace.Layout.IsKeyframeTimelineExpanded)
+        if (_boundWorkspace is not null && _boundWorkspace.Layout.IsKeyframeTimelineExpanded && !_boundWorkspace.IsFullscreenPreview)
         {
             _boundWorkspace.Layout.KeyframeTimelineHeight = KeyframeTimelineRow.ActualHeight;
         }
@@ -225,7 +381,7 @@ public partial class StudioWorkspaceView : UserControl
 
     private void OnLeftSplitterDragCompleted(object sender, DragCompletedEventArgs e)
     {
-        if (_boundWorkspace is not null && _boundWorkspace.Layout.IsLeftExpanded)
+        if (_boundWorkspace is not null && _boundWorkspace.Layout.IsLeftExpanded && !_boundWorkspace.IsFullscreenPreview)
         {
             _boundWorkspace.Layout.LeftPanelWidth = LeftPanelCol.ActualWidth;
         }
@@ -233,7 +389,7 @@ public partial class StudioWorkspaceView : UserControl
 
     private void OnRightSplitterDragCompleted(object sender, DragCompletedEventArgs e)
     {
-        if (_boundWorkspace is not null && _boundWorkspace.Layout.IsRightExpanded)
+        if (_boundWorkspace is not null && _boundWorkspace.Layout.IsRightExpanded && !_boundWorkspace.IsFullscreenPreview)
         {
             _boundWorkspace.Layout.RightPanelWidth = RightPanelCol.ActualWidth;
         }
@@ -241,21 +397,43 @@ public partial class StudioWorkspaceView : UserControl
 
     private void OnTimelineSplitterDragCompleted(object sender, DragCompletedEventArgs e)
     {
-        if (_boundWorkspace is not null && _boundWorkspace.Layout.IsTimelineExpanded)
+        if (_boundWorkspace is not null && _boundWorkspace.Layout.IsTimelineExpanded && !_boundWorkspace.IsFullscreenPreview)
         {
             _boundWorkspace.Layout.TimelineHeight = TimelineRow.ActualHeight;
         }
     }
 
-    private void OnFileMenuButtonClick(object sender, RoutedEventArgs e)
+    private void OnMinimizeWindowClick(object sender, RoutedEventArgs e)
     {
-        if (FileMenuButton.ContextMenu is not null)
+        if (Window.GetWindow(this) is { } win)
         {
-            FileMenuButton.ContextMenu.PlacementTarget = FileMenuButton;
-            FileMenuButton.ContextMenu.Placement = PlacementMode.Bottom;
-            FileMenuButton.ContextMenu.DataContext = DataContext;
-            FileMenuButton.ContextMenu.IsOpen = true;
+            win.WindowState = WindowState.Minimized;
         }
+    }
+
+    private void OnMaxRestoreWindowClick(object sender, RoutedEventArgs e)
+    {
+        if (Window.GetWindow(this) is { } win)
+        {
+            win.WindowState = win.WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+        }
+    }
+
+    private void OnCloseWindowClick(object sender, RoutedEventArgs e)
+    {
+        Window.GetWindow(this)?.Close();
+    }
+
+    private void OnExitMenuItemClick(object sender, RoutedEventArgs e)
+    {
+        Window.GetWindow(this)?.Close();
+    }
+
+    private void OnShowHardwareStatusMenuClick(object sender, RoutedEventArgs e)
+    {
+        _boundWorkspace?.RefreshHardwareInfo();
+        SyncHardwareEncoderBadges();
+        HardwareInfoToggle.IsChecked = true;
     }
 
     private void OnInspectorProjectNameLostFocus(object sender, RoutedEventArgs e)
@@ -270,12 +448,24 @@ public partial class StudioWorkspaceView : UserControl
 
     private void OnPreviewOverlayTransformPreviewChanged(object? sender, WaveStudio.App.Controls.PreviewTransformEventArgs e)
     {
-        _boundWorkspace?.PreviewOverlayTransformLive(e.NormalizedX, e.NormalizedY, e.NormalizedScale);
+        if (_boundWorkspace is null)
+        {
+            return;
+        }
+
+        double rot = e.NormalizedRotationDeg ?? _boundWorkspace.OverlayRotationDeg;
+        _boundWorkspace.PreviewOverlayTransform(e.NormalizedX, e.NormalizedY, e.NormalizedScale, rot);
     }
 
     private void OnPreviewOverlayTransformCommitted(object? sender, WaveStudio.App.Controls.PreviewTransformEventArgs e)
     {
-        _boundWorkspace?.CommitPreviewOverlayTransform(e.NormalizedX, e.NormalizedY, e.NormalizedScale);
+        if (_boundWorkspace is null)
+        {
+            return;
+        }
+
+        double rot = e.NormalizedRotationDeg ?? _boundWorkspace.OverlayRotationDeg;
+        _boundWorkspace.CommitOverlayTransform(e.NormalizedX, e.NormalizedY, e.NormalizedScale, rot);
     }
 
     private void OnHardwareInfoToggleClick(object sender, RoutedEventArgs e)
@@ -287,6 +477,106 @@ public partial class StudioWorkspaceView : UserControl
         }
     }
 
+    private void OnScreenshotRequested()
+    {
+        if (_boundWorkspace is null)
+        {
+            return;
+        }
+
+        _ = Dispatcher.InvokeAsync(() =>
+        {
+            if (_boundWorkspace is null)
+            {
+                return;
+            }
+
+            string safeBaseName = SanitizeFileName(_boundWorkspace.ProjectName);
+            SaveFileDialog dialog = new()
+            {
+                Title = "Save Preview Screenshot",
+                Filter = "PNG Image (*.png)|*.png",
+                DefaultExt = ".png",
+                AddExtension = true,
+                FileName = $"{safeBaseName}_frame.png"
+            };
+
+            Window? owner = Window.GetWindow(this);
+            bool? confirmed = owner is not null ? dialog.ShowDialog(owner) : dialog.ShowDialog();
+            if (confirmed != true || string.IsNullOrWhiteSpace(dialog.FileName))
+            {
+                return;
+            }
+
+            bool saved = _previewSurface.SaveSnapshotPng(dialog.FileName);
+            if (!saved)
+            {
+                saved = SaveFallbackCanvasPng(dialog.FileName);
+            }
+
+            if (saved)
+            {
+                string fileName = Path.GetFileName(dialog.FileName);
+                _boundWorkspace.StatusMessage = $"Saved screenshot: {fileName}";
+                _toastService?.ShowSuccess("Screenshot Saved", fileName);
+            }
+            else
+            {
+                _boundWorkspace.StatusMessage = "Screenshot capture failed";
+                _toastService?.ShowError("Screenshot Failed", "No preview frame is available to save.");
+            }
+        });
+    }
+
+    private bool SaveFallbackCanvasPng(string targetPath)
+    {
+        try
+        {
+            int width = (int)Math.Ceiling(PreviewCanvasBorder.ActualWidth);
+            int height = (int)Math.Ceiling(PreviewCanvasBorder.ActualHeight);
+            if (width <= 0 || height <= 0)
+            {
+                return false;
+            }
+
+            string? dir = Path.GetDirectoryName(targetPath);
+            if (!string.IsNullOrWhiteSpace(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+
+            RenderTargetBitmap rtb = new(width, height, 96, 96, PixelFormats.Pbgra32);
+            rtb.Render(PreviewCanvasBorder);
+
+            string tmpPath = targetPath + ".tmp";
+            PngBitmapEncoder encoder = new();
+            encoder.Frames.Add(BitmapFrame.Create(rtb));
+            using (FileStream fs = File.Create(tmpPath))
+            {
+                encoder.Save(fs);
+            }
+
+            File.Move(tmpPath, targetPath, overwrite: true);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static string SanitizeFileName(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return "WaveStudio";
+        }
+
+        char[] invalid = Path.GetInvalidFileNameChars();
+        string cleaned = new(raw.Trim().Select(ch => invalid.Contains(ch) ? '_' : ch).ToArray());
+        return string.IsNullOrWhiteSpace(cleaned) ? "WaveStudio" : cleaned;
+    }
+
     private void OnWorkspacePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(StudioWorkspaceViewModel.PreviewZoom)
@@ -294,6 +584,14 @@ public partial class StudioWorkspaceView : UserControl
             or nameof(StudioWorkspaceViewModel.ProjectRevision))
         {
             Dispatcher.InvokeAsync(ApplyPreviewZoom);
+        }
+        else if (e.PropertyName == nameof(StudioWorkspaceViewModel.IsFullscreenPreview))
+        {
+            Dispatcher.InvokeAsync(() =>
+            {
+                SyncLayoutGrid();
+                ApplyPreviewZoom();
+            });
         }
         else if (e.PropertyName == nameof(StudioWorkspaceViewModel.ProbedEncoders))
         {
@@ -385,8 +683,19 @@ public partial class StudioWorkspaceView : UserControl
 
     private void OnStudioPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (_boundWorkspace is null ||
-            KeyboardShortcutService.IsTextInputControl(Keyboard.FocusedElement as DependencyObject) ||
+        if (_boundWorkspace is null)
+        {
+            return;
+        }
+
+        if (e.Key == Key.Escape && _boundWorkspace.IsFullscreenPreview)
+        {
+            _boundWorkspace.IsFullscreenPreview = false;
+            e.Handled = true;
+            return;
+        }
+
+        if (KeyboardShortcutService.IsTextInputControl(Keyboard.FocusedElement as DependencyObject) ||
             Keyboard.FocusedElement is WaveStudio.App.Controls.KeyframeTimelineCanvas)
         {
             return;
@@ -435,6 +744,12 @@ public partial class StudioWorkspaceView : UserControl
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        if (_hostWindow is not null)
+        {
+            _hostWindow.StateChanged -= OnHostWindowStateChanged;
+            _hostWindow = null;
+        }
+
         if (_boundWorkspace is not null)
         {
             _boundWorkspace.Layout.PropertyChanged -= OnLayoutPropertyChanged;
@@ -442,6 +757,10 @@ public partial class StudioWorkspaceView : UserControl
             _boundWorkspace.PreviewInvalidated -= OnPreviewInvalidated;
             _boundWorkspace.ProjectSaved -= OnProjectSaved;
             _boundWorkspace.FitCanvasRequested -= OnFitCanvasRequested;
+            if (_boundWorkspace.ScreenshotRequested == OnScreenshotRequested)
+            {
+                _boundWorkspace.ScreenshotRequested = null;
+            }
         }
 
         _playbackPollTimer.Stop();
